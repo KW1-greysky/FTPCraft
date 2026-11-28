@@ -1,0 +1,5 @@
+/target
+/plan
+.claude/
+*.swp
+.DS_Store
