@@ -1,0 +1,12 @@
+[package]
+name = "ftpcraft-i18n"
+description = "Translations (English is the key) and locale-aware formatting."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true

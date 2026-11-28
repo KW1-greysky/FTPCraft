@@ -1,0 +1,1063 @@
+//! Command registry. Ids are `area.action`; params and results are JSON so the GUI, the CLI
+//! and the MCP server share one interface. `ftpcraft-cli commands` prints this table.
+
+use ftpcraft_core::{Protocol, Site, VPath, validate_name};
+use ftpcraft_i18n::{tr, trf};
+use serde::Serialize;
+use serde_json::{Value as Json, json};
+
+use crate::{ConflictChoice, Conn, Direction, LogKind, Result, Session, Side, SortCol, TState, Transfer, demo, err};
+
+pub type Run = fn(&mut Session, &Json) -> Result<Json>;
+pub type Enabled = fn(&Session) -> std::result::Result<(), String>;
+
+pub struct CommandSpec {
+    pub id: &'static str,
+    /// English label; translate with `tr` for display.
+    pub label: &'static str,
+    /// Portable shortcut notation; `Cmd` is ⌘ on macOS and Ctrl elsewhere.
+    pub shortcut: Option<&'static str>,
+    /// Parameters, for humans and agents.
+    pub params: &'static str,
+    /// Shown in the command palette (only commands that work without params).
+    pub palette: bool,
+    pub enabled: Enabled,
+    pub run: Run,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CommandInfo {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub shortcut: Option<&'static str>,
+    pub params: &'static str,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled_reason: Option<String>,
+}
+
+impl CommandSpec {
+    pub fn info(&self, s: &Session) -> CommandInfo {
+        let e = (self.enabled)(s);
+        CommandInfo {
+            id: self.id,
+            label: self.label,
+            shortcut: self.shortcut,
+            params: self.params,
+            enabled: e.is_ok(),
+            disabled_reason: e.err(),
+        }
+    }
+}
+
+pub fn find(id: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|c| c.id == id)
+}
+
+// ---- enabled checks ----------------------------------------------------------------------
+
+fn always(_: &Session) -> std::result::Result<(), String> {
+    Ok(())
+}
+
+fn online(s: &Session) -> std::result::Result<(), String> {
+    if s.is_online() {
+        Ok(())
+    } else {
+        Err(tr("Not connected").into())
+    }
+}
+
+fn connected_or_connecting(s: &Session) -> std::result::Result<(), String> {
+    if matches!(s.conn, Conn::Off) {
+        Err(tr("Not connected").into())
+    } else {
+        Ok(())
+    }
+}
+
+// ---- param helpers -----------------------------------------------------------------------
+
+fn side(s: &Session, p: &Json) -> Result<Side> {
+    match p.get("side") {
+        None | Some(Json::Null) => Ok(s.focus),
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|_| crate::EngineError(tr("side must be \"local\" or \"remote\"").into())),
+    }
+}
+
+fn req_str<'a>(p: &'a Json, key: &str) -> Result<&'a str> {
+    p.get(key)
+        .and_then(Json::as_str)
+        .ok_or_else(|| crate::EngineError(trf("Missing parameter: {name}", &[("name", key)])))
+}
+
+fn req_u64(p: &Json, key: &str) -> Result<u64> {
+    p.get(key)
+        .and_then(Json::as_u64)
+        .ok_or_else(|| crate::EngineError(trf("Missing parameter: {name}", &[("name", key)])))
+}
+
+/// `names` param, or the pane's selection.
+fn names(s: &Session, p: &Json, side: Side) -> Vec<String> {
+    match p.get("names").and_then(Json::as_array) {
+        Some(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        None => s.pane(side).selected.iter().cloned().collect(),
+    }
+}
+
+fn need_side(s: &Session, side: Side) -> Result<()> {
+    if side == Side::Remote && !s.is_online() {
+        err(tr("Not connected"))
+    } else {
+        Ok(())
+    }
+}
+
+fn log_remote(s: &mut Session, side: Side, line: String) {
+    if side == Side::Remote {
+        s.log(LogKind::Command, line);
+    }
+}
+
+// ---- site ----------------------------------------------------------------------------------
+
+fn connect_site(s: &mut Session, site: Site, p: &Json) -> Result<Json> {
+    if !s.demo {
+        return err(tr(
+            "Connecting to servers is not available yet; it comes with milestone M3. Start with --demo to try the interface.",
+        ));
+    }
+    if site.host.trim().is_empty() {
+        return err(tr("Please enter a host"));
+    }
+    s.selected_site = if site.id == 0 { s.selected_site } else { Some(site.id) };
+    let trust = p.get("trust").and_then(Json::as_str);
+    if site.protocol == Protocol::Sftp && !site.host_key_known && trust.is_none() {
+        s.log(
+            LogKind::Info,
+            trf("Unknown host key for {host}", &[("host", &site.host)]),
+        );
+        return Ok(json!({
+            "status": "hostKeyUnknown",
+            "host": site.host, "port": site.port, "keyType": "ssh-ed25519",
+            "fingerprint": demo::fingerprint(&site.host),
+        }));
+    }
+    if trust == Some("remember")
+        && let Some(known) = s.sites.iter_mut().find(|x| x.id == site.id)
+    {
+        known.host_key_known = true;
+    }
+    if !matches!(s.conn, Conn::Off) {
+        disconnect(s, &Json::Null)?;
+    }
+    s.log(
+        LogKind::Info,
+        trf(
+            "Connecting to {host}:{port} ({protocol}) …",
+            &[
+                ("host", &site.host),
+                ("port", &site.port.to_string()),
+                ("protocol", site.protocol.label()),
+            ],
+        ),
+    );
+    s.conn = Conn::Connecting { site, since: s.now };
+    Ok(json!({"status": "connecting"}))
+}
+
+fn site_connect(s: &mut Session, p: &Json) -> Result<Json> {
+    let id = req_u64(p, "id")? as u32;
+    let Some(site) = s.site(id).cloned() else {
+        return err(tr("Unknown server"));
+    };
+    connect_site(s, site, p)
+}
+
+fn site_quick_connect(s: &mut Session, p: &Json) -> Result<Json> {
+    let raw = req_str(p, "host")?.trim();
+    let given: Option<Protocol> = p.get("protocol").and_then(|v| serde_json::from_value(v.clone()).ok());
+    let (protocol, host) = match Protocol::split_url(raw) {
+        Some((proto, h)) => (proto, h.to_string()),
+        None => (given.unwrap_or(Protocol::Sftp), raw.to_string()),
+    };
+    let mut site = Site::new(0);
+    site.name = host.clone();
+    site.protocol = protocol;
+    site.port = p
+        .get("port")
+        .and_then(Json::as_u64)
+        .and_then(|v| u16::try_from(v).ok())
+        .unwrap_or(protocol.default_port());
+    site.user = p
+        .get("user")
+        .and_then(Json::as_str)
+        .filter(|u| !u.is_empty())
+        .unwrap_or("anonymous")
+        .to_string();
+    site.host = host;
+    site.remote_dir = "/var/www/html".into();
+    connect_site(s, site, p)
+}
+
+fn disconnect(s: &mut Session, _: &Json) -> Result<Json> {
+    if let Conn::Online { site } | Conn::Connecting { site, .. } = &s.conn {
+        let host = site.host.clone();
+        s.log(LogKind::Info, trf("Disconnected from {host}", &[("host", &host)]));
+    }
+    s.conn = Conn::Off;
+    s.remote_fs = None;
+    s.remote = crate::Pane::new(VPath::root());
+    for t in &mut s.transfers {
+        if t.state == TState::Running {
+            t.state = TState::Queued;
+        }
+    }
+    Ok(json!({}))
+}
+
+fn reconnect(s: &mut Session, _: &Json) -> Result<Json> {
+    let site = match &s.conn {
+        Conn::Online { site } | Conn::Connecting { site, .. } => Some(site.clone()),
+        Conn::Off => s.selected_site.and_then(|id| s.site(id).cloned()),
+    };
+    let Some(site) = site else {
+        return err(tr("No server selected"));
+    };
+    connect_site(s, site, &json!({"trust": "once"}))
+}
+
+fn site_save(s: &mut Session, p: &Json) -> Result<Json> {
+    let v = p.get("site").cloned().unwrap_or(Json::Null);
+    let mut site: Site = serde_json::from_value(v)
+        .map_err(|e| crate::EngineError(trf("Invalid input: {detail}", &[("detail", &e.to_string())])))?;
+    if site.name.trim().is_empty() {
+        return err(tr("Please enter a name"));
+    }
+    if site.id == 0 || s.site(site.id).is_none() {
+        site.id = s.sites.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+        s.sites.push(site.clone());
+    } else if let Some(x) = s.sites.iter_mut().find(|x| x.id == site.id) {
+        *x = site.clone();
+    }
+    s.selected_site = Some(site.id);
+    Ok(json!({"id": site.id}))
+}
+
+fn site_delete(s: &mut Session, p: &Json) -> Result<Json> {
+    let id = req_u64(p, "id")? as u32;
+    let before = s.sites.len();
+    s.sites.retain(|x| x.id != id);
+    if s.sites.len() == before {
+        return err(tr("Unknown server"));
+    }
+    if s.selected_site == Some(id) {
+        s.selected_site = None;
+    }
+    Ok(json!({}))
+}
+
+fn site_duplicate(s: &mut Session, p: &Json) -> Result<Json> {
+    let id = req_u64(p, "id")? as u32;
+    let Some(mut site) = s.site(id).cloned() else {
+        return err(tr("Unknown server"));
+    };
+    site.id = s.sites.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+    site.name = trf("{name} (copy)", &[("name", &site.name)]);
+    s.sites.push(site.clone());
+    s.selected_site = Some(site.id);
+    Ok(json!({"id": site.id}))
+}
+
+fn site_select(s: &mut Session, p: &Json) -> Result<Json> {
+    let id = req_u64(p, "id")? as u32;
+    if s.site(id).is_none() {
+        return err(tr("Unknown server"));
+    }
+    s.selected_site = Some(id);
+    Ok(json!({}))
+}
+
+fn site_list(s: &mut Session, _: &Json) -> Result<Json> {
+    Ok(serde_json::to_value(&s.sites).unwrap_or(Json::Null))
+}
+
+// ---- panes ---------------------------------------------------------------------------------
+
+fn pane_open(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let path = VPath::parse(req_str(p, "path")?)?;
+    s.navigate(side, path)?;
+    Ok(json!({"path": s.pane(side).path.to_string()}))
+}
+
+fn pane_enter(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let name = req_str(p, "name")?;
+    let path = s.pane(side).path.join(name)?;
+    s.navigate(side, path)?;
+    Ok(json!({"path": s.pane(side).path.to_string()}))
+}
+
+fn pane_up(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    if let Some(parent) = s.pane(side).path.parent() {
+        let from = s.pane(side).path.name().map(String::from);
+        s.navigate(side, parent)?;
+        // Select the folder we came from, like file managers do.
+        if let Some(n) = from {
+            let pane = s.pane_mut(side);
+            pane.selected.insert(n.clone());
+            pane.anchor = Some(n);
+        }
+    }
+    Ok(json!({"path": s.pane(side).path.to_string()}))
+}
+
+fn pane_history(s: &mut Session, p: &Json, back: bool) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let pane = s.pane_mut(side);
+    let target = if back { pane.back.pop() } else { pane.fwd.pop() };
+    let Some(target) = target else { return Ok(json!({})) };
+    let old = std::mem::replace(&mut pane.path, target);
+    if let Err(e) = s.reload(side) {
+        let pane = s.pane_mut(side);
+        let failed = std::mem::replace(&mut pane.path, old);
+        if back {
+            pane.back.push(failed)
+        } else {
+            pane.fwd.push(failed)
+        }
+        return Err(e);
+    }
+    let pane = s.pane_mut(side);
+    if back {
+        pane.fwd.push(old)
+    } else {
+        pane.back.push(old)
+    }
+    pane.selected.clear();
+    Ok(json!({"path": pane.path.to_string()}))
+}
+
+fn pane_back(s: &mut Session, p: &Json) -> Result<Json> {
+    pane_history(s, p, true)
+}
+
+fn pane_forward(s: &mut Session, p: &Json) -> Result<Json> {
+    pane_history(s, p, false)
+}
+
+fn pane_refresh(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let path = s.pane(side).path.to_string();
+    log_remote(s, side, format!("LIST {path}"));
+    s.reload(side)?;
+    Ok(json!({"entries": s.pane(side).listing.len()}))
+}
+
+fn pane_list(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    Ok(json!({
+        "path": s.pane(side).path.to_string(),
+        "entries": s.visible(side),
+        "truncated": s.pane(side).truncated,
+    }))
+}
+
+fn pane_select(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    let names = names(s, p, side);
+    let pane = s.pane_mut(side);
+    pane.selected = names
+        .into_iter()
+        .filter(|n| pane.listing.iter().any(|e| &e.name == n))
+        .collect();
+    pane.anchor = match p.get("anchor").and_then(Json::as_str) {
+        Some(a) => Some(a.to_string()),
+        None => pane.selected.iter().next().cloned(),
+    };
+    s.focus = side;
+    Ok(json!({"selected": s.pane(side).selected}))
+}
+
+fn pane_focus(s: &mut Session, p: &Json) -> Result<Json> {
+    s.focus = side(s, p)?;
+    Ok(json!({}))
+}
+
+fn pane_sort(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    let col: SortCol = serde_json::from_value(p.get("column").cloned().unwrap_or(Json::Null))
+        .map_err(|_| crate::EngineError(tr("column must be name, size, modified or mode").into()))?;
+    let pane = s.pane_mut(side);
+    match p.get("ascending").and_then(Json::as_bool) {
+        Some(asc) => pane.asc = asc,
+        None if pane.sort == col => pane.asc = !pane.asc,
+        None => pane.asc = true,
+    }
+    pane.sort = col;
+    Ok(json!({}))
+}
+
+fn pane_filter(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    s.pane_mut(side).filter = p
+        .get("text")
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(256)
+        .collect();
+    Ok(json!({}))
+}
+
+// ---- files ---------------------------------------------------------------------------------
+
+fn file_mkdir(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let name = req_str(p, "name")?.trim().to_string();
+    validate_name(&name)?;
+    let dir = s.pane(side).path.clone();
+    s.fs_mut(side)?.mkdir(&dir, &name)?;
+    log_remote(s, side, format!("MKD {name}"));
+    s.reload(side)?;
+    let pane = s.pane_mut(side);
+    pane.selected = [name.clone()].into();
+    pane.anchor = Some(name);
+    Ok(json!({}))
+}
+
+fn file_rename(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let from = req_str(p, "from")?.to_string();
+    let to = req_str(p, "to")?.trim().to_string();
+    validate_name(&to)?;
+    if from == to {
+        return Ok(json!({}));
+    }
+    let dir = s.pane(side).path.clone();
+    s.fs_mut(side)?.rename(&dir, &from, &to)?;
+    log_remote(s, side, format!("RNFR {from}"));
+    log_remote(s, side, format!("RNTO {to}"));
+    s.reload(side)?;
+    let pane = s.pane_mut(side);
+    pane.selected = [to.clone()].into();
+    pane.anchor = Some(to);
+    Ok(json!({}))
+}
+
+fn file_delete(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let names = names(s, p, side);
+    if names.is_empty() {
+        return err(tr("Nothing selected"));
+    }
+    let dir = s.pane(side).path.clone();
+    let mut deleted = 0;
+    let mut first_error = None;
+    for n in &names {
+        let r = s.fs_mut(side).and_then(|fs| fs.remove(&dir, n).map_err(Into::into));
+        match r {
+            Ok(()) => {
+                deleted += 1;
+                log_remote(s, side, format!("DELE {n}"));
+            }
+            Err(e) => {
+                s.log(LogKind::Error, e.0.clone());
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    s.reload(side)?;
+    match first_error {
+        Some(e) if deleted == 0 => Err(e),
+        _ => Ok(json!({"deleted": deleted, "failed": names.len() - deleted})),
+    }
+}
+
+fn file_chmod(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let name = req_str(p, "name")?.to_string();
+    let mode = match p.get("mode") {
+        Some(Json::String(t)) => u32::from_str_radix(t, 8).ok(),
+        Some(v) => v.as_u64().and_then(|v| u32::try_from(v).ok()),
+        None => None,
+    }
+    .filter(|m| *m <= 0o7777)
+    .ok_or_else(|| crate::EngineError(tr("mode must be octal, e.g. \"755\"").into()))?;
+    let dir = s.pane(side).path.clone();
+    s.fs_mut(side)?.set_mode(&dir, &name, mode)?;
+    log_remote(s, side, format!("SITE CHMOD {mode:o} {name}"));
+    s.reload(side)?;
+    Ok(json!({}))
+}
+
+// ---- transfers -----------------------------------------------------------------------------
+
+fn enqueue(s: &mut Session, from: Side, name: &str, as_name: &str) -> Result<()> {
+    let src = s.pane(from).path.clone();
+    let dst = s.pane(from.other()).path.clone();
+    let payload = s.fs_mut(from)?.as_memory_mut().and_then(|m| m.export(&src, name));
+    let Some(mut node) = payload else {
+        return err(tr("Transfers are not available yet; they come with milestone M4."));
+    };
+    node.entry.name = as_name.to_string();
+    let size = node.total_size().max(1);
+    let join = |base: &VPath, n: &str| base.join(n).map(|p| p.to_string()).unwrap_or_default();
+    let id = s.next_id;
+    s.next_id += 1;
+    s.transfers.push(Transfer {
+        id,
+        direction: if from == Side::Local {
+            Direction::Upload
+        } else {
+            Direction::Download
+        },
+        name: as_name.to_string(),
+        is_dir: node.entry.is_dir(),
+        from: join(&src, name),
+        to: join(&dst, as_name),
+        to_dir: dst,
+        size,
+        done: 0.0,
+        speed: 0.0,
+        state: TState::Queued,
+        payload: Some(node),
+    });
+    Ok(())
+}
+
+fn exists_in(s: &Session, side: Side, name: &str) -> bool {
+    s.pane(side).listing.iter().any(|e| e.name == name)
+}
+
+fn transfer(s: &mut Session, p: &Json, from: Side) -> Result<Json> {
+    let names = names(s, p, from);
+    if names.is_empty() {
+        return err(tr("Nothing selected"));
+    }
+    let mut queued = 0;
+    let mut conflicts = Vec::new();
+    for n in names {
+        if exists_in(s, from.other(), &n) {
+            conflicts.push(n);
+        } else {
+            enqueue(s, from, &n, &n)?;
+            queued += 1;
+        }
+    }
+    if let Some(choice) = s.settings.conflict_default
+        && !conflicts.is_empty()
+    {
+        let r = resolve(s, from, std::mem::take(&mut conflicts), choice)?;
+        queued += r;
+    }
+    Ok(json!({"queued": queued, "conflicts": conflicts, "side": from}))
+}
+
+fn transfer_upload(s: &mut Session, p: &Json) -> Result<Json> {
+    transfer(s, p, Side::Local)
+}
+
+fn transfer_download(s: &mut Session, p: &Json) -> Result<Json> {
+    transfer(s, p, Side::Remote)
+}
+
+fn resolve(s: &mut Session, from: Side, names: Vec<String>, choice: ConflictChoice) -> Result<usize> {
+    let mut queued = 0;
+    for n in names {
+        match choice {
+            ConflictChoice::Overwrite => {
+                enqueue(s, from, &n, &n)?;
+                queued += 1;
+            }
+            ConflictChoice::OverwriteIfNewer => {
+                let src = s
+                    .pane(from)
+                    .listing
+                    .iter()
+                    .find(|e| e.name == n)
+                    .and_then(|e| e.modified);
+                let dst = s
+                    .pane(from.other())
+                    .listing
+                    .iter()
+                    .find(|e| e.name == n)
+                    .and_then(|e| e.modified);
+                if src > dst {
+                    enqueue(s, from, &n, &n)?;
+                    queued += 1;
+                } else {
+                    s.log(LogKind::Info, trf("Skipped (target is newer): {name}", &[("name", &n)]));
+                }
+            }
+            ConflictChoice::Rename => {
+                let (stem, ext) = match n.rsplit_once('.') {
+                    Some((a, b)) if !a.is_empty() => (a.to_string(), format!(".{b}")),
+                    _ => (n.clone(), String::new()),
+                };
+                let mut i = 1;
+                let target = loop {
+                    let cand = format!("{stem} ({i}){ext}");
+                    if !exists_in(s, from.other(), &cand) || i > 9_999 {
+                        break cand;
+                    }
+                    i += 1;
+                };
+                enqueue(s, from, &n, &target)?;
+                queued += 1;
+            }
+            ConflictChoice::Skip => s.log(LogKind::Info, trf("Skipped: {name}", &[("name", &n)])),
+        }
+    }
+    Ok(queued)
+}
+
+fn transfer_resolve(s: &mut Session, p: &Json) -> Result<Json> {
+    let from = side(s, p)?;
+    let choice: ConflictChoice = serde_json::from_value(p.get("choice").cloned().unwrap_or(Json::Null))
+        .map_err(|_| crate::EngineError(tr("choice must be overwrite, overwriteIfNewer, rename or skip").into()))?;
+    let names = names(s, p, from);
+    let queued = resolve(s, from, names, choice)?;
+    Ok(json!({"queued": queued}))
+}
+
+// ---- queue ---------------------------------------------------------------------------------
+
+fn set_all(s: &mut Session, paused: bool) -> Result<Json> {
+    s.queue_paused = paused;
+    Ok(json!({}))
+}
+
+fn queue_pause_all(s: &mut Session, _: &Json) -> Result<Json> {
+    set_all(s, true)
+}
+
+fn queue_resume_all(s: &mut Session, _: &Json) -> Result<Json> {
+    set_all(s, false)
+}
+
+fn queue_retry_failed(s: &mut Session, _: &Json) -> Result<Json> {
+    for t in &mut s.transfers {
+        if matches!(t.state, TState::Failed(_)) {
+            t.state = TState::Queued;
+            t.done = 0.0;
+        }
+    }
+    Ok(json!({}))
+}
+
+fn queue_clear_done(s: &mut Session, _: &Json) -> Result<Json> {
+    s.transfers.retain(|t| t.state != TState::Done);
+    Ok(json!({}))
+}
+
+fn with_transfer(s: &mut Session, p: &Json, f: impl FnOnce(&mut Transfer)) -> Result<Json> {
+    let id = req_u64(p, "id")?;
+    let t = s
+        .transfers
+        .iter_mut()
+        .find(|t| t.id == id)
+        .ok_or_else(|| crate::EngineError(tr("Unknown transfer").into()))?;
+    f(t);
+    Ok(json!({}))
+}
+
+fn queue_pause(s: &mut Session, p: &Json) -> Result<Json> {
+    with_transfer(s, p, |t| {
+        if matches!(t.state, TState::Queued | TState::Running) {
+            t.state = TState::Paused;
+        }
+    })
+}
+
+fn queue_resume(s: &mut Session, p: &Json) -> Result<Json> {
+    with_transfer(s, p, |t| {
+        if t.state == TState::Paused {
+            t.state = TState::Queued;
+        }
+    })
+}
+
+fn queue_retry(s: &mut Session, p: &Json) -> Result<Json> {
+    with_transfer(s, p, |t| {
+        t.state = TState::Queued;
+        t.done = 0.0;
+    })
+}
+
+fn queue_cancel(s: &mut Session, p: &Json) -> Result<Json> {
+    let id = req_u64(p, "id")?;
+    s.transfers.retain(|t| t.id != id);
+    Ok(json!({}))
+}
+
+fn queue_list(s: &mut Session, _: &Json) -> Result<Json> {
+    Ok(Json::Array(s.transfers.iter().map(Transfer::to_json).collect()))
+}
+
+// ---- settings, state -----------------------------------------------------------------------
+
+fn toggle_hidden(s: &mut Session, _: &Json) -> Result<Json> {
+    s.settings.show_hidden = !s.settings.show_hidden;
+    Ok(json!({"showHidden": s.settings.show_hidden}))
+}
+
+fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
+    if let Some(n) = p.get("parallel").and_then(Json::as_u64) {
+        s.settings.parallel = (n as usize).clamp(1, 8);
+    }
+    if let Some(b) = p.get("showHidden").and_then(Json::as_bool) {
+        s.settings.show_hidden = b;
+    }
+    if let Some(b) = p.get("confirmDelete").and_then(Json::as_bool) {
+        s.settings.confirm_delete = b;
+    }
+    if let Some(v) = p.get("conflictDefault") {
+        s.settings.conflict_default = if v.as_str() == Some("ask") {
+            None
+        } else {
+            serde_json::from_value(v.clone()).ok()
+        };
+    }
+    Ok(json!({}))
+}
+
+fn log_clear(s: &mut Session, _: &Json) -> Result<Json> {
+    s.log.clear();
+    Ok(json!({}))
+}
+
+fn session_state(s: &mut Session, _: &Json) -> Result<Json> {
+    let conn = match &s.conn {
+        Conn::Off => json!({"state": "off"}),
+        Conn::Connecting { site, .. } => json!({"state": "connecting", "host": site.host}),
+        Conn::Online { site } => {
+            json!({"state": "online", "host": site.host, "protocol": site.protocol, "user": site.user})
+        }
+    };
+    Ok(json!({
+        "demo": s.demo,
+        "connection": conn,
+        "local": s.local.path.to_string(),
+        "remote": if s.is_online() { Json::String(s.remote.path.to_string()) } else { Json::Null },
+        "transfers": s.transfers.len(),
+    }))
+}
+
+macro_rules! spec {
+    ($id:literal, $label:literal, $shortcut:expr, $params:literal, $palette:literal, $enabled:path, $run:path) => {
+        CommandSpec {
+            id: $id,
+            label: $label,
+            shortcut: $shortcut,
+            params: $params,
+            palette: $palette,
+            enabled: $enabled,
+            run: $run,
+        }
+    };
+}
+
+pub static COMMANDS: &[CommandSpec] = &[
+    spec!(
+        "site.connect",
+        "Connect",
+        None,
+        "{id, trust?: \"once\"|\"remember\"}",
+        false,
+        always,
+        site_connect
+    ),
+    spec!(
+        "site.quickConnect",
+        "Quick connect",
+        None,
+        "{host, protocol?, user?, port?, trust?}",
+        false,
+        always,
+        site_quick_connect
+    ),
+    spec!(
+        "site.disconnect",
+        "Disconnect",
+        Some("Cmd+D"),
+        "{}",
+        true,
+        connected_or_connecting,
+        disconnect
+    ),
+    spec!(
+        "site.reconnect",
+        "Reconnect",
+        Some("Cmd+R"),
+        "{}",
+        true,
+        always,
+        reconnect
+    ),
+    spec!("site.save", "Save server", None, "{site}", false, always, site_save),
+    spec!("site.delete", "Delete server", None, "{id}", false, always, site_delete),
+    spec!(
+        "site.duplicate",
+        "Duplicate server",
+        None,
+        "{id}",
+        false,
+        always,
+        site_duplicate
+    ),
+    spec!("site.select", "Select server", None, "{id}", false, always, site_select),
+    spec!("site.list", "List servers", None, "{}", false, always, site_list),
+    spec!(
+        "pane.open",
+        "Open folder",
+        None,
+        "{side?, path}",
+        false,
+        always,
+        pane_open
+    ),
+    spec!(
+        "pane.enter",
+        "Open subfolder",
+        None,
+        "{side?, name}",
+        false,
+        always,
+        pane_enter
+    ),
+    spec!(
+        "pane.up",
+        "Parent folder",
+        Some("Backspace"),
+        "{side?}",
+        true,
+        always,
+        pane_up
+    ),
+    spec!(
+        "pane.back",
+        "Back",
+        Some("Alt+Left"),
+        "{side?}",
+        true,
+        always,
+        pane_back
+    ),
+    spec!(
+        "pane.forward",
+        "Forward",
+        Some("Alt+Right"),
+        "{side?}",
+        true,
+        always,
+        pane_forward
+    ),
+    spec!(
+        "pane.refresh",
+        "Refresh",
+        Some("F5"),
+        "{side?}",
+        true,
+        always,
+        pane_refresh
+    ),
+    spec!("pane.list", "List folder", None, "{side?}", false, always, pane_list),
+    spec!(
+        "pane.select",
+        "Select",
+        None,
+        "{side?, names, anchor?}",
+        false,
+        always,
+        pane_select
+    ),
+    spec!("pane.focus", "Focus pane", None, "{side}", false, always, pane_focus),
+    spec!(
+        "pane.sort",
+        "Sort",
+        None,
+        "{side?, column, ascending?}",
+        false,
+        always,
+        pane_sort
+    ),
+    spec!(
+        "pane.filter",
+        "Filter",
+        None,
+        "{side?, text}",
+        false,
+        always,
+        pane_filter
+    ),
+    spec!(
+        "file.mkdir",
+        "New folder",
+        Some("Cmd+Shift+N"),
+        "{side?, name}",
+        false,
+        always,
+        file_mkdir
+    ),
+    spec!(
+        "file.rename",
+        "Rename",
+        Some("F2"),
+        "{side?, from, to}",
+        false,
+        always,
+        file_rename
+    ),
+    spec!(
+        "file.delete",
+        "Delete",
+        Some("Del"),
+        "{side?, names?}",
+        false,
+        always,
+        file_delete
+    ),
+    spec!(
+        "file.chmod",
+        "Change permissions",
+        None,
+        "{side?, name, mode}",
+        false,
+        always,
+        file_chmod
+    ),
+    spec!(
+        "transfer.upload",
+        "Upload selection",
+        None,
+        "{names?}",
+        true,
+        online,
+        transfer_upload
+    ),
+    spec!(
+        "transfer.download",
+        "Download selection",
+        None,
+        "{names?}",
+        true,
+        online,
+        transfer_download
+    ),
+    spec!(
+        "transfer.resolve",
+        "Resolve conflicts",
+        None,
+        "{side, names, choice}",
+        false,
+        online,
+        transfer_resolve
+    ),
+    spec!("queue.pauseAll", "Pause all", None, "{}", true, always, queue_pause_all),
+    spec!(
+        "queue.resumeAll",
+        "Resume all",
+        None,
+        "{}",
+        true,
+        always,
+        queue_resume_all
+    ),
+    spec!(
+        "queue.retryFailed",
+        "Retry failed",
+        None,
+        "{}",
+        true,
+        always,
+        queue_retry_failed
+    ),
+    spec!(
+        "queue.clearDone",
+        "Clear finished",
+        None,
+        "{}",
+        true,
+        always,
+        queue_clear_done
+    ),
+    spec!(
+        "queue.pause",
+        "Pause transfer",
+        None,
+        "{id}",
+        false,
+        always,
+        queue_pause
+    ),
+    spec!(
+        "queue.resume",
+        "Resume transfer",
+        None,
+        "{id}",
+        false,
+        always,
+        queue_resume
+    ),
+    spec!(
+        "queue.retry",
+        "Retry transfer",
+        None,
+        "{id}",
+        false,
+        always,
+        queue_retry
+    ),
+    spec!(
+        "queue.cancel",
+        "Cancel transfer",
+        None,
+        "{id}",
+        false,
+        always,
+        queue_cancel
+    ),
+    spec!("queue.list", "List transfers", None, "{}", false, always, queue_list),
+    spec!(
+        "view.toggleHidden",
+        "Show hidden files",
+        Some("Cmd+H"),
+        "{}",
+        true,
+        always,
+        toggle_hidden
+    ),
+    spec!(
+        "settings.set",
+        "Change settings",
+        None,
+        "{parallel?, showHidden?, confirmDelete?, conflictDefault?}",
+        false,
+        always,
+        settings_set
+    ),
+    spec!("log.clear", "Clear log", None, "{}", false, always, log_clear),
+    spec!(
+        "session.state",
+        "Session state",
+        None,
+        "{}",
+        false,
+        always,
+        session_state
+    ),
+];

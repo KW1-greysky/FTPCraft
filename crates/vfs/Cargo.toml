@@ -1,0 +1,16 @@
+[package]
+name = "ftpcraft-vfs"
+description = "File system abstraction: local disk and in-memory (demo, tests)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ftpcraft-core.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

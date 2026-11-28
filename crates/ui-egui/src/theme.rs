@@ -14,9 +14,9 @@ pub enum ThemeMode {
 impl ThemeMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "System",
-            Self::Light => "Hell",
-            Self::Dark => "Dunkel",
+            Self::System => ftpcraft_i18n::tr("System"),
+            Self::Light => ftpcraft_i18n::tr("Light"),
+            Self::Dark => ftpcraft_i18n::tr("Dark"),
         }
     }
 

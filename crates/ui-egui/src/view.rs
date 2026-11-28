@@ -1,15 +1,17 @@
-//! Main window layout: menu bar, quick connect, server sidebar, two file panes,
+//! Main window: title bar with menus, quick connect, server sidebar, two file panes,
 //! transfer queue and status bar.
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Id, Key, KeyboardShortcut, Layout, Margin, Modifiers, Order, Rect,
     RichText, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
+use ftpcraft_core::{Entry, EntryKind, Protocol, mode_string};
+use ftpcraft_engine::{Conn, Direction, LogKind, Side, SortCol, TState};
+use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, tr, trf};
+use serde_json::json;
 
-use crate::app::{App, BottomTab, Conn, Dir, Drag, LogKind, Side, SortCol, TState};
-use crate::commands::{self, COMMANDS, MENUS};
+use crate::app::{App, BottomTab, Drag, MENUS, command_meta, shortcut_text};
 use crate::icons::{self, Icon};
-use crate::mock::{self, Node};
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets;
 
@@ -17,15 +19,26 @@ impl App {
     pub fn show(&mut self, ui: &mut Ui) {
         let t = Tokens::for_theme(ui.ctx().theme());
         let dt = f64::from(ui.input(|i| i.stable_dt).min(0.1));
-        if self.tick(dt) {
+        if self.s.tick(dt) {
             ui.ctx().request_repaint();
+        }
+        if let Some((_, until)) = &self.notice
+            && self.s.now > *until
+        {
+            self.notice = None;
+        }
+        if self.notice.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        if let Some(text) = self.clipboard.take() {
+            ui.ctx().copy_text(text);
         }
         self.shortcuts(ui);
         self.external_drop(ui);
-
         if self.custom_frame {
             self.window_frame(ui);
         }
+
         egui::Panel::top("menubar")
             .frame(egui::Frame::new().fill(t.bg).inner_margin(Margin {
                 left: if cfg!(target_os = "macos") { 78 } else { 12 },
@@ -35,12 +48,12 @@ impl App {
             }))
             .show_separator_line(false)
             .exact_size(42.0)
-            .show(ui, |ui| self.menu_bar(ui, &t));
+            .show(ui, |ui| self.title_bar(ui, &t));
         egui::Panel::top("toolbar")
             .frame(egui::Frame::new().fill(t.bg).inner_margin(Margin {
                 left: 12,
                 right: 12,
-                top: 6,
+                top: 2,
                 bottom: 8,
             }))
             .show_separator_line(false)
@@ -160,7 +173,7 @@ impl App {
             (cmd, Key::B, "view.toggleSidebar"),
             (cmd, Key::J, "view.toggleQueue"),
             (cmd, Key::H, "view.toggleHidden"),
-            (cmd | Modifiers::SHIFT, Key::N, "pane.newFolder"),
+            (cmd | Modifiers::SHIFT, Key::N, "file.mkdir"),
             (cmd, Key::Q, "app.quit"),
         ];
         let mut fire = Vec::new();
@@ -174,13 +187,15 @@ impl App {
         let typing = ui.ctx().egui_wants_keyboard_input();
         if !typing && self.dialog.is_none() && self.palette.is_none() {
             ui.input_mut(|i| {
-                for (k, id) in [
-                    (Key::F5, "pane.refresh"),
-                    (Key::F2, "file.rename"),
-                    (Key::Delete, "file.delete"),
-                    (Key::Backspace, "pane.up"),
+                for (m, k, id) in [
+                    (Modifiers::NONE, Key::F5, "pane.refresh"),
+                    (Modifiers::NONE, Key::F2, "file.rename"),
+                    (Modifiers::NONE, Key::Delete, "file.delete"),
+                    (Modifiers::NONE, Key::Backspace, "pane.up"),
+                    (Modifiers::ALT, Key::ArrowLeft, "pane.back"),
+                    (Modifiers::ALT, Key::ArrowRight, "pane.forward"),
                 ] {
-                    if i.consume_key(Modifiers::NONE, k) {
+                    if i.consume_key(m, k) {
                         fire.push(id);
                     }
                 }
@@ -194,7 +209,7 @@ impl App {
         }
     }
 
-    /// Arrow keys move the selection in the focused pane, Enter opens.
+    /// Arrow keys move the selection in the focused pane, Enter opens or transfers.
     fn keyboard_selection(&mut self, ui: &mut Ui) {
         let (down, up, enter, all) = ui.input_mut(|i| {
             (
@@ -207,83 +222,66 @@ impl App {
         if !(down || up || enter || all) {
             return;
         }
-        let side = self.focus;
-        if side == Side::Remote && !self.is_online() {
+        let side = self.s.focus;
+        if side == Side::Remote && !self.s.is_online() {
             return;
         }
-        let entries = self.entries(side);
+        let entries = self.s.visible(side);
         if all {
-            self.pane_mut(side).selected = entries.iter().map(|n| n.name.clone()).collect();
+            let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+            self.exec("pane.select", json!({"side": side, "names": names}));
             return;
         }
         if enter {
-            let sel: Vec<String> = self.pane(side).selected.iter().cloned().collect();
+            let sel: Vec<String> = self.s.pane(side).selected.iter().cloned().collect();
             if let [one] = sel.as_slice()
-                && let Some(n) = entries.iter().find(|n| &n.name == one)
-                && n.dir
+                && entries.iter().any(|e| &e.name == one && e.is_dir())
             {
-                let mut p = self.pane(side).path.clone();
-                p.push(n.name.clone());
-                self.pane_mut(side).go(p);
+                self.exec("pane.enter", json!({"side": side, "name": one}));
             } else if !sel.is_empty() {
-                self.request_transfer(side, sel);
+                self.transfer(side, sel);
             }
             return;
         }
-        let pane = self.pane(side);
+        let pane = self.s.pane(side);
         let cur = pane
             .anchor
             .as_ref()
-            .and_then(|a| entries.iter().position(|n| &n.name == a));
+            .and_then(|a| entries.iter().position(|e| &e.name == a));
         let next = match (cur, down) {
             (None, _) => 0,
             (Some(i), true) => (i + 1).min(entries.len().saturating_sub(1)),
             (Some(i), false) => i.saturating_sub(1),
         };
-        if let Some(n) = entries.get(next) {
-            let pane = self.pane_mut(side);
-            pane.selected.clear();
-            pane.selected.insert(n.name.clone());
-            pane.anchor = Some(n.name.clone());
+        if let Some(e) = entries.get(next) {
+            self.exec("pane.select", json!({"side": side, "names": [e.name]}));
         }
     }
 
     /// Files dropped from the operating system's file manager.
     fn external_drop(&mut self, ui: &mut Ui) {
-        let dropped = ui.input(|i| i.raw.dropped_files.clone());
-        if dropped.is_empty() {
-            return;
-        }
-        if !self.is_online() {
-            self.notify("Nicht verbunden – Dateien können erst nach dem Verbinden hochgeladen werden");
-            return;
-        }
-        for f in dropped {
-            let path = f.path().to_path_buf();
-            let name = path
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if name.is_empty() {
-                continue;
-            }
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            self.enqueue(Side::Local, Node::file(&name, size, "28.11.2026 09:41"));
+        let dropped = ui.input(|i| !i.raw.dropped_files.is_empty());
+        if dropped {
+            self.notify(tr(
+                "Uploading files dropped from outside FTPCraft comes with milestone M4.",
+            ));
         }
     }
 
-    // ---- top ------------------------------------------------------------------------------
+    // ---- title bar ------------------------------------------------------------------------
 
-    fn menu_bar(&mut self, ui: &mut Ui, t: &Tokens) {
+    fn title_bar(&mut self, ui: &mut Ui, t: &Tokens) {
         // The whole bar moves the window; widgets added afterwards take priority over it.
         let bar = ui.max_rect();
         let drag = ui.interact(bar, Id::unique("title_drag"), Sense::click_and_drag());
-        if drag.drag_started_by(egui::PointerButton::Primary) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
-        if drag.double_clicked() {
-            let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        if self.custom_frame {
+            if drag.drag_started_by(egui::PointerButton::Primary) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if drag.double_clicked() {
+                let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+            }
         }
         ui.horizontal_centered(|ui| {
             // Menu titles without frames, like a native menu bar.
@@ -299,27 +297,24 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new("FTPCraft").strong().size(14.0));
             ui.add_space(12.0);
-            for menu in MENUS {
-                ui.menu_button(RichText::new(menu).color(t.text_muted), |ui| {
-                    ui.set_min_width(230.0);
-                    for spec in COMMANDS.iter().filter(|c| c.menu == menu) {
-                        let mut b = egui::Button::new(spec.label);
-                        if let Some(s) = commands::shortcut_text(spec) {
-                            b = b.shortcut_text(s);
-                        }
-                        if ui.add_enabled(self.enabled(spec.id), b).clicked() {
-                            self.run(spec.id);
-                            ui.close();
-                        }
-                        if matches!(
-                            spec.id,
-                            "file.copyPath"
-                                | "site.edit"
-                                | "transfer.download"
-                                | "queue.clearDone"
-                                | "view.toggleHidden"
-                        ) {
+            for (menu, ids) in MENUS {
+                ui.menu_button(RichText::new(tr(menu)).color(t.text_muted), |ui| {
+                    ui.set_min_width(240.0);
+                    for id in *ids {
+                        if *id == "-" {
                             ui.separator();
+                            continue;
+                        }
+                        let Some((label, shortcut)) = command_meta(id) else {
+                            continue;
+                        };
+                        let mut b = egui::Button::new(tr(label));
+                        if let Some(s) = shortcut {
+                            b = b.shortcut_text(shortcut_text(s));
+                        }
+                        if ui.add_enabled(self.enabled(id), b).clicked() {
+                            self.run(id);
+                            ui.close();
                         }
                     }
                 });
@@ -330,17 +325,17 @@ impl App {
                     ui.add_space(10.0);
                 }
                 let (icon, next, tip) = match self.theme {
-                    ThemeMode::System => (Icon::Gear, ThemeMode::Light, "Design: System (klicken für Hell)"),
-                    ThemeMode::Light => (Icon::Sun, ThemeMode::Dark, "Design: Hell (klicken für Dunkel)"),
-                    ThemeMode::Dark => (Icon::Moon, ThemeMode::System, "Design: Dunkel (klicken für System)"),
+                    ThemeMode::System => (Icon::Gear, ThemeMode::Light, tr("Theme: System (click for Light)")),
+                    ThemeMode::Light => (Icon::Sun, ThemeMode::Dark, tr("Theme: Light (click for Dark)")),
+                    ThemeMode::Dark => (Icon::Moon, ThemeMode::System, tr("Theme: Dark (click for System)")),
                 };
                 if icons::button(ui, t, icon, tip).clicked() {
                     self.theme = next;
                 }
                 // Palette trigger styled like a search field.
                 let (rect, resp) = ui.allocate_exact_size(vec2(240.0, 26.0), Sense::click());
-                let resp = resp.on_hover_text("Befehle und Server durchsuchen");
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Befehle durchsuchen"));
+                let resp = resp.on_hover_text(tr("Search commands and servers"));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Search commands…")));
                 ui.painter().rect(
                     rect,
                     t.r_small(),
@@ -357,15 +352,14 @@ impl App {
                 ui.painter().text(
                     rect.left_center() + vec2(28.0, 0.0),
                     Align2::LEFT_CENTER,
-                    "Befehle durchsuchen …",
+                    tr("Search commands…"),
                     FontId::proportional(12.5),
                     t.text_muted,
                 );
-                let key = if cfg!(target_os = "macos") { "⌘K" } else { "Strg K" };
                 ui.painter().text(
                     rect.right_center() - vec2(8.0, 0.0),
                     Align2::RIGHT_CENTER,
-                    key,
+                    shortcut_text("Cmd+K").replace('+', " "),
                     FontId::proportional(11.0),
                     t.text_muted,
                 );
@@ -391,16 +385,8 @@ impl App {
             .corner_radius(t.r())
             .inner_margin(Margin::same(4))
             .show(&mut left, |ui| {
-                if icons::button_ex(
-                    ui,
-                    t,
-                    Icon::Sidebar,
-                    "Serverliste ein-/ausblenden (Strg+B)",
-                    self.sidebar_open,
-                    true,
-                )
-                .clicked()
-                {
+                let tip = format!("{} ({})", tr("Toggle server list"), shortcut_text("Cmd+B"));
+                if icons::button_ex(ui, t, Icon::Sidebar, &tip, self.sidebar_open, true).clicked() {
                     self.run("view.toggleSidebar");
                 }
             });
@@ -410,21 +396,14 @@ impl App {
                 .max_rect(row)
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        let online = !matches!(self.conn, Conn::Off);
-        if icons::button_ex(&mut right, t, Icon::Close, "Trennen (Strg+D)", false, online).clicked() {
+        let online = !matches!(self.s.conn, Conn::Off);
+        let tip = format!("{} ({})", tr("Disconnect"), shortcut_text("Cmd+D"));
+        if icons::button_ex(&mut right, t, Icon::Close, &tip, false, online).clicked() {
             self.run("site.disconnect");
         }
-        let can_reconnect = online || self.selected_site.is_some();
-        if icons::button_ex(
-            &mut right,
-            t,
-            Icon::Refresh,
-            "Erneut verbinden (Strg+R)",
-            false,
-            can_reconnect,
-        )
-        .clicked()
-        {
+        let can_reconnect = online || self.s.selected_site.is_some();
+        let tip = format!("{} ({})", tr("Reconnect"), shortcut_text("Cmd+R"));
+        if icons::button_ex(&mut right, t, Icon::Refresh, &tip, false, can_reconnect).clicked() {
             self.run("site.reconnect");
         }
 
@@ -444,12 +423,12 @@ impl App {
             .inner_margin(Margin::symmetric(8, 4))
             .show(&mut center, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(widgets::muted(t, "Schnellverbindung"));
+                    ui.label(widgets::muted(t, tr("Quick connect")));
                     egui::ComboBox::from_id_salt("qc_proto")
                         .width(70.0)
                         .selected_text(self.quick.protocol.label())
                         .show_ui(ui, |ui| {
-                            for p in mock::Protocol::ALL {
+                            for p in Protocol::ALL {
                                 ui.selectable_value(&mut self.quick.protocol, p, p.label());
                             }
                         });
@@ -457,18 +436,18 @@ impl App {
                     let enter = |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(Key::Enter));
                     let r1 = ui.add(
                         TextEdit::singleline(&mut self.quick.host)
-                            .hint_text("Host oder sftp://…")
+                            .hint_text(tr("Host or sftp://…"))
                             .desired_width(210.0),
                     );
                     let r2 = ui.add(
                         TextEdit::singleline(&mut self.quick.user)
-                            .hint_text("Benutzer")
+                            .hint_text(tr("User"))
                             .desired_width(120.0),
                     );
                     let r3 = ui.add(
                         TextEdit::singleline(&mut self.quick.password)
                             .password(true)
-                            .hint_text("Passwort")
+                            .hint_text(tr("Password"))
                             .desired_width(120.0),
                     );
                     let r4 = ui.add(
@@ -477,8 +456,15 @@ impl App {
                             .desired_width(46.0),
                     );
                     let go = enter(&r1) || enter(&r2) || enter(&r3) || enter(&r4);
-                    if widgets::primary(ui, t, "Verbinden").clicked() || go {
-                        self.quick_connect();
+                    if widgets::primary(ui, t, tr("Connect")).clicked() || go {
+                        let port: Option<u16> = self.quick.port.trim().parse().ok();
+                        self.exec(
+                            "site.quickConnect",
+                            json!({
+                                "host": self.quick.host, "protocol": self.quick.protocol,
+                                "user": self.quick.user, "port": port,
+                            }),
+                        );
                     }
                 });
             });
@@ -495,37 +481,48 @@ impl App {
         t.card().inner_margin(Margin::same(10)).show(ui, |ui| {
             ui.set_min_height(ui.available_height());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Server").strong());
+                ui.label(RichText::new(tr("Servers")).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icons::button(ui, t, Icon::Plus, "Neuer Server (Strg+N)").clicked() {
+                    let tip = format!("{} ({})", tr("New server…"), shortcut_text("Cmd+N"));
+                    if icons::button(ui, t, Icon::Plus, &tip).clicked() {
                         self.run("site.new");
                     }
                 });
             });
             ui.add(
                 TextEdit::singleline(&mut self.site_filter)
-                    .hint_text("Server suchen")
+                    .hint_text(tr("Search servers"))
                     .desired_width(f32::INFINITY),
             );
             ui.add_space(4.0);
 
             let filter = self.site_filter.to_lowercase();
             let mut groups: Vec<String> = Vec::new();
-            for s in &self.sites {
+            for s in &self.s.sites {
                 if !groups.contains(&s.group) {
                     groups.push(s.group.clone());
                 }
             }
-            let online_id = match &self.conn {
+            let active = match &self.s.conn {
                 Conn::Online { site } => Some((site.id, true)),
                 Conn::Connecting { site, .. } => Some((site.id, false)),
                 Conn::Off => None,
             };
-            let mut connect = None;
-            let mut edit = None;
+            let mut act: Option<(&str, u32)> = None;
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                if self.s.sites.is_empty() {
+                    ui.add_space(20.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(widgets::muted(t, tr("No servers yet.")));
+                        ui.add_space(6.0);
+                        if widgets::secondary(ui, t, tr("New server…")).clicked() {
+                            act = Some(("new", 0));
+                        }
+                    });
+                }
                 for g in groups {
                     let sites: Vec<_> = self
+                        .s
                         .sites
                         .iter()
                         .filter(|s| s.group == g)
@@ -538,9 +535,10 @@ impl App {
                         continue;
                     }
                     ui.add_space(6.0);
-                    widgets::section_label(ui, t, &g);
+                    let title = if g.is_empty() { tr("Ungrouped") } else { g.as_str() };
+                    widgets::section_label(ui, t, title);
                     for s in sites {
-                        let selected = self.selected_site == Some(s.id);
+                        let selected = self.s.selected_site == Some(s.id);
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                         resp.widget_info(|| {
                             egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, &s.name)
@@ -573,46 +571,59 @@ impl App {
                             FontId::proportional(11.0),
                             t.text_muted,
                         );
-                        if let Some((id, done)) = online_id
+                        if let Some((id, online)) = active
                             && id == s.id
                         {
-                            let c = if done { t.success } else { t.warning };
+                            let c = if online { t.success } else { t.warning };
                             ui.painter()
                                 .circle_filled(rect.right_center() - vec2(12.0, 0.0), 4.0, c);
                         }
                         if resp.clicked() {
-                            self.selected_site = Some(s.id);
+                            act = Some(("select", s.id));
                         }
                         if resp.double_clicked() {
-                            connect = Some(s.clone());
+                            act = Some(("connect", s.id));
                         }
-                        let sc = s.clone();
                         resp.context_menu(|ui| {
-                            if ui.button("Verbinden").clicked() {
-                                connect = Some(sc.clone());
-                                ui.close();
-                            }
-                            if ui.button("Bearbeiten …").clicked() {
-                                edit = Some(sc.id);
-                                ui.close();
-                            }
-                            if ui.button("Duplizieren").clicked() {
-                                ui.close();
+                            for (key, label) in [
+                                ("connect", tr("Connect")),
+                                ("edit", tr("Edit…")),
+                                ("duplicate", tr("Duplicate")),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    act = Some((key, s.id));
+                                    ui.close();
+                                }
                             }
                             ui.separator();
-                            if ui.button(RichText::new("Löschen …").color(t.danger)).clicked() {
+                            if ui.button(RichText::new(tr("Delete…")).color(t.danger)).clicked() {
+                                act = Some(("delete", s.id));
                                 ui.close();
                             }
                         });
                     }
                 }
             });
-            if let Some(s) = connect {
-                self.connect(s);
-            }
-            if let Some(id) = edit {
-                self.selected_site = Some(id);
-                self.run("site.edit");
+            match act {
+                Some(("new", _)) => self.run("site.new"),
+                Some(("select", id)) => {
+                    self.exec("site.select", json!({"id": id}));
+                }
+                Some(("connect", id)) => {
+                    self.exec("site.connect", json!({"id": id}));
+                }
+                Some(("edit", id)) => {
+                    self.exec("site.select", json!({"id": id}));
+                    self.run("site.edit");
+                }
+                Some(("duplicate", id)) => {
+                    self.exec("site.duplicate", json!({"id": id}));
+                }
+                Some(("delete", id)) => {
+                    let name = self.s.site(id).map(|s| s.name.clone()).unwrap_or_default();
+                    self.dialog = Some(crate::app::Dialog::DeleteSite { id, name });
+                }
+                _ => {}
             }
         });
     }
@@ -632,7 +643,7 @@ impl App {
 
     fn pane_ui(&mut self, ui: &mut Ui, t: &Tokens, side: Side) {
         let rect = ui.max_rect();
-        let focused = self.focus == side;
+        let focused = self.s.focus == side;
         let drop_target = self.drag.as_ref().is_some_and(|d| d.from != side)
             && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| rect.contains(p));
         let border = if drop_target {
@@ -646,13 +657,14 @@ impl App {
             .rect(rect, t.r(), t.surface, border, egui::StrokeKind::Inside);
         // Clicking anywhere in a pane focuses it.
         if ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))) {
-            self.focus = side;
+            self.s.focus = side;
         }
 
         let inner = rect.shrink(1.0);
         let mut ui = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         ui.set_clip_rect(inner);
         let ui = &mut ui;
+        let usable = side == Side::Local || self.s.is_online();
 
         // Header: title + tools
         ui.add_space(8.0);
@@ -661,44 +673,49 @@ impl App {
             match side {
                 Side::Local => {
                     icons::show(ui, Icon::Home, 16.0, t.text_muted);
-                    ui.label(RichText::new("Lokal").strong());
+                    ui.label(RichText::new(tr("Local")).strong());
+                    if self.s.demo {
+                        widgets::badge(ui, t, tr("Demo"), t.warning);
+                    }
                 }
                 Side::Remote => {
-                    let (name, enc) = match &self.conn {
+                    let (name, proto) = match &self.s.conn {
                         Conn::Online { site } => (site.name.clone(), Some(site.protocol)),
-                        Conn::Connecting { site, .. } => (format!("{} – verbinde …", site.name), None),
-                        Conn::Off => ("Server".into(), None),
+                        Conn::Connecting { site, .. } => (trf("{name} – connecting …", &[("name", &site.name)]), None),
+                        Conn::Off => (tr("Server").to_string(), None),
                     };
                     icons::show(ui, Icon::Server, 16.0, t.text_muted);
                     ui.label(RichText::new(name).strong());
-                    if let Some(p) = enc {
+                    if let Some(p) = proto {
                         widgets::badge(ui, t, p.label(), if p.encrypted() { t.success } else { t.warning });
                     }
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(6.0);
-                let enabled = side == Side::Local || self.is_online();
-                if icons::button_ex(ui, t, Icon::NewFolder, "Neuer Ordner (Strg+Umschalt+N)", false, enabled).clicked()
-                {
-                    self.focus = side;
-                    self.run("pane.newFolder");
+                let tip = format!("{} ({})", tr("New folder"), shortcut_text("Cmd+Shift+N"));
+                if icons::button_ex(ui, t, Icon::NewFolder, &tip, false, usable).clicked() {
+                    self.s.focus = side;
+                    self.run("file.mkdir");
                 }
-                if icons::button_ex(ui, t, Icon::Refresh, "Aktualisieren (F5)", false, enabled).clicked() {
-                    self.focus = side;
-                    self.run("pane.refresh");
+                let tip = format!("{} (F5)", tr("Refresh"));
+                if icons::button_ex(ui, t, Icon::Refresh, &tip, false, usable).clicked() {
+                    self.exec("pane.refresh", json!({"side": side}));
                 }
-                let pane = self.pane_mut(side);
-                ui.add_enabled(
-                    enabled,
-                    TextEdit::singleline(&mut pane.filter)
-                        .hint_text("Filtern")
+                let mut filter = self.s.pane(side).filter.clone();
+                let r = ui.add_enabled(
+                    usable,
+                    TextEdit::singleline(&mut filter)
+                        .hint_text(tr("Filter"))
                         .desired_width(130.0),
                 );
+                if r.changed() {
+                    self.exec("pane.filter", json!({"side": side, "text": filter}));
+                }
             });
         });
 
-        if side == Side::Remote && !self.is_online() {
+        if !usable {
             self.remote_empty(ui, t);
             return;
         }
@@ -708,25 +725,17 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.x = 2.0;
-            let pane = self.pane(side);
-            let (can_back, can_fwd, can_up) = (!pane.back.is_empty(), !pane.fwd.is_empty(), !pane.path.is_empty());
-            if icons::button_ex(ui, t, Icon::Back, "Zurück", false, can_back).clicked() {
-                let pane = self.pane_mut(side);
-                if let Some(p) = pane.back.pop() {
-                    pane.fwd.push(std::mem::replace(&mut pane.path, p));
-                    pane.selected.clear();
-                }
+            let pane = self.s.pane(side);
+            let (can_back, can_fwd, can_up) = (!pane.back.is_empty(), !pane.fwd.is_empty(), !pane.path.is_root());
+            if icons::button_ex(ui, t, Icon::Back, tr("Back"), false, can_back).clicked() {
+                self.exec("pane.back", json!({"side": side}));
             }
-            if icons::button_ex(ui, t, Icon::Forward, "Vor", false, can_fwd).clicked() {
-                let pane = self.pane_mut(side);
-                if let Some(p) = pane.fwd.pop() {
-                    pane.back.push(std::mem::replace(&mut pane.path, p));
-                    pane.selected.clear();
-                }
+            if icons::button_ex(ui, t, Icon::Forward, tr("Forward"), false, can_fwd).clicked() {
+                self.exec("pane.forward", json!({"side": side}));
             }
-            if icons::button_ex(ui, t, Icon::Up, "Übergeordneter Ordner (Rücktaste)", false, can_up).clicked() {
-                self.focus = side;
-                self.run("pane.up");
+            let tip = format!("{} ({})", tr("Parent folder"), shortcut_text("Backspace"));
+            if icons::button_ex(ui, t, Icon::Up, &tip, false, can_up).clicked() {
+                self.exec("pane.up", json!({"side": side}));
             }
             ui.add_space(6.0);
             self.breadcrumbs(ui, t, side);
@@ -734,7 +743,7 @@ impl App {
         ui.add_space(4.0);
 
         // Column header
-        let entries = self.entries(side);
+        let entries = self.s.visible(side);
         let cols = Columns::new(inner.width(), side);
         let (hrect, _) = ui.allocate_exact_size(vec2(inner.width(), 24.0), Sense::hover());
         ui.painter().rect_filled(hrect, CornerRadius::ZERO, t.surface_alt);
@@ -744,8 +753,8 @@ impl App {
             .hline(hrect.x_range(), hrect.top(), Stroke::new(1.0, t.border));
         for (col, label, x, w, right) in cols.headers() {
             let r = Rect::from_min_size(pos2(hrect.left() + x, hrect.top()), vec2(w, hrect.height()));
-            let resp = ui.interact(r, egui::Id::unique(("col", side as u8, label)), Sense::click());
-            let pane = self.pane(side);
+            let resp = ui.interact(r, Id::unique(("col", side as u8, label)), Sense::click());
+            let pane = self.s.pane(side);
             let active = pane.sort == col;
             let asc = pane.asc;
             let col_c = if active || resp.hovered() { t.text } else { t.text_muted };
@@ -754,11 +763,19 @@ impl App {
             } else {
                 (Align2::LEFT_CENTER, r.left() + 10.0)
             };
-            let tr = ui
-                .painter()
-                .text(pos2(px, r.center().y), anchor, label, FontId::proportional(11.5), col_c);
+            let tr_rect = ui.painter().text(
+                pos2(px, r.center().y),
+                anchor,
+                tr(label),
+                FontId::proportional(11.5),
+                col_c,
+            );
             if active {
-                let ax = if right { tr.left() - 8.0 } else { tr.right() + 8.0 };
+                let ax = if right {
+                    tr_rect.left() - 8.0
+                } else {
+                    tr_rect.right() + 8.0
+                };
                 let icon = if asc { Icon::ChevronUp } else { Icon::ChevronDown };
                 icons::paint(
                     ui,
@@ -768,13 +785,7 @@ impl App {
                 );
             }
             if resp.clicked() {
-                let pane = self.pane_mut(side);
-                if pane.sort == col {
-                    pane.asc = !pane.asc;
-                } else {
-                    pane.sort = col;
-                    pane.asc = true;
-                }
+                self.exec("pane.sort", json!({"side": side, "column": col}));
             }
         }
 
@@ -784,151 +795,145 @@ impl App {
         let mut open_dir: Option<String> = None;
         let mut transfer: Option<Vec<String>> = None;
         let mut run_cmd: Option<&'static str> = None;
+        let mut click: Option<(usize, Modifiers, bool)> = None;
         let mut go_up = false;
-        let parent_row = usize::from(!self.pane(side).path.is_empty());
-        let selected_size: u64;
-        {
-            let row_h = t.row_height;
-            egui::ScrollArea::vertical()
-                .id_salt(("rows", side as u8))
-                .max_height(list_h)
-                .min_scrolled_height(list_h)
-                .auto_shrink(false)
-                .show_rows(ui, row_h, (entries.len() + parent_row).max(1), |ui, range| {
-                    for i in range {
-                        if i < parent_row {
-                            // ".." row: one level up, in addition to the toolbar arrow.
-                            let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::click());
-                            resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::ListBoxOption, true, "Übergeordneter Ordner")
-                            });
-                            if resp.hovered() {
-                                ui.painter()
-                                    .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
-                            }
-                            icons::paint(
-                                ui,
-                                Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(15.0, 15.0)),
-                                Icon::Folder,
-                                t.folder,
-                            );
-                            ui.painter().text(
-                                pos2(r.left() + 34.0, r.center().y),
-                                Align2::LEFT_CENTER,
-                                "..",
-                                FontId::proportional(13.0),
-                                t.text,
-                            );
-                            if resp.double_clicked() {
-                                go_up = true;
-                            }
-                            continue;
+        let parent_row = usize::from(!self.s.pane(side).path.is_root());
+        let row_h = t.row_height;
+        egui::ScrollArea::vertical()
+            .id_salt(("rows", side as u8))
+            .max_height(list_h)
+            .min_scrolled_height(list_h)
+            .auto_shrink(false)
+            .show_rows(ui, row_h, (entries.len() + parent_row).max(1), |ui, range| {
+                for i in range {
+                    if i < parent_row {
+                        // ".." row: one level up, in addition to the toolbar arrow.
+                        let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::click());
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::ListBoxOption, true, tr("Parent folder"))
+                        });
+                        if resp.hovered() {
+                            ui.painter()
+                                .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
                         }
-                        let idx = i - parent_row;
-                        let Some(n) = entries.get(idx) else { continue };
-                        let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::click_and_drag());
-                        let sel = self.pane(side).selected.contains(&n.name);
-                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, sel, &n.name));
-                        let bg = if sel {
-                            t.row_selected
-                        } else if resp.hovered() {
-                            t.row_hover
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-                        ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), bg);
-                        cols.paint_row(ui, t, r, n, side);
-
-                        if resp.clicked() || resp.secondary_clicked() && !sel {
-                            let m = ui.input(|i| i.modifiers);
-                            self.click_row(side, &entries, idx, m, resp.secondary_clicked());
-                        }
+                        icons::paint(
+                            ui,
+                            Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(15.0, 15.0)),
+                            Icon::Folder,
+                            t.folder,
+                        );
+                        ui.painter().text(
+                            pos2(r.left() + 34.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            "..",
+                            FontId::proportional(13.0),
+                            t.text,
+                        );
                         if resp.double_clicked() {
-                            if n.dir {
-                                open_dir = Some(n.name.clone());
-                            } else {
-                                transfer = Some(vec![n.name.clone()]);
-                            }
+                            go_up = true;
                         }
-                        if resp.drag_started() {
-                            if !sel {
-                                let pane = self.pane_mut(side);
-                                pane.selected.clear();
-                                pane.selected.insert(n.name.clone());
-                            }
-                            self.drag = Some(Drag {
-                                from: side,
-                                names: self.pane(side).selected.iter().cloned().collect(),
-                            });
+                        continue;
+                    }
+                    let idx = i - parent_row;
+                    let Some(n) = entries.get(idx) else { continue };
+                    let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::click_and_drag());
+                    let sel = self.s.pane(side).selected.contains(&n.name);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, sel, &n.name));
+                    let bg = if sel {
+                        t.row_selected
+                    } else if resp.hovered() {
+                        t.row_hover
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), bg);
+                    cols.paint_row(ui, t, r, n);
+
+                    if resp.clicked() || resp.secondary_clicked() && !sel {
+                        click = Some((idx, ui.input(|i| i.modifiers), resp.secondary_clicked()));
+                    }
+                    if resp.double_clicked() {
+                        if n.is_dir() {
+                            open_dir = Some(n.name.clone());
+                        } else {
+                            transfer = Some(vec![n.name.clone()]);
                         }
-                        resp.context_menu(|ui| {
-                            ui.set_min_width(200.0);
-                            let n_sel = self.pane(side).selected.len();
-                            let (label, icon) = match side {
-                                Side::Local => (format!("Hochladen ({n_sel})"), Icon::Upload),
-                                Side::Remote => (format!("Herunterladen ({n_sel})"), Icon::Download),
-                            };
-                            let online = self.is_online();
-                            ui.horizontal(|ui| {
-                                icons::show(ui, icon, 14.0, t.accent);
-                                if ui
-                                    .add_enabled(online, egui::Button::new(RichText::new(label).strong()).frame(false))
-                                    .clicked()
-                                {
-                                    transfer = Some(self.pane(side).selected.iter().cloned().collect());
-                                    ui.close();
-                                }
-                            });
-                            if !online {
-                                ui.label(widgets::muted(t, "Nicht verbunden"));
-                            }
-                            ui.separator();
-                            if n.dir && ui.button("Öffnen").clicked() {
-                                open_dir = Some(n.name.clone());
-                                ui.close();
-                            }
-                            for (id, label) in [
-                                ("file.rename", "Umbenennen …"),
-                                ("file.permissions", "Rechte ändern …"),
-                                ("file.copyPath", "Pfad kopieren"),
-                                ("pane.newFolder", "Neuer Ordner …"),
-                            ] {
-                                if ui.button(label).clicked() {
-                                    run_cmd = Some(id);
-                                    ui.close();
-                                }
-                            }
-                            ui.separator();
-                            if ui.button(RichText::new("Löschen …").color(t.danger)).clicked() {
-                                run_cmd = Some("file.delete");
+                    }
+                    if resp.drag_started() {
+                        let names: Vec<String> = if sel {
+                            self.s.pane(side).selected.iter().cloned().collect()
+                        } else {
+                            vec![n.name.clone()]
+                        };
+                        if !sel {
+                            click = Some((idx, Modifiers::NONE, false));
+                        }
+                        self.drag = Some(Drag { from: side, names });
+                    }
+                    resp.context_menu(|ui| {
+                        ui.set_min_width(210.0);
+                        let n_sel = self.s.pane(side).selected.len().max(1).to_string();
+                        let (label, icon) = match side {
+                            Side::Local => (trf("Upload ({count})", &[("count", &n_sel)]), Icon::Upload),
+                            Side::Remote => (trf("Download ({count})", &[("count", &n_sel)]), Icon::Download),
+                        };
+                        let online = self.s.is_online();
+                        ui.horizontal(|ui| {
+                            icons::show(ui, icon, 14.0, t.accent);
+                            if ui
+                                .add_enabled(online, egui::Button::new(RichText::new(label).strong()).frame(false))
+                                .clicked()
+                            {
+                                transfer = Some(self.s.pane(side).selected.iter().cloned().collect());
                                 ui.close();
                             }
                         });
-                    }
-                    if entries.is_empty() {
-                        let (r, _) = ui.allocate_exact_size(vec2(inner.width(), row_h * 2.0), Sense::hover());
-                        let msg = if self.pane(side).filter.is_empty() {
-                            "Ordner ist leer"
-                        } else {
-                            "Keine Treffer für den Filter"
-                        };
-                        ui.painter().text(
-                            r.center(),
-                            Align2::CENTER_CENTER,
-                            msg,
-                            FontId::proportional(12.5),
-                            t.text_muted,
-                        );
-                    }
-                });
-            let pane = self.pane(side);
-            selected_size = entries
-                .iter()
-                .filter(|n| pane.selected.contains(&n.name))
-                .map(Node::total_size)
-                .sum();
-        }
+                        if !online {
+                            ui.label(widgets::muted(t, tr("Not connected")));
+                        }
+                        ui.separator();
+                        if n.is_dir() && ui.button(tr("Open")).clicked() {
+                            open_dir = Some(n.name.clone());
+                            ui.close();
+                        }
+                        for (id, label) in [
+                            ("file.rename", tr("Rename…")),
+                            ("file.chmod", tr("Change permissions…")),
+                            ("file.copyPath", tr("Copy path")),
+                            ("file.mkdir", tr("New folder…")),
+                        ] {
+                            if ui.button(label).clicked() {
+                                run_cmd = Some(id);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(RichText::new(tr("Delete…")).color(t.danger)).clicked() {
+                            run_cmd = Some("file.delete");
+                            ui.close();
+                        }
+                    });
+                }
+                if entries.is_empty() {
+                    let (r, _) = ui.allocate_exact_size(vec2(inner.width(), row_h * 2.0), Sense::hover());
+                    let msg = if self.s.pane(side).filter.is_empty() {
+                        tr("Folder is empty")
+                    } else {
+                        tr("No matches for the filter")
+                    };
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        msg,
+                        FontId::proportional(12.5),
+                        t.text_muted,
+                    );
+                }
+            });
 
+        if let Some((idx, m, right)) = click {
+            self.click_row(side, &entries, idx, m, right);
+        }
         // Drop from the other pane
         if let Some(d) = &self.drag
             && d.from != side
@@ -937,41 +942,48 @@ impl App {
         {
             let d = d.clone();
             self.drag = None;
-            self.request_transfer(d.from, d.names);
+            self.transfer(d.from, d.names);
         }
-
         if let Some(name) = open_dir {
-            let pane = self.pane_mut(side);
-            let mut p = pane.path.clone();
-            p.push(name);
-            pane.go(p);
+            self.exec("pane.enter", json!({"side": side, "name": name}));
         }
         if let Some(names) = transfer {
-            self.request_transfer(side, names);
+            self.transfer(side, names);
         }
         if let Some(id) = run_cmd {
-            self.focus = side;
+            self.s.focus = side;
             self.run(id);
         }
         if go_up {
-            self.focus = side;
-            self.run("pane.up");
+            self.exec("pane.up", json!({"side": side}));
         }
 
         // Footer
         let (frect, _) = ui.allocate_exact_size(vec2(inner.width(), footer_h), Sense::hover());
         ui.painter()
             .hline(frect.x_range(), frect.top(), Stroke::new(1.0, t.border));
-        let pane = self.pane(side);
-        let dirs = entries.iter().filter(|n| n.dir).count();
+        let pane = self.s.pane(side);
+        let dirs = entries.iter().filter(|e| e.is_dir()).count();
         let files = entries.len() - dirs;
-        let mut text = format!("{files} Dateien, {dirs} Ordner");
+        let mut text = trf(
+            "{files} files, {dirs} folders",
+            &[("files", &files.to_string()), ("dirs", &dirs.to_string())],
+        );
         if !pane.selected.is_empty() {
-            text += &format!(
-                " · {} ausgewählt ({})",
-                pane.selected.len(),
-                mock::human_size(selected_size)
+            let size: u64 = entries
+                .iter()
+                .filter(|e| pane.selected.contains(&e.name))
+                .map(|e| e.size)
+                .sum();
+            text += " · ";
+            text += &trf(
+                "{count} selected ({size})",
+                &[("count", &pane.selected.len().to_string()), ("size", &fmt_size(size))],
             );
+        }
+        if pane.truncated {
+            text += " · ";
+            text += tr("list shortened");
         }
         ui.painter().text(
             frect.left_center() + vec2(12.0, 0.0),
@@ -980,21 +992,23 @@ impl App {
             FontId::proportional(11.5),
             t.text_muted,
         );
-        if self.show_hidden {
+        if self.s.settings.show_hidden {
             ui.painter().text(
                 frect.right_center() - vec2(12.0, 0.0),
                 Align2::RIGHT_CENTER,
-                "versteckte Dateien sichtbar",
+                tr("hidden files shown"),
                 FontId::proportional(11.5),
                 t.text_muted,
             );
         }
     }
 
-    fn click_row(&mut self, side: Side, entries: &[Node], i: usize, m: Modifiers, right: bool) {
+    fn click_row(&mut self, side: Side, entries: &[Entry], i: usize, m: Modifiers, right: bool) {
         let Some(n) = entries.get(i) else { return };
         let name = n.name.clone();
-        let pane = self.pane_mut(side);
+        let pane = self.s.pane(side);
+        let mut sel = pane.selected.clone();
+        let mut anchor = name.clone();
         if m.shift && !right {
             let a = pane
                 .anchor
@@ -1003,27 +1017,29 @@ impl App {
                 .unwrap_or(i);
             let (lo, hi) = (a.min(i), a.max(i));
             if !m.command {
-                pane.selected.clear();
+                sel.clear();
             }
             for e in &entries[lo..=hi] {
-                pane.selected.insert(e.name.clone());
+                sel.insert(e.name.clone());
             }
+            anchor = pane.anchor.clone().unwrap_or(name);
         } else if m.command && !right {
-            if !pane.selected.remove(&name) {
-                pane.selected.insert(name.clone());
+            if !sel.remove(&name) {
+                sel.insert(name);
             }
-            pane.anchor = Some(name);
         } else {
-            pane.selected.clear();
-            pane.selected.insert(name.clone());
-            pane.anchor = Some(name);
+            sel.clear();
+            sel.insert(name);
         }
-        self.focus = side;
+        let names: Vec<String> = sel.into_iter().collect();
+        self.exec("pane.select", json!({"side": side, "names": names, "anchor": anchor}));
     }
 
     fn breadcrumbs(&mut self, ui: &mut Ui, t: &Tokens, side: Side) {
         let width = ui.available_width() - 10.0;
-        if let Some(mut text) = self.pane(side).path_edit.clone() {
+        let edit_id = Id::unique(("path_edit_text", side as u8));
+        let editing: Option<String> = ui.data(|d| d.get_temp(edit_id));
+        if let Some(mut text) = editing {
             let r = ui.add(
                 TextEdit::singleline(&mut text)
                     .desired_width(width)
@@ -1032,16 +1048,11 @@ impl App {
             r.request_focus();
             if r.lost_focus() {
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    let p = mock::path_from(&text);
-                    if self.fs(side).get(&p).is_some() {
-                        self.pane_mut(side).go(p);
-                    } else {
-                        self.notify(format!("Ordner nicht gefunden: {text}"));
-                    }
+                    self.exec("pane.open", json!({"side": side, "path": text}));
                 }
-                self.pane_mut(side).path_edit = None;
+                ui.data_mut(|d| d.remove::<String>(edit_id));
             } else {
-                self.pane_mut(side).path_edit = Some(text);
+                ui.data_mut(|d| d.insert_temp(edit_id, text));
             }
             return;
         }
@@ -1049,41 +1060,41 @@ impl App {
             .fill(t.surface_alt)
             .corner_radius(t.r_small())
             .inner_margin(Margin::symmetric(6, 2));
-        let resp = frame
+        let path = self.s.pane(side).path.clone();
+        let go = frame
             .show(ui, |ui| {
                 ui.set_width(width - 12.0);
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let path = self.pane(side).path.clone();
                 let mut go = None;
                 if ui
                     .add(egui::Button::new(RichText::new("/").color(t.text_muted)).frame(false))
                     .clicked()
                 {
-                    go = Some(Vec::new());
+                    go = Some(0);
                 }
-                for (i, seg) in path.iter().enumerate() {
+                let segs = path.segments();
+                for (i, seg) in segs.iter().enumerate() {
                     if i > 0 {
                         icons::show(ui, Icon::ChevronRight, 12.0, t.text_muted);
                     }
-                    let last = i + 1 == path.len();
+                    let last = i + 1 == segs.len();
                     let txt = RichText::new(seg).color(if last { t.text } else { t.text_muted });
                     if ui.add(egui::Button::new(txt).frame(false)).clicked() {
-                        go = Some(path[..=i].to_vec());
+                        go = Some(i + 1);
                     }
                 }
                 // Empty space → edit as text
                 let rest = ui.available_rect_before_wrap();
-                let r = ui.interact(rest, egui::Id::unique(("path_edit", side as u8)), Sense::click());
+                let r = ui.interact(rest, Id::unique(("path_edit", side as u8)), Sense::click());
                 if r.clicked() {
-                    let s = self.pane(side).path_string();
-                    self.pane_mut(side).path_edit = Some(s);
+                    ui.data_mut(|d| d.insert_temp(edit_id, path.to_string()));
                 }
-                r.on_hover_text("Klicken, um den Pfad einzugeben");
+                r.on_hover_text(tr("Click to type a path"));
                 go
             })
             .inner;
-        if let Some(p) = resp {
-            self.pane_mut(side).go(p);
+        if let Some(n) = go {
+            self.exec("pane.open", json!({"side": side, "path": path.prefix(n).to_string()}));
         }
     }
 
@@ -1092,34 +1103,36 @@ impl App {
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Center)));
         let ui = &mut child;
         ui.add_space((rect.height() / 2.0 - 90.0).max(10.0));
-        if let Conn::Connecting { site, .. } = &self.conn {
+        if let Conn::Connecting { site, .. } = &self.s.conn {
             ui.add(egui::Spinner::new().size(28.0).color(t.accent));
             ui.add_space(10.0);
-            ui.label(RichText::new(format!("Verbinde mit {} …", site.host)).size(15.0));
+            ui.label(RichText::new(trf("Connecting to {host} …", &[("host", &site.host)])).size(15.0));
             ui.label(widgets::muted(
                 t,
-                format!("{} · Port {}", site.protocol.label(), site.port),
+                format!("{} · {} {}", site.protocol.label(), tr("Port"), site.port),
             ));
             return;
         }
         icons::show(ui, Icon::Plug, 40.0, t.text_muted.gamma_multiply(0.7));
         ui.add_space(10.0);
-        ui.label(RichText::new("Nicht verbunden").size(16.0).strong());
-        ui.label(widgets::muted(
-            t,
-            "Wähle links einen Server oder nutze die Schnellverbindung.",
-        ));
+        ui.label(RichText::new(tr("Not connected")).size(16.0).strong());
+        ui.label(widgets::muted(t, tr("Pick a server on the left or use quick connect.")));
+        if !self.s.demo {
+            ui.add_space(4.0);
+            ui.label(widgets::muted(
+                t,
+                tr("Server connections arrive with milestone M3. Start with --demo to try everything."),
+            ));
+        }
         ui.add_space(12.0);
+        if let Some(id) = self.s.selected_site
+            && let Some(site) = self.s.site(id).cloned()
         {
-            if let Some(id) = self.selected_site
-                && let Some(site) = self.sites.iter().find(|s| s.id == id).cloned()
-            {
-                if widgets::primary(ui, t, &format!("Mit „{}“ verbinden", site.name)).clicked() {
-                    self.connect(site);
-                }
-            } else if widgets::primary(ui, t, "Neuen Server anlegen").clicked() {
-                self.run("site.new");
+            if widgets::primary(ui, t, &trf("Connect to “{name}”", &[("name", &site.name)])).clicked() {
+                self.exec("site.connect", json!({"id": id}));
             }
+        } else if widgets::primary(ui, t, tr("New server…")).clicked() {
+            self.run("site.new");
         }
     }
 
@@ -1131,27 +1144,23 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                let q = self
-                    .transfers
+                let tr_ = &self.s.transfers;
+                let q = tr_
                     .iter()
-                    .filter(|t| matches!(t.state, TState::Queued | TState::Running | TState::Paused))
+                    .filter(|x| matches!(x.state, TState::Queued | TState::Running | TState::Paused))
                     .count();
-                let f = self
-                    .transfers
-                    .iter()
-                    .filter(|t| matches!(t.state, TState::Failed(_)))
-                    .count();
-                let d = self.transfers.iter().filter(|t| t.state == TState::Done).count();
+                let f = tr_.iter().filter(|x| matches!(x.state, TState::Failed(_))).count();
+                let d = tr_.iter().filter(|x| x.state == TState::Done).count();
                 let mut tab = self.tab;
                 widgets::segmented(
                     ui,
                     t,
                     &mut tab,
                     &[
-                        (BottomTab::Queue, &format!("Warteschlange  {q}")),
-                        (BottomTab::Failed, &format!("Fehlgeschlagen  {f}")),
-                        (BottomTab::Done, &format!("Erledigt  {d}")),
-                        (BottomTab::Log, "Protokoll"),
+                        (BottomTab::Queue, &format!("{}  {q}", tr("Queue"))),
+                        (BottomTab::Failed, &format!("{}  {f}", tr("Failed"))),
+                        (BottomTab::Done, &format!("{}  {d}", tr("Finished"))),
+                        (BottomTab::Log, tr("Log")),
                     ],
                 );
                 self.tab = tab;
@@ -1159,41 +1168,42 @@ impl App {
                     ui.add_space(6.0);
                     match self.tab {
                         BottomTab::Queue => {
-                            let (icon, tip, id) = if self.queue_paused {
-                                (Icon::Play, "Alle fortsetzen", "queue.resumeAll")
+                            let (icon, tip, id) = if self.s.queue_paused {
+                                (Icon::Play, tr("Resume all"), "queue.resumeAll")
                             } else {
-                                (Icon::Pause, "Alle pausieren", "queue.pauseAll")
+                                (Icon::Pause, tr("Pause all"), "queue.pauseAll")
                             };
                             if icons::button(ui, t, icon, tip).clicked() {
                                 self.run(id);
                             }
-                            if self.queue_paused {
-                                ui.label(RichText::new("pausiert").color(t.warning));
+                            if self.s.queue_paused {
+                                ui.label(RichText::new(tr("paused")).color(t.warning));
                             } else {
                                 let speed: f64 = self
+                                    .s
                                     .transfers
                                     .iter()
-                                    .filter(|t| t.state == TState::Running)
-                                    .map(|t| t.speed)
+                                    .filter(|x| x.state == TState::Running)
+                                    .map(|x| x.speed)
                                     .sum();
                                 if speed > 0.0 {
-                                    ui.label(widgets::muted(t, format!("{}/s", mock::human_size(speed as u64))));
+                                    ui.label(widgets::muted(t, format!("{}/s", fmt_size(speed as u64))));
                                 }
                             }
                         }
                         BottomTab::Failed => {
-                            if icons::button(ui, t, Icon::Retry, "Alle wiederholen").clicked() {
+                            if icons::button(ui, t, Icon::Retry, tr("Retry all")).clicked() {
                                 self.run("queue.retryFailed");
                             }
                         }
                         BottomTab::Done => {
-                            if icons::button(ui, t, Icon::Trash, "Liste leeren").clicked() {
+                            if icons::button(ui, t, Icon::Trash, tr("Clear list")).clicked() {
                                 self.run("queue.clearDone");
                             }
                         }
                         BottomTab::Log => {
-                            if icons::button(ui, t, Icon::Trash, "Protokoll leeren").clicked() {
-                                self.log.clear();
+                            if icons::button(ui, t, Icon::Trash, tr("Clear log")).clicked() {
+                                self.exec("log.clear", json!({}));
                             }
                         }
                     }
@@ -1213,6 +1223,7 @@ impl App {
     fn transfer_list(&mut self, ui: &mut Ui, t: &Tokens) {
         let tab = self.tab;
         let items: Vec<_> = self
+            .s
             .transfers
             .iter()
             .filter(|x| match tab {
@@ -1226,9 +1237,9 @@ impl App {
         if items.is_empty() {
             let r = ui.available_rect_before_wrap();
             let msg = match tab {
-                BottomTab::Queue => "Keine Übertragungen. Dateien zwischen den Fenstern ziehen oder doppelklicken.",
-                BottomTab::Failed => "Keine fehlgeschlagenen Übertragungen.",
-                _ => "Noch nichts erledigt.",
+                BottomTab::Queue => tr("No transfers. Drag files between the panes or double-click them."),
+                BottomTab::Failed => tr("No failed transfers."),
+                _ => tr("Nothing finished yet."),
             };
             ui.painter().text(
                 r.center(),
@@ -1239,6 +1250,7 @@ impl App {
             );
             return;
         }
+        let paused_all = self.s.queue_paused;
         let mut action: Option<(u64, &str)> = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for x in &items {
@@ -1247,7 +1259,11 @@ impl App {
                     ui.painter()
                         .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
                 }
-                let icon = if x.dir == Dir::Up { Icon::Upload } else { Icon::Download };
+                let icon = if x.direction == Direction::Upload {
+                    Icon::Upload
+                } else {
+                    Icon::Download
+                };
                 let ic = match x.state {
                     TState::Failed(_) => t.danger,
                     TState::Done => t.success,
@@ -1259,15 +1275,19 @@ impl App {
                     icon,
                     ic,
                 );
-                let name_icon = if x.node.dir { "Ordner · " } else { "" };
                 ui.painter().text(
                     r.left_top() + vec2(40.0, 5.0),
                     Align2::LEFT_TOP,
-                    &x.node.name,
+                    &x.name,
                     FontId::proportional(13.0),
                     t.text,
                 );
-                let route = format!("{name_icon}{}  »  {}", x.from, x.to);
+                let prefix = if x.is_dir {
+                    format!("{} · ", tr("Folder"))
+                } else {
+                    String::new()
+                };
+                let route = format!("{prefix}{}  »  {}", x.from, x.to);
                 ui.painter().text(
                     r.left_bottom() + vec2(40.0, -5.0),
                     Align2::LEFT_BOTTOM,
@@ -1276,14 +1296,13 @@ impl App {
                     t.text_muted,
                 );
 
-                // Right side: progress / status + buttons
                 let right = r.right() - 8.0;
                 let btn = |ui: &mut Ui, x_off: f32, icon: Icon, tip: &str| {
                     let br = Rect::from_center_size(pos2(right - x_off, r.center().y), vec2(28.0, 28.0));
                     let mut child = ui.new_child(UiBuilder::new().max_rect(br));
                     icons::button(&mut child, t, icon, tip).clicked()
                 };
-                let frac = (x.done / x.size as f64) as f32;
+                let frac = x.fraction();
                 let info_x = right - 420.0;
                 match &x.state {
                     TState::Running | TState::Queued | TState::Paused => {
@@ -1291,32 +1310,25 @@ impl App {
                             UiBuilder::new()
                                 .max_rect(Rect::from_min_size(pos2(info_x, r.center().y - 3.0), vec2(160.0, 6.0))),
                         );
-                        widgets::progress(
-                            &mut child,
-                            t,
-                            160.0,
-                            frac,
-                            if x.state == TState::Running {
-                                t.accent
-                            } else {
-                                t.text_muted
-                            },
-                        );
+                        let color = if x.state == TState::Running && !paused_all {
+                            t.accent
+                        } else {
+                            t.text_muted
+                        };
+                        widgets::progress(&mut child, t, 160.0, frac, color);
+                        let pct = format!("{} %", (frac * 100.0) as u32);
                         let status = match x.state {
-                            TState::Running if self.queue_paused => {
-                                format!("{} %  ·  angehalten", (frac * 100.0) as u32)
-                            }
+                            TState::Running if paused_all => format!("{pct}  ·  {}", tr("halted")),
                             TState::Running => {
                                 let left = (1.0 - f64::from(frac)) * (x.size as f64 / x.speed.max(1.0)).max(2.5);
                                 format!(
-                                    "{} %  ·  {}/s  ·  noch {}",
-                                    (frac * 100.0) as u32,
-                                    mock::human_size(x.speed as u64),
-                                    eta(left)
+                                    "{pct}  ·  {}/s  ·  {}",
+                                    fmt_size(x.speed as u64),
+                                    trf("{time} left", &[("time", &fmt_duration(left))])
                                 )
                             }
-                            TState::Paused => "pausiert".into(),
-                            _ => format!("wartet · {}", mock::human_size(x.size)),
+                            TState::Paused => tr("paused").to_string(),
+                            _ => format!("{} · {}", tr("waiting"), fmt_size(x.size)),
                         };
                         ui.painter().text(
                             pos2(info_x + 170.0, r.center().y),
@@ -1326,16 +1338,16 @@ impl App {
                             t.text_muted,
                         );
                         let paused = x.state == TState::Paused;
-                        if btn(ui, 14.0, Icon::Close, "Abbrechen") {
-                            action = Some((x.id, "cancel"));
+                        if btn(ui, 14.0, Icon::Close, tr("Cancel")) {
+                            action = Some((x.id, "queue.cancel"));
                         }
-                        if btn(
-                            ui,
-                            46.0,
-                            if paused { Icon::Play } else { Icon::Pause },
-                            if paused { "Fortsetzen" } else { "Pausieren" },
-                        ) {
-                            action = Some((x.id, if paused { "resume" } else { "pause" }));
+                        let (pi, pt, pc) = if paused {
+                            (Icon::Play, tr("Resume"), "queue.resume")
+                        } else {
+                            (Icon::Pause, tr("Pause"), "queue.pause")
+                        };
+                        if btn(ui, 46.0, pi, pt) {
+                            action = Some((x.id, pc));
                         }
                     }
                     TState::Failed(err) => {
@@ -1352,11 +1364,11 @@ impl App {
                             FontId::proportional(12.0),
                             t.danger,
                         );
-                        if btn(ui, 14.0, Icon::Close, "Entfernen") {
-                            action = Some((x.id, "cancel"));
+                        if btn(ui, 14.0, Icon::Close, tr("Remove")) {
+                            action = Some((x.id, "queue.cancel"));
                         }
-                        if btn(ui, 46.0, Icon::Retry, "Erneut versuchen") {
-                            action = Some((x.id, "retry"));
+                        if btn(ui, 46.0, Icon::Retry, tr("Retry")) {
+                            action = Some((x.id, "queue.retry"));
                         }
                     }
                     TState::Done => {
@@ -1369,7 +1381,7 @@ impl App {
                         ui.painter().text(
                             pos2(info_x + 22.0, r.center().y),
                             Align2::LEFT_CENTER,
-                            format!("fertig · {}", mock::human_size(x.size)),
+                            format!("{} · {}", tr("done"), fmt_size(x.size)),
                             FontId::proportional(12.0),
                             t.text_muted,
                         );
@@ -1377,19 +1389,8 @@ impl App {
                 }
             }
         });
-        if let Some((id, what)) = action {
-            if what == "cancel" {
-                self.transfers.retain(|x| x.id != id);
-            } else if let Some(x) = self.transfers.iter_mut().find(|x| x.id == id) {
-                x.state = match what {
-                    "pause" => TState::Paused,
-                    "retry" => {
-                        x.done = 0.0;
-                        TState::Queued
-                    }
-                    _ => TState::Queued,
-                };
-            }
+        if let Some((id, cmd)) = action {
+            self.exec(cmd, json!({"id": id}));
         }
     }
 
@@ -1401,21 +1402,18 @@ impl App {
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.spacing_mut().interact_size.y = 18.0;
-                for (ts, kind, text) in &self.log {
+                for line in &self.s.log {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
+                        let ts = line.time.with_timezone(&chrono_local()).format("%H:%M:%S").to_string();
                         ui.label(RichText::new(ts).monospace().color(t.text_muted));
-                        let (prefix, c) = match kind {
-                            LogKind::Info => ("  ", t.text_muted),
+                        let (prefix, c) = match line.kind {
+                            LogKind::Info => ("  ", t.text),
                             LogKind::Command => ("› ", t.accent),
                             LogKind::Reply => ("‹ ", t.success),
                             LogKind::Error => ("! ", t.danger),
                         };
-                        ui.label(
-                            RichText::new(format!("{prefix}{text}"))
-                                .monospace()
-                                .color(if *kind == LogKind::Info { t.text } else { c }),
-                        );
+                        ui.label(RichText::new(format!("{prefix}{}", line.text)).monospace().color(c));
                     });
                 }
             });
@@ -1425,12 +1423,17 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let (dot, text, lock) = match &self.conn {
-                Conn::Off => (t.text_muted, "Nicht verbunden".to_string(), None),
-                Conn::Connecting { site, .. } => (t.warning, format!("Verbinde mit {} …", site.host), None),
+            let (dot, text, lock) = match &self.s.conn {
+                Conn::Off => (t.text_muted, tr("Not connected").to_string(), None),
+                Conn::Connecting { site, .. } => {
+                    (t.warning, trf("Connecting to {host} …", &[("host", &site.host)]), None)
+                }
                 Conn::Online { site } => (
                     t.success,
-                    format!("Verbunden · {}@{}", site.user, site.host),
+                    trf(
+                        "Connected · {user}@{host}",
+                        &[("user", &site.user), ("host", &site.host)],
+                    ),
                     Some(site.protocol),
                 ),
             };
@@ -1440,29 +1443,25 @@ impl App {
             if let Some(p) = lock {
                 ui.add_space(6.0);
                 let (icon, c, label) = if p.encrypted() {
-                    (Icon::Lock, t.success, format!("{} · verschlüsselt", p.label()))
+                    (Icon::Lock, t.success, format!("{} · {}", p.label(), tr("encrypted")))
                 } else {
-                    (Icon::Unlock, t.warning, "FTP · unverschlüsselt".into())
+                    (Icon::Unlock, t.warning, format!("FTP · {}", tr("unencrypted")))
                 };
                 icons::show(ui, icon, 13.0, c);
                 ui.label(RichText::new(label).size(12.0).color(c));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let running = self.transfers.iter().filter(|x| x.state == TState::Running).count();
-                let waiting = self.transfers.iter().filter(|x| x.state == TState::Queued).count();
-                if icons::button_ex(
-                    ui,
-                    t,
-                    Icon::Log,
-                    "Warteschlange ein/aus (Strg+J)",
-                    self.queue_open,
-                    true,
-                )
-                .clicked()
-                {
+                let running = self.s.transfers.iter().filter(|x| x.state == TState::Running).count();
+                let waiting = self.s.transfers.iter().filter(|x| x.state == TState::Queued).count();
+                let tip = format!("{} ({})", tr("Toggle transfer queue"), shortcut_text("Cmd+J"));
+                if icons::button_ex(ui, t, Icon::Log, &tip, self.queue_open, true).clicked() {
                     self.run("view.toggleQueue");
                 }
-                ui.label(widgets::muted(t, format!("{running} aktiv · {waiting} wartend")).size(12.0));
+                let counts = trf(
+                    "{running} active · {waiting} waiting",
+                    &[("running", &running.to_string()), ("waiting", &waiting.to_string())],
+                );
+                ui.label(widgets::muted(t, counts).size(12.0));
                 if let Some((msg, _)) = &self.notice {
                     ui.add_space(16.0);
                     ui.label(RichText::new(msg).size(12.0).color(t.accent));
@@ -1477,7 +1476,6 @@ impl App {
         let Some(mut pal) = self.palette.take() else { return };
         let ctx = ui.ctx().clone();
         let screen = ctx.content_rect();
-        // Backdrop
         let bd = egui::Area::new(Id::unique("palette_backdrop"))
             .order(Order::Middle)
             .fixed_pos(screen.min)
@@ -1492,22 +1490,41 @@ impl App {
             });
         let mut close = bd.inner.clicked() || ctx.input(|i| i.key_pressed(Key::Escape));
 
-        // Entries: commands + "connect to" sites
+        // Entries: "connect to" servers, then commands that work without parameters.
         let q = pal.query.to_lowercase();
         let mut items: Vec<PaletteItem> = Vec::new();
-        for s in &self.sites {
-            items.push((format!("Verbinden: {}", s.name), Some(s.host.clone()), None, Some(s.id)));
+        for s in &self.s.sites {
+            items.push(PaletteItem {
+                label: trf("Connect: {name}", &[("name", &s.name)]),
+                hint: Some(s.host.clone()),
+                command: None,
+                site: Some(s.id),
+            });
         }
-        for c in COMMANDS {
-            if self.enabled(c.id) {
-                items.push((c.label.to_string(), commands::shortcut_text(c), Some(c.id), None));
+        let ids = crate::app::UI_COMMANDS
+            .iter()
+            .map(|c| c.id)
+            .chain(ftpcraft_engine::COMMANDS.iter().filter(|c| c.palette).map(|c| c.id))
+            .chain(["file.mkdir", "file.rename", "file.delete", "file.chmod"]);
+        for id in ids {
+            if !self.enabled(id) || id == "app.palette" {
+                continue;
+            }
+            if let Some((label, shortcut)) = command_meta(id) {
+                items.push(PaletteItem {
+                    label: tr(label).to_string(),
+                    hint: shortcut.map(shortcut_text),
+                    command: Some(id),
+                    site: None,
+                });
             }
         }
         let items: Vec<_> = items
             .into_iter()
-            .filter(|(label, extra, _, _)| {
+            .filter(|it| {
                 q.split_whitespace().all(|w| {
-                    label.to_lowercase().contains(w) || extra.as_ref().is_some_and(|e| e.to_lowercase().contains(w))
+                    it.label.to_lowercase().contains(w)
+                        || it.hint.as_ref().is_some_and(|h| h.to_lowercase().contains(w))
                 })
             })
             .take(9)
@@ -1542,7 +1559,7 @@ impl App {
                             icons::show(ui, Icon::Search, 16.0, t.text_muted);
                             let r = ui.add(
                                 TextEdit::singleline(&mut pal.query)
-                                    .hint_text("Befehl oder Server suchen …")
+                                    .hint_text(tr("Search for a command or server …"))
                                     .frame(egui::Frame::NONE)
                                     .font(FontId::proportional(15.0))
                                     .desired_width(f32::INFINITY),
@@ -1556,10 +1573,10 @@ impl App {
                         ui.separator();
                         if items.is_empty() {
                             ui.add_space(8.0);
-                            ui.label(widgets::muted(t, "Keine Treffer"));
+                            ui.label(widgets::muted(t, tr("No matches")));
                             ui.add_space(8.0);
                         }
-                        for (i, (label, extra, _, site)) in items.iter().enumerate() {
+                        for (i, it) in items.iter().enumerate() {
                             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
                             if resp.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
                                 pal.selected = i;
@@ -1567,7 +1584,7 @@ impl App {
                             if i == pal.selected {
                                 ui.painter().rect_filled(r, t.r_small(), t.accent_soft);
                             }
-                            let icon = if site.is_some() {
+                            let icon = if it.site.is_some() {
                                 Icon::Server
                             } else {
                                 Icon::ChevronRight
@@ -1581,15 +1598,15 @@ impl App {
                             ui.painter().text(
                                 r.left_center() + vec2(30.0, 0.0),
                                 Align2::LEFT_CENTER,
-                                label,
+                                &it.label,
                                 FontId::proportional(13.5),
                                 t.text,
                             );
-                            if let Some(e) = extra {
+                            if let Some(h) = &it.hint {
                                 ui.painter().text(
                                     r.right_center() - vec2(10.0, 0.0),
                                     Align2::RIGHT_CENTER,
-                                    e,
+                                    h,
                                     FontId::proportional(11.5),
                                     t.text_muted,
                                 );
@@ -1604,19 +1621,13 @@ impl App {
             chosen = Some(pal.selected);
         }
         if let Some(i) = chosen
-            && let Some((_, _, cmd, site)) = items.get(i).cloned()
+            && let Some(it) = items.get(i)
         {
             close = true;
-            if let Some(id) = cmd {
-                self.palette = None;
+            if let Some(id) = it.command {
                 self.run(id);
-                if id == "app.palette" {
-                    return;
-                }
-            } else if let Some(sid) = site
-                && let Some(s) = self.sites.iter().find(|s| s.id == sid).cloned()
-            {
-                self.connect(s);
+            } else if let Some(sid) = it.site {
+                self.exec("site.connect", json!({"id": sid}));
             }
         }
         if !close {
@@ -1634,15 +1645,14 @@ impl App {
         let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
-        let label = if d.names.len() == 1 {
-            d.names[0].clone()
-        } else {
-            format!("{} Elemente", d.names.len())
+        let label = match d.names.as_slice() {
+            [one] => one.clone(),
+            many => trf("{count} items", &[("count", &many.len().to_string())]),
         };
         let verb = if d.from == Side::Local {
-            "Hochladen"
+            tr("Upload")
         } else {
-            "Herunterladen"
+            tr("Download")
         };
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Tooltip, Id::unique("drag_ghost")));
         let galley = painter.layout_no_wrap(format!("{verb}: {label}"), FontId::proportional(12.5), t.on_accent);
@@ -1653,8 +1663,16 @@ impl App {
     }
 }
 
-/// Palette entry: label, right-hand hint, command id or site id.
-type PaletteItem = (String, Option<String>, Option<&'static str>, Option<u32>);
+struct PaletteItem {
+    label: String,
+    hint: Option<String>,
+    command: Option<&'static str>,
+    site: Option<u32>,
+}
+
+fn chrono_local() -> chrono::Local {
+    chrono::Local
+}
 
 /// Minimise, maximise/restore and close, drawn in our own style.
 fn window_controls(ui: &mut Ui, t: &Tokens) {
@@ -1674,18 +1692,18 @@ fn window_controls(ui: &mut Ui, t: &Tokens) {
         icons::paint(ui, Rect::from_center_size(rect.center(), vec2(14.0, 14.0)), icon, fg);
         resp.on_hover_text(label).clicked()
     };
-    if button(ui, Icon::Close, "Schließen", true) {
+    if button(ui, Icon::Close, tr("Close"), true) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
     let (icon, label) = if maximized {
-        (Icon::WinRestore, "Wiederherstellen")
+        (Icon::WinRestore, tr("Restore"))
     } else {
-        (Icon::WinMaximize, "Maximieren")
+        (Icon::WinMaximize, tr("Maximize"))
     };
     if button(ui, icon, label, false) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
     }
-    if button(ui, Icon::WinMinimize, "Minimieren", false) {
+    if button(ui, Icon::WinMinimize, tr("Minimize"), false) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
     }
 }
@@ -1694,15 +1712,6 @@ fn logo(ui: &mut Ui, t: &Tokens) {
     let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
     ui.painter().rect_filled(r, CornerRadius::same(6), t.accent);
     icons::paint(ui, r.shrink(4.0), Icon::Upload, t.on_accent);
-}
-
-fn eta(secs: f64) -> String {
-    let s = secs.max(0.0) as u64;
-    if s >= 60 {
-        format!("{} min {} s", s / 60, s % 60)
-    } else {
-        format!("{s} s")
-    }
 }
 
 /// Column layout of a file pane.
@@ -1717,7 +1726,7 @@ impl Columns {
     fn new(width: f32, side: Side) -> Self {
         let size_w = 84.0;
         let date_w = 130.0;
-        let perm_w = if side == Side::Remote && width > 560.0 {
+        let perm_w = if (side == Side::Remote || cfg!(unix)) && width > 560.0 {
             96.0
         } else {
             0.0
@@ -1734,10 +1743,10 @@ impl Columns {
     fn headers(&self) -> Vec<(SortCol, &'static str, f32, f32, bool)> {
         let mut v = vec![
             (SortCol::Name, "Name", 0.0, self.name_w, false),
-            (SortCol::Size, "Größe", self.name_w, self.size_w, true),
+            (SortCol::Size, "Size", self.name_w, self.size_w, true),
             (
                 SortCol::Modified,
-                "Geändert",
+                "Modified",
                 self.name_w + self.size_w,
                 self.date_w,
                 false,
@@ -1745,8 +1754,8 @@ impl Columns {
         ];
         if self.perm_w > 0.0 {
             v.push((
-                SortCol::Perms,
-                "Rechte",
+                SortCol::Mode,
+                "Permissions",
                 self.name_w + self.size_w + self.date_w,
                 self.perm_w,
                 false,
@@ -1755,11 +1764,11 @@ impl Columns {
         v
     }
 
-    fn paint_row(&self, ui: &Ui, t: &Tokens, r: Rect, n: &Node, _side: Side) {
+    fn paint_row(&self, ui: &Ui, t: &Tokens, r: Rect, n: &Entry) {
         let p = ui.painter();
         let y = r.center().y;
-        let icon = if n.dir { Icon::Folder } else { Icon::File };
-        let ic = if n.dir { t.folder } else { t.text_muted };
+        let icon = if n.is_dir() { Icon::Folder } else { Icon::File };
+        let ic = if n.is_dir() { t.folder } else { t.text_muted };
         icons::paint(
             ui,
             Rect::from_center_size(pos2(r.left() + 20.0, y), vec2(15.0, 15.0)),
@@ -1770,15 +1779,24 @@ impl Columns {
             pos2(r.left() + 34.0, r.top()),
             pos2(r.left() + self.name_w - 6.0, r.bottom()),
         );
-        let font = FontId::proportional(13.0);
-        let galley = p.layout(n.name.clone(), font.clone(), t.text, f32::INFINITY);
+        let color = if n.is_hidden() { t.text_muted } else { t.text };
+        let galley = p.layout(n.name.clone(), FontId::proportional(13.0), color, f32::INFINITY);
         let clipped = p.with_clip_rect(name_rect.intersect(p.clip_rect()));
-        clipped.galley(pos2(name_rect.left(), y - galley.size().y / 2.0), galley, t.text);
+        clipped.galley(pos2(name_rect.left(), y - galley.size().y / 2.0), galley, color);
+        if n.kind == EntryKind::Symlink {
+            // Small arrow on the icon marks a link.
+            icons::paint(
+                ui,
+                Rect::from_center_size(pos2(r.left() + 25.0, y + 5.0), vec2(8.0, 8.0)),
+                Icon::Forward,
+                t.accent,
+            );
+        }
         let small = FontId::proportional(12.0);
-        let size = if n.dir {
+        let size = if n.is_dir() {
             "—".to_string()
         } else {
-            mock::human_size(n.size)
+            fmt_size(n.size)
         };
         p.text(
             pos2(r.left() + self.name_w + self.size_w - 10.0, y),
@@ -1787,18 +1805,19 @@ impl Columns {
             small.clone(),
             t.text_muted,
         );
+        let date = n.modified.as_ref().map(fmt_datetime).unwrap_or_default();
         p.text(
             pos2(r.left() + self.name_w + self.size_w + 10.0, y),
             Align2::LEFT_CENTER,
-            &n.modified,
-            small.clone(),
+            date,
+            small,
             t.text_muted,
         );
         if self.perm_w > 0.0 {
             p.text(
                 pos2(r.left() + self.name_w + self.size_w + self.date_w + 10.0, y),
                 Align2::LEFT_CENTER,
-                &n.perms,
+                mode_string(n.kind, n.mode),
                 FontId::monospace(11.5),
                 t.text_muted,
             );

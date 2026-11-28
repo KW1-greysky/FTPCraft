@@ -1,0 +1,201 @@
+//! The local disk.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
+
+use crate::{Listing, MAX_ENTRIES, Result, Vfs, VfsError};
+
+#[derive(Debug, Default)]
+pub struct LocalFs;
+
+impl LocalFs {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// `VPath` → OS path. On Windows the first segment is the drive (`C:`).
+    pub fn to_os(path: &VPath) -> PathBuf {
+        if cfg!(windows) {
+            let mut segs = path.segments().iter();
+            let mut p = match segs.next() {
+                Some(drive) => PathBuf::from(format!("{drive}\\")),
+                None => PathBuf::from("C:\\"),
+            };
+            p.extend(segs);
+            p
+        } else {
+            let mut p = PathBuf::from("/");
+            p.extend(path.segments());
+            p
+        }
+    }
+
+    pub fn from_os(path: &std::path::Path) -> Result<VPath> {
+        Ok(VPath::parse(&path.to_string_lossy())?)
+    }
+}
+
+fn map_err(e: std::io::Error, what: &str) -> VfsError {
+    match e.kind() {
+        ErrorKind::NotFound => VfsError::NotFound(what.to_string()),
+        ErrorKind::AlreadyExists => VfsError::AlreadyExists(what.to_string()),
+        ErrorKind::PermissionDenied => VfsError::PermissionDenied(what.to_string()),
+        ErrorKind::NotADirectory => VfsError::NotADirectory(what.to_string()),
+        _ => VfsError::Io(format!("{what}: {e}")),
+    }
+}
+
+#[cfg(unix)]
+fn mode_of(m: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(m.permissions().mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+fn mode_of(_: &fs::Metadata) -> Option<u32> {
+    None
+}
+
+impl Vfs for LocalFs {
+    fn label(&self) -> &str {
+        "local"
+    }
+
+    fn home(&self) -> VPath {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        home.and_then(|h| Self::from_os(std::path::Path::new(&h)).ok())
+            .unwrap_or_default()
+    }
+
+    fn list(&mut self, dir: &VPath) -> Result<Listing> {
+        let os = Self::to_os(dir);
+        let what = dir.to_string();
+        let rd = fs::read_dir(&os).map_err(|e| map_err(e, &what))?;
+        let mut out = Listing::default();
+        for item in rd {
+            if out.entries.len() >= MAX_ENTRIES {
+                out.truncated = true;
+                break;
+            }
+            let Ok(item) = item else { continue };
+            let name = item.file_name().to_string_lossy().to_string();
+            if validate_name(&name).is_err() {
+                continue;
+            }
+            let Ok(meta) = item.metadata() else { continue };
+            let ft = meta.file_type();
+            let (kind, link_to_dir) = if ft.is_symlink() {
+                (
+                    EntryKind::Symlink,
+                    fs::metadata(item.path()).map(|m| m.is_dir()).unwrap_or(false),
+                )
+            } else if ft.is_dir() {
+                (EntryKind::Dir, false)
+            } else {
+                (EntryKind::File, false)
+            };
+            out.entries.push(Entry {
+                name,
+                kind,
+                size: if ft.is_file() { meta.len() } else { 0 },
+                modified: meta.modified().ok().map(DateTime::<Utc>::from),
+                mode: mode_of(&meta),
+                link_to_dir,
+            });
+        }
+        Ok(out)
+    }
+
+    fn mkdir(&mut self, dir: &VPath, name: &str) -> Result<()> {
+        let p = dir.join(name)?;
+        fs::create_dir(Self::to_os(&p)).map_err(|e| map_err(e, &p.to_string()))
+    }
+
+    fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> Result<()> {
+        let a = dir.join(from)?;
+        let b = dir.join(to)?;
+        let (oa, ob) = (Self::to_os(&a), Self::to_os(&b));
+        // Never overwrite silently.
+        if fs::symlink_metadata(&ob).is_ok() {
+            return Err(VfsError::AlreadyExists(b.to_string()));
+        }
+        fs::rename(oa, ob).map_err(|e| map_err(e, &a.to_string()))
+    }
+
+    fn remove(&mut self, dir: &VPath, name: &str) -> Result<()> {
+        let p = dir.join(name)?;
+        let os = Self::to_os(&p);
+        let meta = fs::symlink_metadata(&os).map_err(|e| map_err(e, &p.to_string()))?;
+        // A symlink is removed itself, never the folder it points to.
+        let r = if meta.file_type().is_dir() {
+            fs::remove_dir_all(&os)
+        } else {
+            fs::remove_file(&os)
+        };
+        r.map_err(|e| map_err(e, &p.to_string()))
+    }
+
+    #[cfg(unix)]
+    fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name)?;
+        fs::set_permissions(Self::to_os(&p), fs::Permissions::from_mode(mode & 0o7777))
+            .map_err(|e| map_err(e, &p.to_string()))
+    }
+
+    #[cfg(not(unix))]
+    fn set_mode(&mut self, _dir: &VPath, _name: &str, _mode: u32) -> Result<()> {
+        Err(VfsError::Unsupported("permissions"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp() -> Option<(tempfile::TempDir, VPath)> {
+        let d = tempfile::tempdir().ok()?;
+        let p = LocalFs::from_os(d.path()).ok()?;
+        Some((d, p))
+    }
+
+    #[test]
+    fn mkdir_rename_remove_round_trip() {
+        let Some((_guard, dir)) = tmp() else { return };
+        let mut fs = LocalFs::new();
+        assert!(fs.mkdir(&dir, "a").is_ok());
+        assert!(fs.rename(&dir, "a", "b").is_ok());
+        let names: Vec<String> = fs
+            .list(&dir)
+            .map(|l| l.entries.into_iter().map(|e| e.name).collect())
+            .unwrap_or_default();
+        assert!(names.contains(&"b".to_string()) && !names.contains(&"a".to_string()));
+        assert!(fs.remove(&dir, "b").is_ok());
+        assert!(fs.list(&dir).map(|l| l.entries.is_empty()).unwrap_or(false));
+    }
+
+    #[test]
+    fn rename_never_overwrites() {
+        let Some((_guard, dir)) = tmp() else { return };
+        let mut fs = LocalFs::new();
+        let _ = fs.mkdir(&dir, "a");
+        let _ = fs.mkdir(&dir, "b");
+        assert!(matches!(fs.rename(&dir, "a", "b"), Err(VfsError::AlreadyExists(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_a_symlink_keeps_its_target() {
+        let Some((_guard, dir)) = tmp() else { return };
+        let mut fs = LocalFs::new();
+        let _ = fs.mkdir(&dir, "target");
+        let _ = std::fs::write(LocalFs::to_os(&dir).join("target").join("keep.txt"), b"x");
+        let _ = std::os::unix::fs::symlink(LocalFs::to_os(&dir).join("target"), LocalFs::to_os(&dir).join("link"));
+        assert!(fs.remove(&dir, "link").is_ok());
+        assert!(LocalFs::to_os(&dir).join("target").join("keep.txt").exists());
+    }
+}

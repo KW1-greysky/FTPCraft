@@ -7,6 +7,22 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[workspace.dependencies]
+# internal (layer in brackets; a crate may only depend on lower layers)
+ftpcraft-core = { path = "crates/core" }     # L0
+ftpcraft-i18n = { path = "crates/i18n" }     # L0
+ftpcraft-vfs = { path = "crates/vfs" }       # L1
+ftpcraft-engine = { path = "crates/engine" } # L2
+ftpcraft-ui-egui = { path = "crates/ui-egui" } # L3
+# external
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+egui = "0.37"
+eframe = { version = "0.37", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

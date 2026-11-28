@@ -1,11 +1,11 @@
 //! FTPCraft desktop app.
 //!
 //! ```text
-//! ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size 1440x900] [--native-frame]
+//! ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size 1440x900] [--native-frame] [--demo] [--lang de|en]
 //! ```
 //! Scenes: empty, main, live, conflict, hostkey, palette, site, settings, delete, permissions, log.
 
-use ftpcraft_ui_egui::{FtpCraftApp, Options, ThemeMode};
+use ftpcraft_ui_egui::{FtpCraftApp, Lang, Options, ThemeMode};
 
 fn main() -> eframe::Result {
     let mut opts = Options::default();
@@ -22,6 +22,14 @@ fn main() -> eframe::Result {
             }
             "--scene" => opts.scene = args.next(),
             "--native-frame" => opts.native_frame = true,
+            "--demo" => opts.demo = true,
+            "--lang" => {
+                opts.lang = match args.next().as_deref() {
+                    Some("de") => Some(Lang::De),
+                    Some("en") => Some(Lang::En),
+                    _ => None,
+                }
+            }
             "--screenshot" => opts.screenshot = args.next().map(Into::into),
             "--size" => {
                 if let Some((w, h)) = args.next().as_deref().and_then(|s| s.split_once('x'))
@@ -32,7 +40,7 @@ fn main() -> eframe::Result {
             }
             "--help" | "-h" => {
                 println!(
-                    "ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size WxH] [--native-frame]"
+                    "ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size WxH] [--native-frame] [--demo] [--lang de|en]"
                 );
                 return Ok(());
             }
