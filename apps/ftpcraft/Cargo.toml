@@ -10,4 +10,4 @@ workspace = true
 
 [dependencies]
 ftpcraft-ui-egui.workspace = true
-eframe = { workspace = true, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+eframe = { workspace = true, features = ["default_fonts", "glow", "wayland", "x11", "accesskit", "clipboard", "links"] }
