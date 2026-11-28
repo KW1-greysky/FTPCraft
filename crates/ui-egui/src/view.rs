@@ -24,7 +24,7 @@ impl App {
         self.external_drop(ui);
 
         if self.custom_frame {
-            self.window_frame(ui, &t);
+            self.window_frame(ui);
         }
         egui::Panel::top("menubar")
             .frame(egui::Frame::new().fill(t.bg).inner_margin(Margin {
@@ -104,8 +104,8 @@ impl App {
 
     // ---- own window frame -----------------------------------------------------------------
 
-    /// Resize handles along the window edges and a thin outline, needed without system frame.
-    fn window_frame(&mut self, ui: &mut Ui, t: &Tokens) {
+    /// Resize handles along the window edges, needed without the system frame.
+    fn window_frame(&mut self, ui: &mut Ui) {
         use egui::{CursorIcon as C, ResizeDirection as R};
         let ctx = ui.ctx().clone();
         let (maximized, fullscreen) = ctx.input(|i| {
@@ -118,13 +118,6 @@ impl App {
             return;
         }
         let screen = ctx.content_rect();
-        ctx.layer_painter(egui::LayerId::new(Order::Foreground, Id::unique("window_outline")))
-            .rect_stroke(
-                screen,
-                CornerRadius::ZERO,
-                Stroke::new(1.0, t.border),
-                egui::StrokeKind::Inside,
-            );
         let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
@@ -300,9 +293,12 @@ impl App {
             w.hovered.bg_stroke = Stroke::NONE;
             w.hovered.weak_bg_fill = t.surface_alt;
             w.open.bg_stroke = Stroke::NONE;
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding.x = 8.0;
             logo(ui, t);
+            ui.add_space(6.0);
             ui.label(RichText::new("FTPCraft").strong().size(14.0));
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             for menu in MENUS {
                 ui.menu_button(RichText::new(menu).color(t.text_muted), |ui| {
                     ui.set_min_width(230.0);
@@ -381,92 +377,116 @@ impl App {
     }
 
     fn quick_connect_bar(&mut self, ui: &mut Ui, t: &Tokens) {
-        ui.horizontal(|ui| {
-            // Same frame as the quick-connect card, so both have the same height.
-            egui::Frame::new()
-                .fill(t.surface)
-                .stroke(Stroke::new(1.0, t.border))
-                .corner_radius(t.r())
-                .inner_margin(Margin::same(4))
-                .show(ui, |ui| {
-                    if icons::button_ex(
-                        ui,
-                        t,
-                        Icon::Sidebar,
-                        "Serverliste ein-/ausblenden (Strg+B)",
-                        self.sidebar_open,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        self.run("view.toggleSidebar");
-                    }
-                });
-            ui.add_space(4.0);
-            egui::Frame::new()
-                .fill(t.surface)
-                .stroke(Stroke::new(1.0, t.border))
-                .corner_radius(t.r())
-                .inner_margin(Margin::symmetric(8, 4))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(widgets::muted(t, "Schnellverbindung"));
-                        egui::ComboBox::from_id_salt("qc_proto")
-                            .width(70.0)
-                            .selected_text(self.quick.protocol.label())
-                            .show_ui(ui, |ui| {
-                                for p in mock::Protocol::ALL {
-                                    ui.selectable_value(&mut self.quick.protocol, p, p.label());
-                                }
-                            });
-                        let port_hint = self.quick.protocol.default_port().to_string();
-                        let enter = |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(Key::Enter));
-                        let r1 = ui.add(
-                            TextEdit::singleline(&mut self.quick.host)
-                                .hint_text("Host oder sftp://…")
-                                .desired_width(210.0),
-                        );
-                        let r2 = ui.add(
-                            TextEdit::singleline(&mut self.quick.user)
-                                .hint_text("Benutzer")
-                                .desired_width(120.0),
-                        );
-                        let r3 = ui.add(
-                            TextEdit::singleline(&mut self.quick.password)
-                                .password(true)
-                                .hint_text("Passwort")
-                                .desired_width(120.0),
-                        );
-                        let r4 = ui.add(
-                            TextEdit::singleline(&mut self.quick.port)
-                                .hint_text(port_hint)
-                                .desired_width(46.0),
-                        );
-                        let go = enter(&r1) || enter(&r2) || enter(&r3) || enter(&r4);
-                        if widgets::primary(ui, t, "Verbinden").clicked() || go {
-                            self.quick_connect();
-                        }
-                    });
-                });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let online = !matches!(self.conn, Conn::Off);
-                if icons::button_ex(ui, t, Icon::Close, "Trennen (Strg+D)", false, online).clicked() {
-                    self.run("site.disconnect");
-                }
+        // Three zones: sidebar toggle left, quick connect centred, connection buttons right.
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+        let mut left = ui.new_child(
+            UiBuilder::new()
+                .max_rect(row)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        // Same frame as the quick-connect card, so both have the same height.
+        egui::Frame::new()
+            .fill(t.surface)
+            .stroke(Stroke::new(1.0, t.border))
+            .corner_radius(t.r())
+            .inner_margin(Margin::same(4))
+            .show(&mut left, |ui| {
                 if icons::button_ex(
                     ui,
                     t,
-                    Icon::Refresh,
-                    "Erneut verbinden (Strg+R)",
-                    false,
-                    online || self.selected_site.is_some(),
+                    Icon::Sidebar,
+                    "Serverliste ein-/ausblenden (Strg+B)",
+                    self.sidebar_open,
+                    true,
                 )
                 .clicked()
                 {
-                    self.run("site.reconnect");
+                    self.run("view.toggleSidebar");
                 }
             });
-        });
+
+        let mut right = ui.new_child(
+            UiBuilder::new()
+                .max_rect(row)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        let online = !matches!(self.conn, Conn::Off);
+        if icons::button_ex(&mut right, t, Icon::Close, "Trennen (Strg+D)", false, online).clicked() {
+            self.run("site.disconnect");
+        }
+        let can_reconnect = online || self.selected_site.is_some();
+        if icons::button_ex(
+            &mut right,
+            t,
+            Icon::Refresh,
+            "Erneut verbinden (Strg+R)",
+            false,
+            can_reconnect,
+        )
+        .clicked()
+        {
+            self.run("site.reconnect");
+        }
+
+        // Centre using last frame's width; keep clear of the toggle on narrow windows.
+        let w = if self.qc_width > 0.0 { self.qc_width } else { 760.0 };
+        let x = (row.center().x - w / 2.0).max(row.left() + 50.0);
+        let rect = Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()));
+        let mut center = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        let card = egui::Frame::new()
+            .fill(t.surface)
+            .stroke(Stroke::new(1.0, t.border))
+            .corner_radius(t.r())
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(&mut center, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(widgets::muted(t, "Schnellverbindung"));
+                    egui::ComboBox::from_id_salt("qc_proto")
+                        .width(70.0)
+                        .selected_text(self.quick.protocol.label())
+                        .show_ui(ui, |ui| {
+                            for p in mock::Protocol::ALL {
+                                ui.selectable_value(&mut self.quick.protocol, p, p.label());
+                            }
+                        });
+                    let port_hint = self.quick.protocol.default_port().to_string();
+                    let enter = |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(Key::Enter));
+                    let r1 = ui.add(
+                        TextEdit::singleline(&mut self.quick.host)
+                            .hint_text("Host oder sftp://…")
+                            .desired_width(210.0),
+                    );
+                    let r2 = ui.add(
+                        TextEdit::singleline(&mut self.quick.user)
+                            .hint_text("Benutzer")
+                            .desired_width(120.0),
+                    );
+                    let r3 = ui.add(
+                        TextEdit::singleline(&mut self.quick.password)
+                            .password(true)
+                            .hint_text("Passwort")
+                            .desired_width(120.0),
+                    );
+                    let r4 = ui.add(
+                        TextEdit::singleline(&mut self.quick.port)
+                            .hint_text(port_hint)
+                            .desired_width(46.0),
+                    );
+                    let go = enter(&r1) || enter(&r2) || enter(&r3) || enter(&r4);
+                    if widgets::primary(ui, t, "Verbinden").clicked() || go {
+                        self.quick_connect();
+                    }
+                });
+            });
+        let measured = card.response.rect.width();
+        if (measured - self.qc_width).abs() > 0.5 {
+            self.qc_width = measured;
+            ui.ctx().request_repaint();
+        }
     }
 
     // ---- sidebar ---------------------------------------------------------------------------
@@ -764,6 +784,8 @@ impl App {
         let mut open_dir: Option<String> = None;
         let mut transfer: Option<Vec<String>> = None;
         let mut run_cmd: Option<&'static str> = None;
+        let mut go_up = false;
+        let parent_row = usize::from(!self.pane(side).path.is_empty());
         let selected_size: u64;
         {
             let row_h = t.row_height;
@@ -772,25 +794,38 @@ impl App {
                 .max_height(list_h)
                 .min_scrolled_height(list_h)
                 .auto_shrink(false)
-                .show_rows(ui, row_h, entries.len().max(1), |ui, range| {
-                    if entries.is_empty() {
-                        let (r, _) = ui.allocate_exact_size(vec2(inner.width(), row_h * 2.0), Sense::hover());
-                        let msg = if self.pane(side).filter.is_empty() {
-                            "Ordner ist leer"
-                        } else {
-                            "Keine Treffer für den Filter"
-                        };
-                        ui.painter().text(
-                            r.center(),
-                            Align2::CENTER_CENTER,
-                            msg,
-                            FontId::proportional(12.5),
-                            t.text_muted,
-                        );
-                        return;
-                    }
+                .show_rows(ui, row_h, (entries.len() + parent_row).max(1), |ui, range| {
                     for i in range {
-                        let Some(n) = entries.get(i) else { continue };
+                        if i < parent_row {
+                            // ".." row: one level up, in addition to the toolbar arrow.
+                            let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::click());
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::ListBoxOption, true, "Übergeordneter Ordner")
+                            });
+                            if resp.hovered() {
+                                ui.painter()
+                                    .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
+                            }
+                            icons::paint(
+                                ui,
+                                Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(15.0, 15.0)),
+                                Icon::Folder,
+                                t.folder,
+                            );
+                            ui.painter().text(
+                                pos2(r.left() + 34.0, r.center().y),
+                                Align2::LEFT_CENTER,
+                                "..",
+                                FontId::proportional(13.0),
+                                t.text,
+                            );
+                            if resp.double_clicked() {
+                                go_up = true;
+                            }
+                            continue;
+                        }
+                        let idx = i - parent_row;
+                        let Some(n) = entries.get(idx) else { continue };
                         let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::click_and_drag());
                         let sel = self.pane(side).selected.contains(&n.name);
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, sel, &n.name));
@@ -806,7 +841,7 @@ impl App {
 
                         if resp.clicked() || resp.secondary_clicked() && !sel {
                             let m = ui.input(|i| i.modifiers);
-                            self.click_row(side, &entries, i, m, resp.secondary_clicked());
+                            self.click_row(side, &entries, idx, m, resp.secondary_clicked());
                         }
                         if resp.double_clicked() {
                             if n.dir {
@@ -870,6 +905,21 @@ impl App {
                             }
                         });
                     }
+                    if entries.is_empty() {
+                        let (r, _) = ui.allocate_exact_size(vec2(inner.width(), row_h * 2.0), Sense::hover());
+                        let msg = if self.pane(side).filter.is_empty() {
+                            "Ordner ist leer"
+                        } else {
+                            "Keine Treffer für den Filter"
+                        };
+                        ui.painter().text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            msg,
+                            FontId::proportional(12.5),
+                            t.text_muted,
+                        );
+                    }
                 });
             let pane = self.pane(side);
             selected_size = entries
@@ -902,6 +952,10 @@ impl App {
         if let Some(id) = run_cmd {
             self.focus = side;
             self.run(id);
+        }
+        if go_up {
+            self.focus = side;
+            self.run("pane.up");
         }
 
         // Footer
@@ -1604,10 +1658,11 @@ type PaletteItem = (String, Option<String>, Option<&'static str>, Option<u32>);
 
 /// Minimise, maximise/restore and close, drawn in our own style.
 fn window_controls(ui: &mut Ui, t: &Tokens) {
+    ui.spacing_mut().item_spacing.x = 0.0;
     let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
     let ctx = ui.ctx().clone();
     let button = |ui: &mut Ui, icon: Icon, label: &str, close: bool| -> bool {
-        let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 30.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 28.0), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         let hovered = resp.hovered();
         let (bg, fg) = match (close, hovered) {

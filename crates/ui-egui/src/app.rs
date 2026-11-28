@@ -249,6 +249,8 @@ pub struct App {
     pub quit_requested: bool,
     /// Draw our own title bar and window controls instead of the system frame.
     pub custom_frame: bool,
+    /// Measured width of the quick-connect card, used to centre it.
+    pub qc_width: f32,
 }
 
 impl App {
@@ -292,6 +294,7 @@ impl App {
             now: 0.0,
             quit_requested: false,
             custom_frame: true,
+            qc_width: 0.0,
         };
         app.log(
             LogKind::Info,
