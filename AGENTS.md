@@ -16,7 +16,7 @@ Zuerst lesen: `docs/UEBERGABE.md` (aktueller Stand, Arbeitsweise), dann `docs/KO
 - Eingaben von Servern und aus dem Netz sind feindlich: Länge, Rekursion und Speicher begrenzen.
 - Panels ändern den Zustand nur über registrierte Commands (`App::exec` → `Session::execute`), damit CLI und MCP alles können, was die GUI kann.
 - Texte für Nutzer: Englisch im Code (`tr("…")`, `trf("… {name}", …)`), Deutsch in `crates/i18n/src/de.rs`.
-- Schichten: core/i18n (L0) → vfs (L1) → engine (L2) → ui-egui (L3) → apps. Unterhalb von ui-egui keine egui-Abhängigkeit.
+- Schichten: core/i18n (L0) → vfs/protocol (L1) → engine (L2) → ui-egui (L3) → apps. Unterhalb von ui-egui keine egui-Abhängigkeit.
 - Farben, Radien und Größen kommen nur aus den Theme-Tokens (`crates/ui-egui/src/theme.rs`).
 - Bedienbar per Tastatur; Kontrast für Text mindestens 4.5:1. Farbe nie als einziges Signal verwenden (z. B. Schloss **und** Text für Verschlüsselung).
 - Zeit und Datum über `chrono` (sobald echte Daten kommen).
@@ -34,4 +34,5 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 script/screenshots.sh   # bei UI-Änderungen; Bilder in docs/screenshots/ ansehen
 script/i18n-keys.py --missing   # muss leer sein
+script/licenses.py              # muss "all licences allowed" melden
 ```

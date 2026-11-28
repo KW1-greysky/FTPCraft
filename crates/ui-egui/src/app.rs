@@ -2,7 +2,7 @@
 //! [`App::exec`] (engine commands); this file adds UI-only commands, menus and dialogs.
 
 use ftpcraft_core::{Protocol, Site};
-use ftpcraft_engine::{ConflictChoice, Session, Side};
+use ftpcraft_engine::{ConflictChoice, Event, Session, Side};
 use ftpcraft_i18n::{Lang, tr};
 use serde_json::{Value as Json, json};
 
@@ -33,6 +33,15 @@ pub enum Dialog {
         port: u16,
         key_type: String,
         fingerprint: String,
+    },
+    /// Ask for a password or key passphrase, then run `retry` again with `password` set.
+    Password {
+        retry: (String, Json),
+        host: String,
+        user: String,
+        failed: bool,
+        passphrase: bool,
+        input: String,
     },
     SiteEditor(SiteDraft),
     DeleteSite {
@@ -272,15 +281,7 @@ impl App {
     }
 
     fn follow_up(&mut self, id: &str, params: &Json, v: &Json) {
-        if v.get("status").and_then(Json::as_str) == Some("hostKeyUnknown") {
-            self.dialog = Some(Dialog::HostKey {
-                retry: (id.to_string(), params.clone()),
-                host: v["host"].as_str().unwrap_or_default().to_string(),
-                port: v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(22),
-                key_type: v["keyType"].as_str().unwrap_or_default().to_string(),
-                fingerprint: v["fingerprint"].as_str().unwrap_or_default().to_string(),
-            });
-        }
+        let _ = (id, params);
         if let Some(c) = v.get("conflicts").and_then(Json::as_array)
             && !c.is_empty()
         {
@@ -296,6 +297,50 @@ impl App {
         if v.get("queued").and_then(Json::as_u64).is_some_and(|n| n > 0) {
             self.tab = BottomTab::Queue;
             self.queue_open = true;
+        }
+    }
+
+    /// React to what the engine reported (also from background work): open dialogs,
+    /// show errors and notices.
+    pub fn handle_events(&mut self) {
+        for e in self.s.take_events() {
+            match e {
+                Event::HostKeyUnknown {
+                    command,
+                    params,
+                    host,
+                    port,
+                    key_type,
+                    fingerprint,
+                } => {
+                    self.dialog = Some(Dialog::HostKey {
+                        retry: (command, params),
+                        host,
+                        port,
+                        key_type,
+                        fingerprint,
+                    });
+                }
+                Event::PasswordRequired {
+                    command,
+                    params,
+                    host,
+                    user,
+                    failed,
+                    passphrase,
+                } => {
+                    self.dialog = Some(Dialog::Password {
+                        retry: (command, params),
+                        host,
+                        user,
+                        failed,
+                        passphrase,
+                        input: String::new(),
+                    });
+                }
+                Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
+                Event::Notice { message } => self.notify(message),
+            }
         }
     }
 

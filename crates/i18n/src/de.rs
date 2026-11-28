@@ -340,4 +340,55 @@ pub static TABLE: &[(&str, &str)] = &[
         "„{name}“ gibt es in {folder} schon.",
     ),
     ("… and {count} more", "… und {count} weitere"),
+    (
+        "Connection to {host} timed out",
+        "Zeitüberschreitung bei der Verbindung zu {host}",
+    ),
+    (
+        "Could not connect to {host}: {detail}",
+        "Verbindung zu {host} fehlgeschlagen: {detail}",
+    ),
+    (
+        "Could not read the key file: {detail}",
+        "Schlüsseldatei konnte nicht gelesen werden: {detail}",
+    ),
+    (
+        "Could not save the host key: {detail}",
+        "Host-Schlüssel konnte nicht gespeichert werden: {detail}",
+    ),
+    (
+        "FTP and FTPS come with milestone M5. SFTP works already.",
+        "FTP und FTPS kommen mit Meilenstein M5. SFTP funktioniert schon.",
+    ),
+    ("Host key for {host} saved", "Host-Schlüssel für {host} gespeichert"),
+    (
+        "Kept in memory until FTPCraft closes. Saving in the keychain comes with milestone M5.",
+        "Bleibt im Speicher, bis FTPCraft geschlossen wird. Speichern im Schlüsselbund kommt mit Meilenstein M5.",
+    ),
+    ("Key passphrase", "Passphrase des Schlüssels"),
+    (
+        "Login failed. Please check user and password.",
+        "Anmeldung fehlgeschlagen. Bitte Benutzer und Passwort prüfen.",
+    ),
+    (
+        "Login failed: user or password wrong",
+        "Anmeldung fehlgeschlagen: Benutzer oder Passwort falsch",
+    ),
+    ("Please choose a key file", "Bitte eine Schlüsseldatei angeben"),
+    (
+        "SSH agent support comes with milestone M5. Use a key file or a password for now.",
+        "SSH-Agent kommt mit Meilenstein M5. Bis dahin bitte Schlüsseldatei oder Passwort verwenden.",
+    ),
+    ("The connection was closed", "Die Verbindung wurde geschlossen"),
+    ("The connection was lost", "Die Verbindung ist abgebrochen"),
+    (
+        "The key file could not be opened. Wrong passphrase?",
+        "Die Schlüsseldatei ließ sich nicht öffnen. Falsche Passphrase?",
+    ),
+    (
+        "Warning: the server key of {host} has changed (stored {expected}, now {got}). This can mean an attack. Not connected.",
+        "Warnung: Der Server-Schlüssel von {host} hat sich geändert (gespeichert {expected}, jetzt {got}). Das kann ein Angriff sein. Keine Verbindung aufgebaut.",
+    ),
+    ("empty = home folder", "leer = Home-Ordner"),
+    ("{user} on {host}", "{user} auf {host}"),
 ];

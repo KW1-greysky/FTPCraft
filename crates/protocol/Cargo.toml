@@ -1,0 +1,29 @@
+[package]
+name = "ftpcraft-protocol"
+description = "Remote file systems: SFTP now, FTP/FTPS later. Blocking Vfs on top of async russh."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ftpcraft-core.workspace = true
+ftpcraft-vfs.workspace = true
+chrono.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+ftpcraft-protocol = { path = ".", features = ["test-server"] }
+
+[features]
+# In-process SSH/SFTP server for tests of this crate and of the engine.
+test-server = []
+
+[[example]]
+name = "test-server"
+required-features = ["test-server"]

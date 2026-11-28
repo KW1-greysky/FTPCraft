@@ -1,12 +1,17 @@
 //! Command registry. Ids are `area.action`; params and results are JSON so the GUI, the CLI
 //! and the MCP server share one interface. `ftpcraft-cli commands` prints this table.
 
-use ftpcraft_core::{Protocol, Site, VPath, validate_name};
+use ftpcraft_core::{AuthKind, Protocol, Site, VPath, validate_name};
 use ftpcraft_i18n::{tr, trf};
+use ftpcraft_protocol::{Auth, ConnectSpec};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 
-use crate::{ConflictChoice, Conn, Direction, LogKind, Result, Session, Side, SortCol, TState, Transfer, demo, err};
+use crate::remote::{Op, Worker};
+use crate::{
+    After, ConflictChoice, Conn, ConnectCtx, Direction, EngineError, Event, Hist, LogKind, Result, Session, Side,
+    SortCol, TState, Transfer, demo, err,
+};
 
 pub type Run = fn(&mut Session, &Json) -> Result<Json>;
 pub type Enabled = fn(&Session) -> std::result::Result<(), String>;
@@ -122,32 +127,49 @@ fn log_remote(s: &mut Session, side: Side, line: String) {
 
 // ---- site ----------------------------------------------------------------------------------
 
-fn connect_site(s: &mut Session, site: Site, p: &Json) -> Result<Json> {
-    if !s.demo {
-        return err(tr(
-            "Connecting to servers is not available yet; it comes with milestone M3. Start with --demo to try the interface.",
-        ));
-    }
+fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<Json> {
     if site.host.trim().is_empty() {
         return err(tr("Please enter a host"));
     }
     s.selected_site = if site.id == 0 { s.selected_site } else { Some(site.id) };
-    let trust = p.get("trust").and_then(Json::as_str);
-    if site.protocol == Protocol::Sftp && !site.host_key_known && trust.is_none() {
-        s.log(
-            LogKind::Info,
-            trf("Unknown host key for {host}", &[("host", &site.host)]),
-        );
-        return Ok(json!({
-            "status": "hostKeyUnknown",
-            "host": site.host, "port": site.port, "keyType": "ssh-ed25519",
-            "fingerprint": demo::fingerprint(&site.host),
-        }));
+    // Params for a retry, without anything secret or one-off.
+    let mut retry = p.clone();
+    if let Some(o) = retry.as_object_mut() {
+        for k in ["password", "trust", "fingerprint"] {
+            o.remove(k);
+        }
     }
-    if trust == Some("remember")
-        && let Some(known) = s.sites.iter_mut().find(|x| x.id == site.id)
-    {
-        known.host_key_known = true;
+    let trust = p.get("trust").and_then(Json::as_str);
+    if s.demo {
+        if site.protocol == Protocol::Sftp && !site.host_key_known && trust.is_none() {
+            s.log(
+                LogKind::Info,
+                trf("Unknown host key for {host}", &[("host", &site.host)]),
+            );
+            s.events.push(Event::HostKeyUnknown {
+                command: command.into(),
+                params: retry,
+                host: site.host.clone(),
+                port: site.port,
+                key_type: "ssh-ed25519".into(),
+                fingerprint: demo::fingerprint(&site.host),
+            });
+            return Ok(json!({"status": "hostKeyUnknown"}));
+        }
+        if trust == Some("remember")
+            && let Some(known) = s.sites.iter_mut().find(|x| x.id == site.id)
+        {
+            known.host_key_known = true;
+        }
+    } else {
+        if site.protocol != Protocol::Sftp {
+            return err(tr("FTP and FTPS come with milestone M5. SFTP works already."));
+        }
+        if site.auth == AuthKind::Agent {
+            return err(tr(
+                "SSH agent support comes with milestone M5. Use a key file or a password for now.",
+            ));
+        }
     }
     if !matches!(s.conn, Conn::Off) {
         disconnect(s, &Json::Null)?;
@@ -163,6 +185,63 @@ fn connect_site(s: &mut Session, site: Site, p: &Json) -> Result<Json> {
             ],
         ),
     );
+    if s.demo {
+        s.conn = Conn::Connecting { site, since: s.now };
+        return Ok(json!({"status": "connecting"}));
+    }
+
+    let secret_key = format!("{}@{}:{}", site.user, site.host.to_ascii_lowercase(), site.port);
+    if let Some(pw) = p.get("password").and_then(Json::as_str) {
+        s.secrets.insert(secret_key.clone(), pw.to_string());
+    }
+    let secret = s.secrets.get(&secret_key).cloned();
+    let auth = match site.auth {
+        AuthKind::KeyFile => {
+            if site.key_file.trim().is_empty() {
+                return err(tr("Please choose a key file"));
+            }
+            Auth::KeyFile {
+                path: ftpcraft_protocol::expand_home(site.key_file.trim()),
+                passphrase: secret,
+            }
+        }
+        _ => match secret {
+            Some(pw) => Auth::Password(pw),
+            None => {
+                s.events.push(Event::PasswordRequired {
+                    command: command.into(),
+                    params: retry,
+                    host: site.host.clone(),
+                    user: site.user.clone(),
+                    failed: false,
+                    passphrase: false,
+                });
+                return Ok(json!({"status": "passwordRequired"}));
+            }
+        },
+    };
+    let accept = if trust.is_some() {
+        p.get("fingerprint").and_then(Json::as_str).map(String::from)
+    } else {
+        None
+    };
+    let spec = ConnectSpec {
+        host: site.host.clone(),
+        port: site.port,
+        user: site.user.clone(),
+        auth,
+        known_fingerprint: s.known_hosts.fingerprint(&site.host, site.port).map(String::from),
+        accept_fingerprint: accept,
+    };
+    let worker = Worker::spawn(spec).map_err(|e| EngineError(e.to_string()))?;
+    s.worker = Some(worker);
+    s.connect_ctx = Some(ConnectCtx {
+        site: site.clone(),
+        command: command.into(),
+        params: retry,
+        secret_key,
+        remember: trust == Some("remember"),
+    });
     s.conn = Conn::Connecting { site, since: s.now };
     Ok(json!({"status": "connecting"}))
 }
@@ -172,7 +251,7 @@ fn site_connect(s: &mut Session, p: &Json) -> Result<Json> {
     let Some(site) = s.site(id).cloned() else {
         return err(tr("Unknown server"));
     };
-    connect_site(s, site, p)
+    connect_site(s, site, p, "site.connect")
 }
 
 fn site_quick_connect(s: &mut Session, p: &Json) -> Result<Json> {
@@ -197,8 +276,9 @@ fn site_quick_connect(s: &mut Session, p: &Json) -> Result<Json> {
         .unwrap_or("anonymous")
         .to_string();
     site.host = host;
-    site.remote_dir = "/var/www/html".into();
-    connect_site(s, site, p)
+    // Empty = the user's home folder on the server.
+    site.remote_dir = String::new();
+    connect_site(s, site, p, "site.quickConnect")
 }
 
 fn disconnect(s: &mut Session, _: &Json) -> Result<Json> {
@@ -206,9 +286,7 @@ fn disconnect(s: &mut Session, _: &Json) -> Result<Json> {
         let host = site.host.clone();
         s.log(LogKind::Info, trf("Disconnected from {host}", &[("host", &host)]));
     }
-    s.conn = Conn::Off;
-    s.remote_fs = None;
-    s.remote = crate::Pane::new(VPath::root());
+    s.drop_connection();
     for t in &mut s.transfers {
         if t.state == TState::Running {
             t.state = TState::Queued;
@@ -225,7 +303,7 @@ fn reconnect(s: &mut Session, _: &Json) -> Result<Json> {
     let Some(site) = site else {
         return err(tr("No server selected"));
     };
-    connect_site(s, site, &json!({"trust": "once"}))
+    connect_site(s, site, &json!({}), "site.reconnect")
 }
 
 fn site_save(s: &mut Session, p: &Json) -> Result<Json> {
@@ -285,12 +363,21 @@ fn site_list(s: &mut Session, _: &Json) -> Result<Json> {
 
 // ---- panes ---------------------------------------------------------------------------------
 
+/// Path after navigating, or `pending` while a server listing is on its way.
+fn nav_result(s: &Session, side: Side) -> Json {
+    if s.pane(side).loading {
+        json!({"status": "pending"})
+    } else {
+        json!({"path": s.pane(side).path.to_string()})
+    }
+}
+
 fn pane_open(s: &mut Session, p: &Json) -> Result<Json> {
     let side = side(s, p)?;
     need_side(s, side)?;
     let path = VPath::parse(req_str(p, "path")?)?;
     s.navigate(side, path)?;
-    Ok(json!({"path": s.pane(side).path.to_string()}))
+    Ok(nav_result(s, side))
 }
 
 fn pane_enter(s: &mut Session, p: &Json) -> Result<Json> {
@@ -299,23 +386,18 @@ fn pane_enter(s: &mut Session, p: &Json) -> Result<Json> {
     let name = req_str(p, "name")?;
     let path = s.pane(side).path.join(name)?;
     s.navigate(side, path)?;
-    Ok(json!({"path": s.pane(side).path.to_string()}))
+    Ok(nav_result(s, side))
 }
 
 fn pane_up(s: &mut Session, p: &Json) -> Result<Json> {
     let side = side(s, p)?;
     need_side(s, side)?;
     if let Some(parent) = s.pane(side).path.parent() {
-        let from = s.pane(side).path.name().map(String::from);
-        s.navigate(side, parent)?;
         // Select the folder we came from, like file managers do.
-        if let Some(n) = from {
-            let pane = s.pane_mut(side);
-            pane.selected.insert(n.clone());
-            pane.anchor = Some(n);
-        }
+        let from = s.pane(side).path.name().map(String::from);
+        s.navigate_with(side, parent, Hist::Push, from)?;
     }
-    Ok(json!({"path": s.pane(side).path.to_string()}))
+    Ok(nav_result(s, side))
 }
 
 fn pane_history(s: &mut Session, p: &Json, back: bool) -> Result<Json> {
@@ -324,25 +406,17 @@ fn pane_history(s: &mut Session, p: &Json, back: bool) -> Result<Json> {
     let pane = s.pane_mut(side);
     let target = if back { pane.back.pop() } else { pane.fwd.pop() };
     let Some(target) = target else { return Ok(json!({})) };
-    let old = std::mem::replace(&mut pane.path, target);
-    if let Err(e) = s.reload(side) {
+    let hist = if back { Hist::Back } else { Hist::Forward };
+    if let Err(e) = s.navigate_with(side, target.clone(), hist, None) {
         let pane = s.pane_mut(side);
-        let failed = std::mem::replace(&mut pane.path, old);
         if back {
-            pane.back.push(failed)
+            pane.back.push(target)
         } else {
-            pane.fwd.push(failed)
+            pane.fwd.push(target)
         }
         return Err(e);
     }
-    let pane = s.pane_mut(side);
-    if back {
-        pane.fwd.push(old)
-    } else {
-        pane.back.push(old)
-    }
-    pane.selected.clear();
-    Ok(json!({"path": pane.path.to_string()}))
+    Ok(nav_result(s, side))
 }
 
 fn pane_back(s: &mut Session, p: &Json) -> Result<Json> {
@@ -359,7 +433,7 @@ fn pane_refresh(s: &mut Session, p: &Json) -> Result<Json> {
     let path = s.pane(side).path.to_string();
     log_remote(s, side, format!("LIST {path}"));
     s.reload(side)?;
-    Ok(json!({"entries": s.pane(side).listing.len()}))
+    Ok(json!({}))
 }
 
 fn pane_list(s: &mut Session, p: &Json) -> Result<Json> {
@@ -427,13 +501,11 @@ fn file_mkdir(s: &mut Session, p: &Json) -> Result<Json> {
     let name = req_str(p, "name")?.trim().to_string();
     validate_name(&name)?;
     let dir = s.pane(side).path.clone();
-    s.fs_mut(side)?.mkdir(&dir, &name)?;
-    log_remote(s, side, format!("MKD {name}"));
-    s.reload(side)?;
-    let pane = s.pane_mut(side);
-    pane.selected = [name.clone()].into();
-    pane.anchor = Some(name);
-    Ok(json!({}))
+    let after = After {
+        logs: vec![format!("MKD {name}")],
+        select: Some(name.clone()),
+    };
+    s.fs_op(side, Op::Mkdir(dir, name), after)
 }
 
 fn file_rename(s: &mut Session, p: &Json) -> Result<Json> {
@@ -446,14 +518,11 @@ fn file_rename(s: &mut Session, p: &Json) -> Result<Json> {
         return Ok(json!({}));
     }
     let dir = s.pane(side).path.clone();
-    s.fs_mut(side)?.rename(&dir, &from, &to)?;
-    log_remote(s, side, format!("RNFR {from}"));
-    log_remote(s, side, format!("RNTO {to}"));
-    s.reload(side)?;
-    let pane = s.pane_mut(side);
-    pane.selected = [to.clone()].into();
-    pane.anchor = Some(to);
-    Ok(json!({}))
+    let after = After {
+        logs: vec![format!("RNFR {from}"), format!("RNTO {to}")],
+        select: Some(to.clone()),
+    };
+    s.fs_op(side, Op::Rename(dir, from, to), after)
 }
 
 fn file_delete(s: &mut Session, p: &Json) -> Result<Json> {
@@ -464,26 +533,11 @@ fn file_delete(s: &mut Session, p: &Json) -> Result<Json> {
         return err(tr("Nothing selected"));
     }
     let dir = s.pane(side).path.clone();
-    let mut deleted = 0;
-    let mut first_error = None;
-    for n in &names {
-        let r = s.fs_mut(side).and_then(|fs| fs.remove(&dir, n).map_err(Into::into));
-        match r {
-            Ok(()) => {
-                deleted += 1;
-                log_remote(s, side, format!("DELE {n}"));
-            }
-            Err(e) => {
-                s.log(LogKind::Error, e.0.clone());
-                first_error.get_or_insert(e);
-            }
-        }
-    }
-    s.reload(side)?;
-    match first_error {
-        Some(e) if deleted == 0 => Err(e),
-        _ => Ok(json!({"deleted": deleted, "failed": names.len() - deleted})),
-    }
+    let after = After {
+        logs: names.iter().map(|n| format!("DELE {n}")).collect(),
+        select: None,
+    };
+    s.fs_op(side, Op::Remove(dir, names), after)
 }
 
 fn file_chmod(s: &mut Session, p: &Json) -> Result<Json> {
@@ -498,10 +552,11 @@ fn file_chmod(s: &mut Session, p: &Json) -> Result<Json> {
     .filter(|m| *m <= 0o7777)
     .ok_or_else(|| crate::EngineError(tr("mode must be octal, e.g. \"755\"").into()))?;
     let dir = s.pane(side).path.clone();
-    s.fs_mut(side)?.set_mode(&dir, &name, mode)?;
-    log_remote(s, side, format!("SITE CHMOD {mode:o} {name}"));
-    s.reload(side)?;
-    Ok(json!({}))
+    let after = After {
+        logs: vec![format!("SITE CHMOD {mode:o} {name}")],
+        select: Some(name.clone()),
+    };
+    s.fs_op(side, Op::Chmod(dir, name, mode), after)
 }
 
 // ---- transfers -----------------------------------------------------------------------------

@@ -41,6 +41,7 @@ impl App {
         let resp = modal.show(&ctx, |ui| {
             outcome = match &d {
                 Dialog::HostKey { .. } => self.host_key(ui, t, &d),
+                Dialog::Password { .. } => self.password(ui, t, &mut d),
                 Dialog::SiteEditor(_) => self.site_editor(ui, t, &mut d),
                 Dialog::DeleteSite { .. } => self.delete_site(ui, t, &d),
                 Dialog::Conflict { .. } => self.conflict(ui, t, &mut d),
@@ -120,8 +121,74 @@ impl App {
             let mut params = params.clone();
             if let Some(obj) = params.as_object_mut() {
                 obj.insert("trust".into(), json!(trust));
+                obj.insert("fingerprint".into(), json!(fingerprint));
             }
             self.exec(id, params);
+            out = Outcome::Close;
+        }
+        out
+    }
+
+    fn password(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
+        let Dialog::Password {
+            retry,
+            host,
+            user,
+            failed,
+            passphrase,
+            input,
+        } = d
+        else {
+            return Outcome::Close;
+        };
+        ui.set_width(420.0);
+        let title = if *passphrase {
+            tr("Key passphrase")
+        } else {
+            tr("Password")
+        };
+        header(ui, t, Icon::Key, t.accent, title);
+        ui.label(trf("{user} on {host}", &[("user", user), ("host", host)]));
+        if *failed {
+            let msg = if *passphrase {
+                tr("The key file could not be opened. Wrong passphrase?")
+            } else {
+                tr("Login failed. Please check user and password.")
+            };
+            ui.label(RichText::new(msg).color(t.danger).size(12.5));
+        }
+        ui.add_space(6.0);
+        let r = ui.add(TextEdit::singleline(input).password(true).desired_width(f32::INFINITY));
+        if !ui.memory(|m| m.had_focus_last_frame(r.id)) {
+            r.request_focus();
+        }
+        ui.label(
+            widgets::muted(
+                t,
+                tr("Kept in memory until FTPCraft closes. Saving in the keychain comes with milestone M5."),
+            )
+            .size(11.5),
+        );
+        ui.add_space(14.0);
+        let mut out = Outcome::Keep;
+        let mut go = false;
+        footer(ui, |ui| {
+            if widgets::primary(ui, t, tr("Connect")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                go = true;
+            }
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        if go {
+            let (id, params) = retry;
+            let mut params = params.clone();
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("password".into(), json!(input.as_str()));
+            }
+            input.clear();
+            let id = id.clone();
+            self.exec(&id, params);
             out = Outcome::Close;
         }
         out
@@ -277,7 +344,11 @@ impl App {
                     .min_col_width(120.0)
                     .show(ui, |ui| {
                         ui.label(tr("Server folder"));
-                        ui.add(TextEdit::singleline(&mut s.remote_dir).desired_width(300.0));
+                        ui.add(
+                            TextEdit::singleline(&mut s.remote_dir)
+                                .hint_text(tr("empty = home folder"))
+                                .desired_width(300.0),
+                        );
                         ui.end_row();
                         ui.label(tr("Local folder"));
                         ui.add(TextEdit::singleline(&mut s.local_dir).desired_width(300.0));
@@ -309,7 +380,13 @@ impl App {
                     out = Outcome::Close;
                     self.notify(tr("Server saved"));
                     if connect && let Some(id) = v["id"].as_u64() {
-                        self.exec("site.connect", json!({"id": id}));
+                        let mut params = json!({"id": id});
+                        if !draft.password.is_empty()
+                            && let Some(o) = params.as_object_mut()
+                        {
+                            o.insert("password".into(), json!(draft.password));
+                        }
+                        self.exec("site.connect", params);
                     }
                 }
                 Err(e) => draft.error = Some(e.0),

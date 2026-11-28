@@ -267,7 +267,10 @@ pub(crate) fn finish_connect(s: &mut Session, site: Site) {
     s.log(LogKind::Command, format!("USER {}", site.user));
     s.log(LogKind::Reply, trf("Logged in as {user}", &[("user", &site.user)]));
     let fs = remote_fs();
-    let start = VPath::parse(&site.remote_dir).unwrap_or_else(|_| fs.home());
+    let start = match VPath::parse(&site.remote_dir) {
+        Ok(p) if !site.remote_dir.trim().is_empty() => p,
+        _ => fs.home(),
+    };
     s.remote_fs = Some(Box::new(fs));
     s.remote = crate::Pane::new(start);
     if let Some(known) = s.sites.iter_mut().find(|x| x.id == site.id) {

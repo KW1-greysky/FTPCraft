@@ -17,7 +17,7 @@ for f in list(root.glob('crates/*/src/**/*.rs')) + list(root.glob('apps/*/src/**
 keys.discard('this key does not exist')
 if '--missing' in sys.argv:
     de = (root / 'crates/i18n/src/de.rs').read_text()
-    have = {m.group(1).replace('\\"', '"') for m in re.finditer(r'^\s*\("((?:[^"\\]|\\.)*)",', de, re.M)}
+    have = {m.group(1).replace('\\"', '"') for m in re.finditer(r'\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"', de, re.M)}
     keys -= have
 for k in sorted(keys):
     print(k)
