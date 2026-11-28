@@ -73,11 +73,24 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(500.0);
-        header(ui, t, Icon::Key, t.warning, tr("Unknown server key"));
-        ui.label(trf(
-            "This is your first connection to {host}:{port}. The server identifies itself with this key:",
-            &[("host", host), ("port", &port.to_string())],
-        ));
+        let cert = key_type.starts_with("x509");
+        header(
+            ui,
+            t,
+            Icon::Key,
+            t.warning,
+            if cert {
+                tr("Unknown certificate")
+            } else {
+                tr("Unknown server key")
+            },
+        );
+        let text = if cert {
+            "The FTPS server {host}:{port} uses a certificate that no public authority vouches for (for example self-signed):"
+        } else {
+            "This is your first connection to {host}:{port}. The server identifies itself with this key:"
+        };
+        ui.label(trf(text, &[("host", host), ("port", &port.to_string())]));
         ui.add_space(8.0);
         egui::Frame::new()
             .fill(t.surface_alt)
@@ -137,6 +150,7 @@ impl App {
             failed,
             passphrase,
             input,
+            save,
         } = d
         else {
             return Outcome::Close;
@@ -162,13 +176,9 @@ impl App {
         if !ui.memory(|m| m.had_focus_last_frame(r.id)) {
             r.request_focus();
         }
-        ui.label(
-            widgets::muted(
-                t,
-                tr("Kept in memory until FTPCraft closes. Saving in the keychain comes with milestone M5."),
-            )
-            .size(11.5),
-        );
+        if !*passphrase {
+            ui.checkbox(save, tr("Save in the system keychain"));
+        }
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
         let mut go = false;
@@ -185,6 +195,7 @@ impl App {
             let mut params = params.clone();
             if let Some(obj) = params.as_object_mut() {
                 obj.insert("password".into(), json!(input.as_str()));
+                obj.insert("savePassword".into(), json!(*save));
             }
             input.clear();
             let id = id.clone();
@@ -301,13 +312,10 @@ impl App {
                                     .password(true)
                                     .desired_width(f32::INFINITY),
                             );
-                            ui.label(
-                                widgets::muted(
-                                    t,
-                                    tr("Saving passwords in the system keychain comes with milestone M5."),
-                                )
-                                .size(11.5),
-                            );
+                            ui.checkbox(&mut draft.save_password, tr("Save in the system keychain"));
+                            if !draft.is_new && draft.password.is_empty() {
+                                ui.label(widgets::muted(t, tr("Leave empty to keep the saved password.")).size(11.5));
+                            }
                         });
                         ui.end_row();
                     }
@@ -323,6 +331,10 @@ impl App {
                     AuthKind::Agent | AuthKind::AskEveryTime => {}
                 }
             });
+        if s.protocol == Protocol::Ftps {
+            ui.add_space(4.0);
+            ui.label(widgets::muted(t, tr("Port 21: TLS after connecting (explicit, recommended). Port 990: TLS from the start (implicit).")).size(11.5));
+        }
         if s.protocol == Protocol::Ftp {
             ui.add_space(8.0);
             notice(
@@ -375,7 +387,10 @@ impl App {
         });
         if let Some(connect) = action {
             let site = serde_json::to_value(&draft.site).unwrap_or_default();
-            match self.s.execute("site.save", &json!({ "site": site })) {
+            let params = json!({ "site": site, "password": draft.password, "savePassword": draft.save_password });
+            let r = self.s.execute("site.save", &params);
+            self.handle_events();
+            match r {
                 Ok(v) => {
                     out = Outcome::Close;
                     self.notify(tr("Server saved"));
@@ -695,7 +710,7 @@ impl App {
             ui.label(RichText::new(format!("{mode:03o}")).monospace().strong());
         });
         if *is_dir {
-            ui.label(widgets::muted(t, tr("Applying to subfolders comes with milestone M4.")).size(11.5));
+            ui.label(widgets::muted(t, tr("Applying to subfolders is not supported yet.")).size(11.5));
         }
         if let Some(e) = error {
             ui.label(RichText::new(e.as_str()).color(t.danger).size(12.0));
@@ -779,14 +794,7 @@ impl App {
                 ui.checkbox(&mut hidden, tr("show"));
                 ui.end_row();
             });
-        ui.add_space(6.0);
-        ui.label(
-            widgets::muted(
-                t,
-                tr("Settings are kept for this session; saving them comes with milestone M5."),
-            )
-            .size(11.5),
-        );
+
         if lang != self.lang {
             self.lang = lang;
             ftpcraft_i18n::set_lang(lang);

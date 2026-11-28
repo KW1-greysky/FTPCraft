@@ -1,0 +1,311 @@
+//! Real transfers: a small pool of worker threads, each with its own server connection
+//! (like FileZilla), so browsing stays responsive while files move.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use ftpcraft_core::{EntryKind, VPath, validate_name};
+use ftpcraft_protocol::ConnectSpec;
+use ftpcraft_vfs::{Vfs, VfsError};
+
+use crate::Direction;
+
+/// Control flag values for a running job.
+pub const RUN: u8 = 0;
+pub const PAUSE: u8 = 1;
+pub const CANCEL: u8 = 2;
+
+/// Most files one folder transfer may contain.
+const MAX_FILES: usize = 1_000_000;
+/// Progress messages at most this often per job.
+const REPORT_EVERY: Duration = Duration::from_millis(100);
+
+pub struct Job {
+    pub id: u64,
+    pub direction: Direction,
+    /// Local file or folder.
+    pub local: PathBuf,
+    /// Remote file or folder.
+    pub remote: VPath,
+    pub is_dir: bool,
+    /// Continue partial files instead of overwriting them.
+    pub resume: bool,
+    pub ctl: Arc<AtomicU8>,
+}
+
+#[derive(Debug)]
+pub enum XMsg {
+    Total {
+        id: u64,
+        total: u64,
+    },
+    Progress {
+        id: u64,
+        done: u64,
+    },
+    Done {
+        id: u64,
+    },
+    /// Paused or cancelled; `done` bytes are on the target.
+    Stopped {
+        id: u64,
+        done: u64,
+    },
+    Failed {
+        id: u64,
+        error: String,
+    },
+}
+
+pub struct Pool {
+    jobs: Sender<Job>,
+    msgs: Receiver<XMsg>,
+}
+
+impl Pool {
+    pub fn new(spec: ConnectSpec, threads: usize) -> Self {
+        let (jobs_tx, jobs_rx) = channel::<Job>();
+        let jobs_rx = Arc::new(Mutex::new(jobs_rx));
+        let (msg_tx, msg_rx) = channel::<XMsg>();
+        for i in 0..threads.clamp(1, 8) {
+            let rx = jobs_rx.clone();
+            let tx = msg_tx.clone();
+            let spec = spec.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("ftpcraft-transfer-{i}"))
+                .spawn(move || worker(spec, rx, tx));
+        }
+        Self {
+            jobs: jobs_tx,
+            msgs: msg_rx,
+        }
+    }
+
+    pub fn send(&self, job: Job) -> bool {
+        self.jobs.send(job).is_ok()
+    }
+
+    pub fn poll(&self) -> Vec<XMsg> {
+        let mut out = Vec::new();
+        while let Ok(m) = self.msgs.try_recv() {
+            out.push(m);
+        }
+        out
+    }
+}
+
+fn worker(spec: ConnectSpec, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
+    let mut conn: Option<Box<dyn Vfs>> = None;
+    loop {
+        let job = {
+            let Ok(rx) = jobs.lock() else { return };
+            match rx.recv() {
+                Ok(j) => j,
+                Err(_) => return, // pool dropped: disconnect
+            }
+        };
+        if job.ctl.load(Ordering::Relaxed) == CANCEL {
+            let _ = out.send(XMsg::Stopped { id: job.id, done: 0 });
+            continue;
+        }
+        if conn.is_none() {
+            match ftpcraft_protocol::connect(&spec) {
+                Ok(c) => conn = Some(c.fs),
+                Err(e) => {
+                    let _ = out.send(XMsg::Failed {
+                        id: job.id,
+                        error: e.to_string(),
+                    });
+                    continue;
+                }
+            }
+        }
+        let Some(fs) = conn.as_mut() else { continue };
+        let id = job.id;
+        let msg = match run(fs.as_mut(), &job, &out) {
+            Ok(()) => XMsg::Done { id },
+            Err((VfsError::Aborted, done)) => XMsg::Stopped { id, done },
+            Err((e, _)) => {
+                // The connection may be broken; open a fresh one for the next job.
+                if matches!(e, VfsError::Io(_)) {
+                    conn = None;
+                }
+                XMsg::Failed {
+                    id,
+                    error: e.to_string(),
+                }
+            }
+        };
+        if out.send(msg).is_err() {
+            return;
+        }
+    }
+}
+
+struct FileTask {
+    local: PathBuf,
+    remote: VPath,
+    size: u64,
+}
+
+/// Everything to create and copy: (folders to create, files).
+/// Folders to create (local, remote) and files to copy.
+type Plan = (Vec<FileTask>, Vec<(PathBuf, VPath)>);
+
+fn plan(fs: &mut dyn Vfs, job: &Job) -> Result<Plan, VfsError> {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    if !job.is_dir {
+        let size = match job.direction {
+            Direction::Upload => fs::metadata(&job.local).map_err(|e| VfsError::Io(e.to_string()))?.len(),
+            Direction::Download => fs.stat(&job.remote)?.size,
+        };
+        files.push(FileTask {
+            local: job.local.clone(),
+            remote: job.remote.clone(),
+            size,
+        });
+        return Ok((files, dirs));
+    }
+    let mut stack = vec![(job.local.clone(), job.remote.clone())];
+    while let Some((local, remote)) = stack.pop() {
+        dirs.push((local.clone(), remote.clone()));
+        if files.len() + dirs.len() > MAX_FILES {
+            return Err(VfsError::Io("too many files".into()));
+        }
+        match job.direction {
+            Direction::Upload => {
+                for e in fs::read_dir(&local).map_err(|e| VfsError::Io(e.to_string()))?.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if validate_name(&name).is_err() {
+                        continue;
+                    }
+                    let Ok(meta) = fs::symlink_metadata(e.path()) else {
+                        continue;
+                    };
+                    let r = remote.join(&name)?;
+                    if meta.is_dir() {
+                        stack.push((e.path(), r));
+                    } else if meta.is_file() {
+                        files.push(FileTask {
+                            local: e.path(),
+                            remote: r,
+                            size: meta.len(),
+                        });
+                    }
+                }
+            }
+            Direction::Download => {
+                for e in fs.list(&remote)?.entries {
+                    let r = remote.join(&e.name)?;
+                    let l = local.join(&e.name);
+                    match e.kind {
+                        EntryKind::Dir => stack.push((l, r)),
+                        EntryKind::File => files.push(FileTask {
+                            local: l,
+                            remote: r,
+                            size: e.size,
+                        }),
+                        // Links are skipped: following them could loop.
+                        EntryKind::Symlink => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok((files, dirs))
+}
+
+fn local_size(p: &Path) -> Option<u64> {
+    fs::metadata(p).ok().map(|m| m.len())
+}
+
+fn run(fs: &mut dyn Vfs, job: &Job, out: &Sender<XMsg>) -> Result<(), (VfsError, u64)> {
+    let (files, dirs) = plan(fs, job).map_err(|e| (e, 0))?;
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let _ = out.send(XMsg::Total { id: job.id, total });
+
+    for (local, remote) in &dirs {
+        match job.direction {
+            Direction::Upload => {
+                if let (Some(parent), Some(name)) = (remote.parent(), remote.name()) {
+                    match fs.mkdir(&parent, name) {
+                        Ok(()) | Err(VfsError::AlreadyExists(_)) => {}
+                        // Some servers report "exists" as a plain failure; check before giving up.
+                        Err(e) if fs.stat(remote).map(|s| s.is_dir()).unwrap_or(false) => drop(e),
+                        Err(e) => return Err((e, 0)),
+                    }
+                }
+            }
+            Direction::Download => fs::create_dir_all(local).map_err(|e| (VfsError::Io(e.to_string()), 0))?,
+        }
+    }
+
+    let mut base = 0u64;
+    let mut last = Instant::now();
+    for f in &files {
+        // Resume: continue after what is already on the target.
+        let existing = if job.resume {
+            match job.direction {
+                Direction::Upload => fs.stat(&f.remote).ok().map(|e| e.size),
+                Direction::Download => local_size(&f.local),
+            }
+        } else {
+            None
+        };
+        let offset = existing.filter(|s| *s <= f.size).unwrap_or(0);
+        if job.resume && existing == Some(f.size) {
+            base += f.size;
+            continue;
+        }
+        let ctl = job.ctl.clone();
+        let id = job.id;
+        let start = base + offset;
+        let mut progress = |n: u64| {
+            if last.elapsed() >= REPORT_EVERY {
+                last = Instant::now();
+                let _ = out.send(XMsg::Progress { id, done: start + n });
+            }
+            ctl.load(Ordering::Relaxed) == RUN
+        };
+        let io = |e: std::io::Error| (VfsError::Io(format!("{}: {e}", f.local.display())), base);
+        let r = match job.direction {
+            Direction::Upload => {
+                let mut file = fs::File::open(&f.local).map_err(io)?;
+                if offset > 0 {
+                    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset)).map_err(io)?;
+                }
+                fs.upload(&f.remote, offset, &mut file, &mut progress)
+            }
+            Direction::Download => {
+                let mut file = fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(offset == 0)
+                    .open(&f.local)
+                    .map_err(io)?;
+                if offset > 0 {
+                    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(offset)).map_err(io)?;
+                }
+                fs.download(&f.remote, offset, &mut file, &mut progress)
+            }
+        };
+        match r {
+            Ok(n) => base += offset + n,
+            Err(VfsError::Aborted) => {
+                let done = match job.direction {
+                    Direction::Upload => fs.stat(&f.remote).map(|e| e.size).unwrap_or(offset),
+                    Direction::Download => local_size(&f.local).unwrap_or(offset),
+                };
+                return Err((VfsError::Aborted, base + done));
+            }
+            Err(e) => return Err((e, base)),
+        }
+        let _ = out.send(XMsg::Progress { id, done: base });
+    }
+    Ok(())
+}

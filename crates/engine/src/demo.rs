@@ -394,6 +394,10 @@ pub fn scene(s: &mut Session, name: &str) {
             speed: 3_600_000.0,
             state,
             payload: Some(node),
+            local_path: None,
+            remote_path: None,
+            resume: false,
+            ctl: None,
         });
     };
     add(s, "images", 0.42, TState::Running);

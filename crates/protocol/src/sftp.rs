@@ -5,12 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use chrono::DateTime;
 use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
-use ftpcraft_vfs::{Listing, MAX_ENTRIES, Vfs, VfsError};
+use ftpcraft_vfs::{CHUNK, Listing, MAX_ENTRIES, Progress, Vfs, VfsError};
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::protocol::OpenFlags;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::runtime::Runtime;
 
 use crate::{Auth, CONNECT_TIMEOUT, ConnectError, ConnectSpec, OP_TIMEOUT};
@@ -185,6 +187,40 @@ fn accepted(spec: &ConnectSpec, fp: &str) -> bool {
         || (spec.known_fingerprint.is_none() && spec.accept_fingerprint.as_deref() == Some(fp))
 }
 
+/// Try every key of the running SSH agent.
+async fn agent_auth(handle: &mut client::Handle<Client>, user: &str) -> Result<client::AuthResult, ConnectError> {
+    #[cfg(unix)]
+    let agent = russh::keys::agent::client::AgentClient::connect_env().await;
+    #[cfg(windows)]
+    let agent = russh::keys::agent::client::AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await;
+    let mut agent = match agent {
+        Ok(a) => a,
+        Err(e) => return Err(ConnectError::Agent(e.to_string())),
+    };
+    let ids = agent
+        .request_identities()
+        .await
+        .map_err(|e| ConnectError::Agent(e.to_string()))?;
+    if ids.is_empty() {
+        return Err(ConnectError::Agent("the agent has no keys".into()));
+    }
+    let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
+    let mut last = client::AuthResult::Failure {
+        remaining_methods: russh::MethodSet::empty(),
+        partial_success: false,
+    };
+    for id in ids {
+        let key = id.public_key().into_owned();
+        if let Ok(r) = handle.authenticate_publickey_with(user, key, hash, &mut agent).await {
+            if r.success() {
+                return Ok(r);
+            }
+            last = r;
+        }
+    }
+    Ok(last)
+}
+
 async fn connect_inner(
     spec: &ConnectSpec,
     handler: Client,
@@ -197,8 +233,10 @@ async fn connect_inner(
     let mut handle = client::connect(config, (spec.host.as_str(), spec.port), handler)
         .await
         .map_err(|e| ConnectError::Network(e.to_string()))?;
+    let proto = |e: russh::Error| ConnectError::Protocol(e.to_string());
     let auth = match &spec.auth {
-        Auth::Password(pw) => handle.authenticate_password(&spec.user, pw).await,
+        Auth::Password(pw) => handle.authenticate_password(&spec.user, pw).await.map_err(proto)?,
+        Auth::Agent => agent_auth(&mut handle, &spec.user).await?,
         Auth::KeyFile { path, passphrase } => {
             let key = russh::keys::load_secret_key(path, passphrase.as_deref())
                 .map_err(|e| ConnectError::KeyFile(e.to_string()))?;
@@ -206,9 +244,9 @@ async fn connect_inner(
             handle
                 .authenticate_publickey(&spec.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
                 .await
+                .map_err(proto)?
         }
-    }
-    .map_err(|e| ConnectError::Protocol(e.to_string()))?;
+    };
     if let client::AuthResult::Failure { remaining_methods, .. } = auth {
         return Err(ConnectError::AuthFailed {
             methods: vec![format!("{remaining_methods:?}")],
@@ -302,5 +340,96 @@ impl Vfs for SftpFs {
             ..FileAttributes::empty()
         };
         self.run(&p, async { sftp.set_metadata(p.clone(), attrs).await })
+    }
+
+    fn stat(&mut self, path: &VPath) -> ftpcraft_vfs::Result<Entry> {
+        let p = path.to_string();
+        let sftp = &self.sftp;
+        let attrs = self.run(&p, async { sftp.symlink_metadata(p.clone()).await })?;
+        Ok(entry(path.name().unwrap_or("/").to_string(), &attrs, false))
+    }
+
+    fn upload(
+        &mut self,
+        to: &VPath,
+        offset: u64,
+        src: &mut dyn std::io::Read,
+        progress: Progress<'_>,
+    ) -> ftpcraft_vfs::Result<u64> {
+        let p = to.to_string();
+        let sftp = &self.sftp;
+        let io = |e: std::io::Error| VfsError::Io(format!("{p}: {e}"));
+        self.rt.block_on(async {
+            let flags = if offset == 0 {
+                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE
+            } else {
+                OpenFlags::WRITE | OpenFlags::CREATE
+            };
+            let mut file = sftp
+                .open_with_flags(p.clone(), flags)
+                .await
+                .map_err(|e| map_sftp(e, &p))?;
+            if offset > 0 {
+                file.seek(std::io::SeekFrom::Start(offset)).await.map_err(io)?;
+            }
+            let mut buf = vec![0u8; CHUNK];
+            let mut total = 0u64;
+            loop {
+                let n = src.read(&mut buf).map_err(io)?;
+                if n == 0 {
+                    break;
+                }
+                tokio::time::timeout(OP_TIMEOUT, file.write_all(&buf[..n]))
+                    .await
+                    .map_err(|_| VfsError::Io(format!("{p}: timed out")))?
+                    .map_err(io)?;
+                total += n as u64;
+                if !progress(total) {
+                    let _ = file.shutdown().await;
+                    return Err(VfsError::Aborted);
+                }
+            }
+            file.shutdown().await.map_err(io)?;
+            Ok(total)
+        })
+    }
+
+    fn download(
+        &mut self,
+        from: &VPath,
+        offset: u64,
+        dst: &mut dyn std::io::Write,
+        progress: Progress<'_>,
+    ) -> ftpcraft_vfs::Result<u64> {
+        let p = from.to_string();
+        let sftp = &self.sftp;
+        let io = |e: std::io::Error| VfsError::Io(format!("{p}: {e}"));
+        self.rt.block_on(async {
+            let mut file = sftp
+                .open_with_flags(p.clone(), OpenFlags::READ)
+                .await
+                .map_err(|e| map_sftp(e, &p))?;
+            if offset > 0 {
+                file.seek(std::io::SeekFrom::Start(offset)).await.map_err(io)?;
+            }
+            let mut buf = vec![0u8; CHUNK];
+            let mut total = 0u64;
+            loop {
+                let n = tokio::time::timeout(OP_TIMEOUT, file.read(&mut buf))
+                    .await
+                    .map_err(|_| VfsError::Io(format!("{p}: timed out")))?
+                    .map_err(io)?;
+                if n == 0 {
+                    break;
+                }
+                dst.write_all(&buf[..n]).map_err(io)?;
+                total += n as u64;
+                if !progress(total) {
+                    return Err(VfsError::Aborted);
+                }
+            }
+            dst.flush().map_err(io)?;
+            Ok(total)
+        })
     }
 }

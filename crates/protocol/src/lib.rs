@@ -10,15 +10,19 @@
     clippy::unreachable
 )]
 
+mod ftp;
 mod known_hosts;
 mod sftp;
 #[cfg(any(test, feature = "test-server"))]
 pub mod testing;
+mod tls;
 
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub use ftp::FtpFs;
+pub use ftpcraft_core::Protocol;
 pub use known_hosts::KnownHosts;
 pub use sftp::SftpFs;
 
@@ -30,7 +34,12 @@ pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub enum Auth {
     Password(String),
-    KeyFile { path: PathBuf, passphrase: Option<String> },
+    KeyFile {
+        path: PathBuf,
+        passphrase: Option<String>,
+    },
+    /// Keys from the running SSH agent (SFTP only).
+    Agent,
 }
 
 impl fmt::Debug for Auth {
@@ -39,17 +48,20 @@ impl fmt::Debug for Auth {
         match self {
             Self::Password(_) => f.write_str("Password(***)"),
             Self::KeyFile { path, .. } => write!(f, "KeyFile({})", path.display()),
+            Self::Agent => f.write_str("Agent"),
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct ConnectSpec {
+    pub protocol: Protocol,
     pub host: String,
     pub port: u16,
     pub user: String,
     pub auth: Auth,
-    /// Fingerprint stored for this host (`SHA256:…`), if any.
+    /// Fingerprint stored for this host (`SHA256:…`): the SSH host key, or for FTPS a
+    /// certificate that is not signed by a public authority.
     pub known_fingerprint: Option<String>,
     /// Fingerprint the user has just confirmed for an unknown host.
     pub accept_fingerprint: Option<String>,
@@ -74,6 +86,8 @@ pub enum ConnectError {
     },
     /// The key file could not be read or decrypted.
     KeyFile(String),
+    /// The SSH agent is not running or has no usable key.
+    Agent(String),
     Timeout,
     Network(String),
     Protocol(String),
@@ -86,6 +100,7 @@ impl fmt::Display for ConnectError {
             Self::HostKeyChanged { expected, got, .. } => write!(f, "host key changed: expected {expected}, got {got}"),
             Self::AuthFailed { methods } => write!(f, "authentication failed (server accepts: {})", methods.join(", ")),
             Self::KeyFile(m) => write!(f, "key file: {m}"),
+            Self::Agent(m) => write!(f, "SSH agent: {m}"),
             Self::Timeout => f.write_str("timed out"),
             Self::Network(m) => write!(f, "network: {m}"),
             Self::Protocol(m) => write!(f, "protocol: {m}"),
@@ -94,6 +109,38 @@ impl fmt::Display for ConnectError {
 }
 
 impl std::error::Error for ConnectError {}
+
+/// An open connection and the identity the server presented.
+pub struct Connection {
+    pub fs: Box<dyn ftpcraft_vfs::Vfs>,
+    /// `ssh-ed25519`, `x509` … (empty for plain FTP).
+    pub key_type: String,
+    pub fingerprint: String,
+}
+
+/// Connect with any supported protocol. Blocking; run it on a worker thread.
+pub fn connect(spec: &ConnectSpec) -> Result<Connection, ConnectError> {
+    match spec.protocol {
+        Protocol::Sftp => {
+            let fs = SftpFs::connect(spec)?;
+            let (key_type, fingerprint) = fs.host_key.clone();
+            Ok(Connection {
+                fs: Box::new(fs),
+                key_type,
+                fingerprint,
+            })
+        }
+        Protocol::Ftp | Protocol::Ftps => {
+            let fs = FtpFs::connect(spec)?;
+            let (key_type, fingerprint) = fs.server_identity.clone();
+            Ok(Connection {
+                fs: Box::new(fs),
+                key_type,
+                fingerprint,
+            })
+        }
+    }
+}
 
 /// Folder for FTPCraft's own files (`known_hosts`, later settings and sites).
 pub fn config_dir() -> Option<PathBuf> {

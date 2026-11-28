@@ -3,7 +3,8 @@
 //! ```text
 //! cargo run -p ftpcraft-protocol --features test-server --example test-server -- [FOLDER] [PORT]
 //! ```
-//! Login: user `test`, password `secret` (or key `crates/protocol/src/testing/client_ed25519`).
+//! SFTP on PORT, plain FTP on PORT+1.
+//! Login: user `test`, password `secret` (SFTP also key `crates/protocol/src/testing/client_ed25519`).
 
 use ftpcraft_protocol::testing;
 
@@ -26,6 +27,15 @@ fn main() {
         testing::PASSWORD
     );
     println!("  host key {} {}", srv.key_type, srv.fingerprint);
+    // Plain FTP on the next port (no TLS; for trying FTP only).
+    let ftp_port = srv.port.checked_add(1).unwrap_or(0);
+    match testing::ftp::start_on(&dir, ftp_port, true) {
+        Some(f) => println!(
+            "FTP test server (plain FTP): host 127.0.0.1  port {}  same login",
+            f.port
+        ),
+        None => println!("FTP test server could not start on port {ftp_port}"),
+    }
     println!("Stop with Ctrl+C.");
     loop {
         std::thread::park();

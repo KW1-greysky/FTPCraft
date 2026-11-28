@@ -14,6 +14,8 @@
 pub mod cmd;
 pub mod demo;
 pub mod remote;
+pub mod store;
+pub mod transfer;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -21,7 +23,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, Site, VPath};
 use ftpcraft_i18n::{tr, trf};
-use ftpcraft_protocol::{ConnectError, KnownHosts};
+use ftpcraft_protocol::{ConnectError, ConnectSpec, KnownHosts};
 use ftpcraft_vfs::{Listing, LocalFs, MemNode, Vfs};
 use remote::{Msg, Op, OpOut, Worker};
 use serde::{Deserialize, Serialize};
@@ -51,6 +53,7 @@ impl From<ftpcraft_vfs::VfsError> for EngineError {
             V::NotADirectory(p) => trf("Not a folder: {path}", &[("path", &p)]),
             V::Invalid(m) => trf("Invalid input: {detail}", &[("detail", &m)]),
             V::Unsupported(w) => trf("Not supported here: {what}", &[("what", w)]),
+            V::Aborted => tr("Stopped").to_string(),
             V::Io(m) => m,
         })
     }
@@ -166,6 +169,13 @@ pub struct Transfer {
     pub state: TState,
     /// Demo only: the content to place at the target when done.
     pub payload: Option<MemNode>,
+    /// Real transfers: local file or folder and remote path.
+    pub local_path: Option<std::path::PathBuf>,
+    pub remote_path: Option<VPath>,
+    /// Continue a partial target instead of overwriting it.
+    pub resume: bool,
+    /// Pause/cancel switch shared with the worker thread.
+    pub ctl: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
 }
 
 impl Transfer {
@@ -228,13 +238,28 @@ impl ConflictChoice {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub parallel: usize,
     pub show_hidden: bool,
     pub confirm_delete: bool,
     /// `None` = ask.
     pub conflict_default: Option<ConflictChoice>,
+    /// Preferences of the GUI (theme, language, panels); the engine only stores them.
+    pub ui: Json,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            parallel: 2,
+            show_hidden: false,
+            confirm_delete: true,
+            conflict_default: None,
+            ui: Json::Null,
+        }
+    }
 }
 
 pub struct Session {
@@ -264,6 +289,13 @@ pub struct Session {
     /// Passwords typed this session, by `user@host:port`. Memory only, never logged.
     pub(crate) secrets: HashMap<String, String>,
     pub known_hosts: KnownHosts,
+    /// Where servers and settings are saved (`None` in demo mode and tests).
+    pub store: Option<store::Store>,
+    /// Use the system keychain for passwords (off in tests).
+    pub use_keychain: bool,
+    /// Connection settings for transfer workers (same server as browsing).
+    pub(crate) conn_spec: Option<ConnectSpec>,
+    pub(crate) pool: Option<transfer::Pool>,
 }
 
 /// Something the UI (or CLI) should react to.
@@ -340,6 +372,8 @@ pub(crate) struct ConnectCtx {
     pub params: Json,
     pub secret_key: String,
     pub remember: bool,
+    pub save_password: bool,
+    pub spec: ConnectSpec,
 }
 
 /// Longest log we keep in memory.
@@ -351,8 +385,15 @@ impl Session {
         let fs = LocalFs::new();
         let home = fs.home();
         let mut s = Self::with(Box::new(fs), home, Vec::new(), false);
+        s.use_keychain = true;
         if let Some(dir) = ftpcraft_protocol::config_dir() {
-            s.known_hosts = KnownHosts::load(&dir.join("known_hosts"));
+            let st = store::Store::new(dir);
+            s.known_hosts = KnownHosts::load(&st.known_hosts_path());
+            s.sites = st.load_sites();
+            if let Some(settings) = st.load_settings() {
+                s.settings = settings;
+            }
+            s.store = Some(st);
         }
         s.log(LogKind::Info, tr("FTPCraft started").to_string());
         s
@@ -371,12 +412,7 @@ impl Session {
             transfers: Vec::new(),
             next_id: 1,
             log: Vec::new(),
-            settings: Settings {
-                parallel: 2,
-                show_hidden: false,
-                confirm_delete: true,
-                conflict_default: None,
-            },
+            settings: Settings::default(),
             queue_paused: false,
             now: 0.0,
             demo,
@@ -386,6 +422,10 @@ impl Session {
             events: Vec::new(),
             secrets: HashMap::new(),
             known_hosts: KnownHosts::in_memory(),
+            store: None,
+            use_keychain: false,
+            conn_spec: None,
+            pool: None,
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -603,6 +643,7 @@ impl Session {
     pub fn busy(&self) -> bool {
         matches!(self.conn, Conn::Connecting { .. })
             || !self.pending.is_empty()
+            || self.transfers.iter().any(|t| t.state == TState::Running)
             || (self.is_online()
                 && !self.queue_paused
                 && self
@@ -652,6 +693,19 @@ impl Session {
     }
 
     pub(crate) fn drop_connection(&mut self) {
+        // Running transfers stop and continue from where they are after reconnecting.
+        for t in &mut self.transfers {
+            if t.state == TState::Running && t.local_path.is_some() {
+                if let Some(c) = &t.ctl {
+                    c.store(transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
+                }
+                t.state = TState::Queued;
+                t.resume = true;
+                t.speed = 0.0;
+            }
+        }
+        self.pool = None;
+        self.conn_spec = None;
         self.worker = None;
         self.pending.clear();
         self.remote_fs = None;
@@ -680,10 +734,43 @@ impl Session {
         if let Some(x) = self.sites.iter_mut().find(|x| x.id == ctx.site.id) {
             x.host_key_known = true;
         }
-        self.log(
-            LogKind::Reply,
-            trf("Connected ({detail})", &[("detail", &format!("SFTP, {key_type}"))]),
-        );
+        if ctx.save_password
+            && self.use_keychain
+            && let Some(pw) = self.secrets.get(&ctx.secret_key).cloned()
+        {
+            match store::keychain::set(&ctx.secret_key, &pw) {
+                Ok(()) => self.log(LogKind::Info, tr("Password saved in the system keychain").to_string()),
+                Err(e) => {
+                    let msg = trf(
+                        "Keychain not available ({detail}); the password is kept for this session only.",
+                        &[("detail", &e)],
+                    );
+                    self.log(LogKind::Error, msg.clone());
+                    self.events.push(Event::Notice { message: msg });
+                }
+            }
+        }
+        let detail = if key_type.is_empty() {
+            ctx.site.protocol.label().to_string()
+        } else {
+            format!("{}, {key_type}", ctx.site.protocol.label())
+        };
+        self.log(LogKind::Reply, trf("Connected ({detail})", &[("detail", &detail)]));
+        if ctx.site.protocol == ftpcraft_core::Protocol::Ftp {
+            self.log(
+                LogKind::Error,
+                tr("Warning: FTP sends password and data in plain text").to_string(),
+            );
+        }
+        // Transfer workers open their own connections with the verified identity.
+        let mut spec = ctx.spec.clone();
+        if !fingerprint.is_empty() {
+            spec.known_fingerprint = Some(fingerprint.clone());
+        }
+        spec.accept_fingerprint = None;
+        // Up to 8 workers; each connects only when it gets its first job.
+        self.pool = Some(transfer::Pool::new(spec.clone(), 8));
+        self.conn_spec = Some(spec);
         self.log(LogKind::Reply, trf("Logged in as {user}", &[("user", &ctx.site.user)]));
         let target = match VPath::parse(&ctx.site.remote_dir) {
             Ok(p) if !ctx.site.remote_dir.trim().is_empty() => p,
@@ -751,6 +838,11 @@ impl Session {
                     failed: true,
                     passphrase,
                 });
+            }
+            ConnectError::Agent(d) => {
+                let msg = trf("SSH agent: {detail}", &[("detail", &d)]);
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
             }
             ConnectError::Timeout => {
                 let msg = trf("Connection to {host} timed out", &[("host", &site.host)]);
@@ -876,7 +968,126 @@ impl Session {
         if self.is_online() && !self.queue_paused && self.worker.is_none() {
             busy |= demo::advance_transfers(self, dt);
         }
+        if self.pool.is_some() {
+            self.run_transfers(dt);
+            busy |= self.transfers.iter().any(|t| t.state == TState::Running);
+        }
         busy
+    }
+}
+
+impl Session {
+    /// Start queued real transfers (up to the parallel limit) and apply worker reports.
+    fn run_transfers(&mut self, dt: f64) {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        let Some(pool) = &self.pool else { return };
+        if !self.queue_paused && self.is_online() {
+            let mut free = self
+                .settings
+                .parallel
+                .saturating_sub(self.transfers.iter().filter(|t| t.state == TState::Running).count());
+            for t in &mut self.transfers {
+                if free == 0 {
+                    break;
+                }
+                let (Some(local), Some(remote)) = (&t.local_path, &t.remote_path) else {
+                    continue;
+                };
+                if t.state != TState::Queued {
+                    continue;
+                }
+                let ctl = std::sync::Arc::new(AtomicU8::new(transfer::RUN));
+                let job = transfer::Job {
+                    id: t.id,
+                    direction: t.direction,
+                    local: local.clone(),
+                    remote: remote.clone(),
+                    is_dir: t.is_dir,
+                    resume: t.resume,
+                    ctl: ctl.clone(),
+                };
+                if pool.send(job) {
+                    t.ctl = Some(ctl);
+                    t.state = TState::Running;
+                    t.speed = 0.0;
+                    free -= 1;
+                }
+            }
+        }
+        let msgs = pool.poll();
+        let mut finished = Vec::new();
+        for m in msgs {
+            let id = match &m {
+                transfer::XMsg::Total { id, .. }
+                | transfer::XMsg::Progress { id, .. }
+                | transfer::XMsg::Done { id }
+                | transfer::XMsg::Stopped { id, .. }
+                | transfer::XMsg::Failed { id, .. } => *id,
+            };
+            let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
+                continue;
+            };
+            match m {
+                transfer::XMsg::Total { total, .. } => t.size = total.max(1),
+                transfer::XMsg::Progress { done, .. } => {
+                    let delta = (done as f64 - t.done).max(0.0);
+                    // Smoothed speed from reports ~10× per second.
+                    let inst = if dt > 0.0 { delta / dt.max(0.05) } else { 0.0 };
+                    t.speed = if t.speed == 0.0 {
+                        inst
+                    } else {
+                        t.speed * 0.8 + inst * 0.2
+                    };
+                    t.done = done as f64;
+                }
+                transfer::XMsg::Done { .. } => {
+                    t.done = t.size as f64;
+                    t.speed = 0.0;
+                    t.state = TState::Done;
+                    t.ctl = None;
+                    finished.push((t.direction, t.name.clone(), t.size, t.to_dir.clone()));
+                }
+                transfer::XMsg::Stopped { done, .. } => {
+                    t.done = done as f64;
+                    t.speed = 0.0;
+                    t.ctl = None;
+                    t.resume = true;
+                    if t.state == TState::Running {
+                        t.state = TState::Queued;
+                    }
+                }
+                transfer::XMsg::Failed { error, .. } => {
+                    t.speed = 0.0;
+                    t.ctl = None;
+                    t.resume = true;
+                    t.state = TState::Failed(error.clone());
+                    let line = format!("{}: {error}", t.name);
+                    self.log.push(LogLine {
+                        time: Utc::now(),
+                        kind: LogKind::Error,
+                        text: line,
+                    });
+                }
+            }
+        }
+        let _ = Ordering::Relaxed;
+        for (dir, name, size, to_dir) in finished {
+            let key = if dir == Direction::Upload {
+                "Uploaded: {name} ({size})"
+            } else {
+                "Downloaded: {name} ({size})"
+            };
+            let sz = ftpcraft_i18n::fmt_size(size);
+            self.log(LogKind::Reply, trf(key, &[("name", &name), ("size", &sz)]));
+            let side = if dir == Direction::Upload {
+                Side::Remote
+            } else {
+                Side::Local
+            };
+            if self.pane(side).path == to_dir {
+                let _ = self.reload(side);
+            }
+        }
     }
 }
 

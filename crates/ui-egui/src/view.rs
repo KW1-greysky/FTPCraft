@@ -107,6 +107,7 @@ impl App {
             .show(ui, |ui| self.panes(ui, &t));
 
         self.handle_events();
+        self.save_ui_prefs();
         self.palette_overlay(ui, &t);
         self.dialogs(ui, &t);
         self.drag_ghost(ui, &t);
@@ -262,12 +263,22 @@ impl App {
 
     /// Files dropped from the operating system's file manager.
     fn external_drop(&mut self, ui: &mut Ui) {
-        let dropped = ui.input(|i| !i.raw.dropped_files.is_empty());
-        if dropped {
-            self.notify(tr(
-                "Uploading files dropped from outside FTPCraft comes with milestone M4.",
-            ));
+        let paths: Vec<String> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().display().to_string())
+                .filter(|p| !p.is_empty())
+                .collect()
+        });
+        if paths.is_empty() {
+            return;
         }
+        if !self.s.is_online() {
+            self.notify(tr("Not connected"));
+            return;
+        }
+        self.exec("transfer.uploadPaths", json!({ "paths": paths }));
     }
 
     // ---- title bar ------------------------------------------------------------------------

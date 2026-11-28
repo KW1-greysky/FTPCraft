@@ -391,4 +391,54 @@ pub static TABLE: &[(&str, &str)] = &[
     ),
     ("empty = home folder", "leer = Home-Ordner"),
     ("{user} on {host}", "{user} auf {host}"),
+    (
+        "Already on the server, skipped: {names}",
+        "Schon auf dem Server, übersprungen: {names}",
+    ),
+    (
+        "Applying to subfolders is not supported yet.",
+        "Auf Unterordner anwenden wird noch nicht unterstützt.",
+    ),
+    (
+        "Could not save the server list: {detail}",
+        "Serverliste konnte nicht gespeichert werden: {detail}",
+    ),
+    (
+        "Could not save the settings: {detail}",
+        "Einstellungen konnten nicht gespeichert werden: {detail}",
+    ),
+    (
+        "Dropping files from outside works with real servers only, not in demo mode.",
+        "Dateien von außen hineinziehen geht nur mit echten Servern, nicht im Demo-Modus.",
+    ),
+    (
+        "FTP and FTPS only support password login.",
+        "FTP und FTPS unterstützen nur die Anmeldung per Passwort.",
+    ),
+    (
+        "Keychain not available ({detail}); the password is kept for this session only.",
+        "Schlüsselbund nicht verfügbar ({detail}); das Passwort gilt nur für diese Sitzung.",
+    ),
+    (
+        "Leave empty to keep the saved password.",
+        "Leer lassen, um das gespeicherte Passwort zu behalten.",
+    ),
+    ("Not found", "Nicht gefunden"),
+    (
+        "Password saved in the system keychain",
+        "Passwort im Schlüsselbund des Systems gespeichert",
+    ),
+    (
+        "Port 21: TLS after connecting (explicit, recommended). Port 990: TLS from the start (implicit).",
+        "Port 21: TLS nach dem Verbinden (explizit, empfohlen). Port 990: TLS von Anfang an (implizit).",
+    ),
+    ("SSH agent: {detail}", "SSH-Agent: {detail}"),
+    ("Save in the system keychain", "Im Schlüsselbund des Systems speichern"),
+    ("Stopped", "Angehalten"),
+    ("Unknown certificate", "Unbekanntes Zertifikat"),
+    ("Upload files from the computer", "Dateien vom Computer hochladen"),
+    (
+        "The FTPS server {host}:{port} uses a certificate that no public authority vouches for (for example self-signed):",
+        "Der FTPS-Server {host}:{port} nutzt ein Zertifikat, für das keine öffentliche Stelle bürgt (z. B. selbst signiert):",
+    ),
 ];

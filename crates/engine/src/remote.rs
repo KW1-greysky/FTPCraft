@@ -1,11 +1,11 @@
-//! Remote work on a background thread. The connection (SFTP for now) lives in the
+//! Remote work on a background thread. The connection (SFTP, FTP or FTPS) lives in the
 //! worker; the session sends operations and polls results in [`crate::Session::tick`],
 //! so neither the GUI nor the command calls ever wait for the network.
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use ftpcraft_core::VPath;
-use ftpcraft_protocol::{ConnectError, ConnectSpec, SftpFs};
+use ftpcraft_protocol::{ConnectError, ConnectSpec};
 use ftpcraft_vfs::{Listing, Vfs, VfsError};
 
 #[derive(Clone, Debug)]
@@ -77,27 +77,25 @@ impl Worker {
         std::thread::Builder::new()
             .name("ftpcraft-remote".into())
             .spawn(move || {
-                let mut fs = match SftpFs::connect(&spec) {
-                    Ok(fs) => fs,
+                let conn = match ftpcraft_protocol::connect(&spec) {
+                    Ok(c) => c,
                     Err(e) => {
                         let _ = msg_tx.send(Msg::Failed(e));
                         return;
                     }
                 };
-                let (key_type, fingerprint) = fs.host_key.clone();
-                if msg_tx
-                    .send(Msg::Connected {
-                        home: fs.home(),
-                        key_type,
-                        fingerprint,
-                    })
-                    .is_err()
-                {
+                let mut fs = conn.fs;
+                let msg = Msg::Connected {
+                    home: fs.home(),
+                    key_type: conn.key_type,
+                    fingerprint: conn.fingerprint,
+                };
+                if msg_tx.send(msg).is_err() {
                     return;
                 }
                 // Ends when the session drops its sender (disconnect).
                 while let Ok((id, op)) = jobs_rx.recv() {
-                    let result = run_op(&mut fs, op);
+                    let result = run_op(fs.as_mut(), op);
                     if msg_tx.send(Msg::Done { id, result }).is_err() {
                         return;
                     }

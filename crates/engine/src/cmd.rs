@@ -12,6 +12,7 @@ use crate::{
     After, ConflictChoice, Conn, ConnectCtx, Direction, EngineError, Event, Hist, LogKind, Result, Session, Side,
     SortCol, TState, Transfer, demo, err,
 };
+use ftpcraft_vfs::LocalFs;
 
 pub type Run = fn(&mut Session, &Json) -> Result<Json>;
 pub type Enabled = fn(&Session) -> std::result::Result<(), String>;
@@ -161,15 +162,8 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         {
             known.host_key_known = true;
         }
-    } else {
-        if site.protocol != Protocol::Sftp {
-            return err(tr("FTP and FTPS come with milestone M5. SFTP works already."));
-        }
-        if site.auth == AuthKind::Agent {
-            return err(tr(
-                "SSH agent support comes with milestone M5. Use a key file or a password for now.",
-            ));
-        }
+    } else if site.protocol != Protocol::Sftp && matches!(site.auth, AuthKind::KeyFile | AuthKind::Agent) {
+        return err(tr("FTP and FTPS only support password login."));
     }
     if !matches!(s.conn, Conn::Off) {
         disconnect(s, &Json::Null)?;
@@ -190,11 +184,19 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         return Ok(json!({"status": "connecting"}));
     }
 
-    let secret_key = format!("{}@{}:{}", site.user, site.host.to_ascii_lowercase(), site.port);
+    let secret_key = secret_key(&site);
     if let Some(pw) = p.get("password").and_then(Json::as_str) {
         s.secrets.insert(secret_key.clone(), pw.to_string());
     }
-    let secret = s.secrets.get(&secret_key).cloned();
+    let mut secret = s.secrets.get(&secret_key).cloned();
+    // Saved in the keychain? (Never for "ask every time".)
+    if secret.is_none() && site.auth == AuthKind::Password && s.use_keychain {
+        secret = crate::store::keychain::get(&secret_key);
+        if let Some(pw) = &secret {
+            s.secrets.insert(secret_key.clone(), pw.clone());
+        }
+    }
+    let anonymous = site.protocol != Protocol::Sftp && site.user.eq_ignore_ascii_case("anonymous");
     let auth = match site.auth {
         AuthKind::KeyFile => {
             if site.key_file.trim().is_empty() {
@@ -205,6 +207,8 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
                 passphrase: secret,
             }
         }
+        AuthKind::Agent => Auth::Agent,
+        _ if anonymous && secret.is_none() => Auth::Password("ftpcraft@".into()),
         _ => match secret {
             Some(pw) => Auth::Password(pw),
             None => {
@@ -226,6 +230,7 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         None
     };
     let spec = ConnectSpec {
+        protocol: site.protocol,
         host: site.host.clone(),
         port: site.port,
         user: site.user.clone(),
@@ -233,7 +238,7 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         known_fingerprint: s.known_hosts.fingerprint(&site.host, site.port).map(String::from),
         accept_fingerprint: accept,
     };
-    let worker = Worker::spawn(spec).map_err(|e| EngineError(e.to_string()))?;
+    let worker = Worker::spawn(spec.clone()).map_err(|e| EngineError(e.to_string()))?;
     s.worker = Some(worker);
     s.connect_ctx = Some(ConnectCtx {
         site: site.clone(),
@@ -241,6 +246,8 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         params: retry,
         secret_key,
         remember: trust == Some("remember"),
+        save_password: p.get("savePassword").and_then(Json::as_bool) == Some(true) && site.auth == AuthKind::Password,
+        spec,
     });
     s.conn = Conn::Connecting { site, since: s.now };
     Ok(json!({"status": "connecting"}))
@@ -320,16 +327,40 @@ fn site_save(s: &mut Session, p: &Json) -> Result<Json> {
         *x = site.clone();
     }
     s.selected_site = Some(site.id);
+    // The password goes to the session (and, if wanted, the keychain), never into sites.json.
+    let key = secret_key(&site);
+    if let Some(pw) = p.get("password").and_then(Json::as_str).filter(|p| !p.is_empty()) {
+        s.secrets.insert(key.clone(), pw.to_string());
+        if p.get("savePassword").and_then(Json::as_bool) == Some(true)
+            && site.auth == AuthKind::Password
+            && s.use_keychain
+            && let Err(e) = crate::store::keychain::set(&key, pw)
+        {
+            s.events.push(Event::Notice {
+                message: trf(
+                    "Keychain not available ({detail}); the password is kept for this session only.",
+                    &[("detail", &e)],
+                ),
+            });
+        }
+    }
+    persist_sites(s);
     Ok(json!({"id": site.id}))
 }
 
 fn site_delete(s: &mut Session, p: &Json) -> Result<Json> {
     let id = req_u64(p, "id")? as u32;
     let before = s.sites.len();
+    if let Some(site) = s.site(id).cloned()
+        && s.use_keychain
+    {
+        crate::store::keychain::delete(&secret_key(&site));
+    }
     s.sites.retain(|x| x.id != id);
     if s.sites.len() == before {
         return err(tr("Unknown server"));
     }
+    persist_sites(s);
     if s.selected_site == Some(id) {
         s.selected_site = None;
     }
@@ -345,7 +376,42 @@ fn site_duplicate(s: &mut Session, p: &Json) -> Result<Json> {
     site.name = trf("{name} (copy)", &[("name", &site.name)]);
     s.sites.push(site.clone());
     s.selected_site = Some(site.id);
+    persist_sites(s);
     Ok(json!({"id": site.id}))
+}
+
+fn secret_key(site: &Site) -> String {
+    format!("{}@{}:{}", site.user, site.host.to_ascii_lowercase(), site.port)
+}
+
+fn persist_sites(s: &mut Session) {
+    if s.demo {
+        return;
+    }
+    if let Some(st) = &s.store
+        && let Err(e) = st.save_sites(&s.sites)
+    {
+        let msg = trf(
+            "Could not save the server list: {detail}",
+            &[("detail", &e.to_string())],
+        );
+        s.log(LogKind::Error, msg.clone());
+        s.events.push(Event::Error { message: msg });
+    }
+}
+
+pub(crate) fn persist_settings(s: &mut Session) {
+    if s.demo {
+        return;
+    }
+    if let Some(st) = &s.store
+        && let Err(e) = st.save_settings(&s.settings)
+    {
+        s.log(
+            LogKind::Error,
+            trf("Could not save the settings: {detail}", &[("detail", &e.to_string())]),
+        );
+    }
 }
 
 fn site_select(s: &mut Session, p: &Json) -> Result<Json> {
@@ -564,34 +630,150 @@ fn file_chmod(s: &mut Session, p: &Json) -> Result<Json> {
 fn enqueue(s: &mut Session, from: Side, name: &str, as_name: &str) -> Result<()> {
     let src = s.pane(from).path.clone();
     let dst = s.pane(from.other()).path.clone();
-    let payload = s.fs_mut(from)?.as_memory_mut().and_then(|m| m.export(&src, name));
-    let Some(mut node) = payload else {
-        return err(tr("Transfers are not available yet; they come with milestone M4."));
-    };
-    node.entry.name = as_name.to_string();
-    let size = node.total_size().max(1);
     let join = |base: &VPath, n: &str| base.join(n).map(|p| p.to_string()).unwrap_or_default();
+    let direction = if from == Side::Local {
+        Direction::Upload
+    } else {
+        Direction::Download
+    };
+    if s.demo {
+        let payload = s.fs_mut(from)?.as_memory_mut().and_then(|m| m.export(&src, name));
+        let Some(mut node) = payload else {
+            return err(tr("Not found"));
+        };
+        node.entry.name = as_name.to_string();
+        let size = node.total_size().max(1);
+        push_transfer(
+            s,
+            direction,
+            as_name,
+            node.entry.is_dir(),
+            join(&src, name),
+            join(&dst, as_name),
+            dst,
+            size,
+            Some(node),
+            None,
+            None,
+        );
+        return Ok(());
+    }
+    let entry = s.pane(from).listing.iter().find(|e| e.name == name).cloned();
+    let Some(entry) = entry else {
+        return err(trf("Not found: {path}", &[("path", name)]));
+    };
+    if entry.kind == ftpcraft_core::EntryKind::Symlink && !entry.is_dir() {
+        // A link to a file is transferred as that file; links to folders as folders.
+    }
+    let (local, remote) = match direction {
+        Direction::Upload => (LocalFs::to_os(&src.join(name)?), dst.join(as_name)?),
+        Direction::Download => (LocalFs::to_os(&dst.join(as_name)?), src.join(name)?),
+    };
+    push_transfer(
+        s,
+        direction,
+        as_name,
+        entry.is_dir(),
+        join(&src, name),
+        join(&dst, as_name),
+        dst,
+        entry.size.max(1),
+        None,
+        Some(local),
+        Some(remote),
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_transfer(
+    s: &mut Session,
+    direction: Direction,
+    name: &str,
+    is_dir: bool,
+    from: String,
+    to: String,
+    to_dir: VPath,
+    size: u64,
+    payload: Option<ftpcraft_vfs::MemNode>,
+    local_path: Option<std::path::PathBuf>,
+    remote_path: Option<VPath>,
+) {
     let id = s.next_id;
     s.next_id += 1;
     s.transfers.push(Transfer {
         id,
-        direction: if from == Side::Local {
-            Direction::Upload
-        } else {
-            Direction::Download
-        },
-        name: as_name.to_string(),
-        is_dir: node.entry.is_dir(),
-        from: join(&src, name),
-        to: join(&dst, as_name),
-        to_dir: dst,
+        direction,
+        name: name.to_string(),
+        is_dir,
+        from,
+        to,
+        to_dir,
         size,
         done: 0.0,
         speed: 0.0,
         state: TState::Queued,
-        payload: Some(node),
+        payload,
+        local_path,
+        remote_path,
+        resume: false,
+        ctl: None,
     });
-    Ok(())
+}
+
+/// Files and folders dropped from the system's file manager onto FTPCraft.
+fn transfer_upload_paths(s: &mut Session, p: &Json) -> Result<Json> {
+    if s.demo {
+        return err(tr(
+            "Dropping files from outside works with real servers only, not in demo mode.",
+        ));
+    }
+    let paths: Vec<String> = p
+        .get("paths")
+        .and_then(Json::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let dst = s.remote.path.clone();
+    let mut queued = 0;
+    let mut skipped = Vec::new();
+    for path in paths.iter().take(10_000) {
+        let local = std::path::PathBuf::from(path);
+        let Some(name) = local.file_name().map(|n| n.to_string_lossy().to_string()) else {
+            continue;
+        };
+        if validate_name(&name).is_err() {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&local) else { continue };
+        if exists_in(s, Side::Remote, &name) {
+            skipped.push(name);
+            continue;
+        }
+        let remote = dst.join(&name)?;
+        push_transfer(
+            s,
+            Direction::Upload,
+            &name,
+            meta.is_dir(),
+            local.display().to_string(),
+            remote.to_string(),
+            dst.clone(),
+            meta.len().max(1),
+            None,
+            Some(local),
+            Some(remote),
+        );
+        queued += 1;
+    }
+    if !skipped.is_empty() {
+        s.events.push(Event::Notice {
+            message: trf(
+                "Already on the server, skipped: {names}",
+                &[("names", &skipped.join(", "))],
+            ),
+        });
+    }
+    Ok(json!({"queued": queued, "skipped": skipped}))
 }
 
 fn exists_in(s: &Session, side: Side, name: &str) -> bool {
@@ -693,6 +875,16 @@ fn transfer_resolve(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn set_all(s: &mut Session, paused: bool) -> Result<Json> {
     s.queue_paused = paused;
+    if paused {
+        // Running real transfers stop now and resume later from where they are.
+        for t in &mut s.transfers {
+            if t.state == TState::Running
+                && let Some(c) = &t.ctl
+            {
+                c.store(crate::transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
     Ok(json!({}))
 }
 
@@ -708,7 +900,10 @@ fn queue_retry_failed(s: &mut Session, _: &Json) -> Result<Json> {
     for t in &mut s.transfers {
         if matches!(t.state, TState::Failed(_)) {
             t.state = TState::Queued;
-            t.done = 0.0;
+            t.resume = true;
+            if t.payload.is_some() {
+                t.done = 0.0;
+            }
         }
     }
     Ok(json!({}))
@@ -733,7 +928,11 @@ fn with_transfer(s: &mut Session, p: &Json, f: impl FnOnce(&mut Transfer)) -> Re
 fn queue_pause(s: &mut Session, p: &Json) -> Result<Json> {
     with_transfer(s, p, |t| {
         if matches!(t.state, TState::Queued | TState::Running) {
+            if let Some(c) = &t.ctl {
+                c.store(crate::transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
+            }
             t.state = TState::Paused;
+            t.speed = 0.0;
         }
     })
 }
@@ -742,6 +941,7 @@ fn queue_resume(s: &mut Session, p: &Json) -> Result<Json> {
     with_transfer(s, p, |t| {
         if t.state == TState::Paused {
             t.state = TState::Queued;
+            t.resume = true;
         }
     })
 }
@@ -749,12 +949,20 @@ fn queue_resume(s: &mut Session, p: &Json) -> Result<Json> {
 fn queue_retry(s: &mut Session, p: &Json) -> Result<Json> {
     with_transfer(s, p, |t| {
         t.state = TState::Queued;
-        t.done = 0.0;
+        t.resume = true;
+        if t.payload.is_some() {
+            t.done = 0.0;
+        }
     })
 }
 
 fn queue_cancel(s: &mut Session, p: &Json) -> Result<Json> {
     let id = req_u64(p, "id")?;
+    if let Some(t) = s.transfers.iter().find(|t| t.id == id)
+        && let Some(c) = &t.ctl
+    {
+        c.store(crate::transfer::CANCEL, std::sync::atomic::Ordering::Relaxed);
+    }
     s.transfers.retain(|t| t.id != id);
     Ok(json!({}))
 }
@@ -767,6 +975,7 @@ fn queue_list(s: &mut Session, _: &Json) -> Result<Json> {
 
 fn toggle_hidden(s: &mut Session, _: &Json) -> Result<Json> {
     s.settings.show_hidden = !s.settings.show_hidden;
+    persist_settings(s);
     Ok(json!({"showHidden": s.settings.show_hidden}))
 }
 
@@ -787,6 +996,18 @@ fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
             serde_json::from_value(v.clone()).ok()
         };
     }
+    // GUI preferences: merged key by key.
+    if let Some(ui) = p.get("ui").and_then(Json::as_object) {
+        if !s.settings.ui.is_object() {
+            s.settings.ui = json!({});
+        }
+        if let Some(dst) = s.settings.ui.as_object_mut() {
+            for (k, v) in ui {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    persist_settings(s);
     Ok(json!({}))
 }
 
@@ -1012,6 +1233,15 @@ pub static COMMANDS: &[CommandSpec] = &[
         true,
         online,
         transfer_download
+    ),
+    spec!(
+        "transfer.uploadPaths",
+        "Upload files from the computer",
+        None,
+        "{paths}",
+        false,
+        online,
+        transfer_upload_paths
     ),
     spec!(
         "transfer.resolve",

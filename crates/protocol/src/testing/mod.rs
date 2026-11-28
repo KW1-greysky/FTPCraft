@@ -11,10 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ftpcraft_core::VPath;
+
+pub mod ftp;
 use russh::keys::HashAlg;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId};
-use russh_sftp::protocol::{Attrs, File, FileAttributes, Handle, Name, SftpHandle, SftpString, Status, StatusCode};
+use russh_sftp::protocol::{
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode,
+};
 use tokio::sync::Mutex;
 
 pub const USER: &str = "test";
@@ -140,6 +144,7 @@ impl russh::server::Handler for Ssh {
                 let handler = Sftp {
                     root: self.root.clone(),
                     dirs: HashMap::new(),
+                    files: HashMap::new(),
                     next: 0,
                 };
                 russh_sftp::server::run(channel.into_stream(), handler).await;
@@ -154,6 +159,7 @@ struct Sftp {
     root: PathBuf,
     /// Open directory handles: path, already listed.
     dirs: HashMap<String, (PathBuf, bool)>,
+    files: HashMap<String, std::fs::File>,
     next: u64,
 }
 
@@ -231,7 +237,63 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(Name { id, files })
     }
 
+    async fn open(
+        &mut self,
+        id: u32,
+        filename: SftpString,
+        flags: OpenFlags,
+        _attrs: FileAttributes,
+    ) -> Result<Handle, Self::Error> {
+        let path = self.local(&filename)?;
+        let opts: std::fs::OpenOptions = flags.into();
+        let file = opts.open(path).map_err(io)?;
+        self.next += 1;
+        let h = format!("f{}", self.next);
+        self.files.insert(h.clone(), file);
+        Ok(Handle { id, handle: h.into() })
+    }
+
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
+        use std::io::{Read, Seek, SeekFrom};
+        let f = self
+            .files
+            .get_mut(String::from_utf8_lossy(handle.as_bytes()).as_ref())
+            .ok_or(StatusCode::Failure)?;
+        f.seek(SeekFrom::Start(offset)).map_err(io)?;
+        let mut buf = vec![0u8; len.min(256 * 1024) as usize];
+        let n = f.read(&mut buf).map_err(io)?;
+        if n == 0 {
+            return Err(StatusCode::Eof);
+        }
+        buf.truncate(n);
+        Ok(Data { id, data: buf })
+    }
+
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+        use std::io::{Seek, SeekFrom, Write};
+        let f = self
+            .files
+            .get_mut(String::from_utf8_lossy(handle.as_bytes()).as_ref())
+            .ok_or(StatusCode::Failure)?;
+        f.seek(SeekFrom::Start(offset)).map_err(io)?;
+        f.write_all(&data).map_err(io)?;
+        Ok(ok(id))
+    }
+
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
+        let f = self
+            .files
+            .get(String::from_utf8_lossy(handle.as_bytes()).as_ref())
+            .ok_or(StatusCode::Failure)?;
+        let meta = f.metadata().map_err(io)?;
+        Ok(Attrs {
+            id,
+            attrs: FileAttributes::from(&meta),
+        })
+    }
+
     async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
+        self.files.remove(String::from_utf8_lossy(handle.as_bytes()).as_ref());
         self.dirs
             .remove(&String::from_utf8_lossy(handle.as_bytes()).to_string());
         Ok(ok(id))

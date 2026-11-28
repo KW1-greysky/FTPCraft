@@ -56,6 +56,8 @@ impl FtpCraftApp {
         };
         let mut app = App::new(session, mode, opts.lang.unwrap_or_else(Lang::from_env));
         app.custom_frame = !opts.native_frame && !cfg!(target_os = "macos");
+        app.load_prefs(opts.theme.is_some(), opts.lang.is_some());
+        theme::install(&cc.egui_ctx, app.theme);
         if let Some(scene) = &opts.scene {
             app.apply_scene(scene);
         }
