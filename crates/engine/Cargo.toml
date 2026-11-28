@@ -1,0 +1,17 @@
+[package]
+name = "ftpcraft-engine"
+description = "Session state and command registry shared by GUI, CLI and MCP."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ftpcraft-core.workspace = true
+ftpcraft-i18n.workspace = true
+ftpcraft-vfs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

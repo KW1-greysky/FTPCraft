@@ -1,13 +1,9 @@
-//! FTPCraft user interface.
-//!
-//! **Clickdummy stage:** all data is fake (`mock`), there is no networking. The layout, theme
-//! tokens, icons and command registry are meant to carry over into the real app.
+//! FTPCraft user interface (egui). It is a client of the engine: every state change goes
+//! through an engine command, so the CLI and MCP can do the same things.
 
 pub mod app;
-pub mod commands;
 mod dialogs;
 pub mod icons;
-pub mod mock;
 pub mod theme;
 mod view;
 pub mod widgets;
@@ -17,12 +13,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use app::App;
+use ftpcraft_engine::Session;
+pub use ftpcraft_i18n::Lang;
 pub use theme::ThemeMode;
 
 /// Options from the command line.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub theme: Option<ThemeMode>,
+    pub lang: Option<Lang>,
+    /// Fake servers and simulated transfers (implied by `scene`).
+    pub demo: bool,
     /// Named demo state, see [`App::apply_scene`].
     pub scene: Option<String>,
     /// Save a PNG of the window after a few frames and quit.
@@ -47,7 +48,13 @@ impl FtpCraftApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         let mode = opts.theme.unwrap_or(ThemeMode::System);
         theme::install(&cc.egui_ctx, mode);
-        let mut app = App::new(mode);
+        let demo = opts.demo || opts.scene.is_some();
+        let session = if demo {
+            ftpcraft_engine::demo::session()
+        } else {
+            Session::new()
+        };
+        let mut app = App::new(session, mode, opts.lang.unwrap_or_else(Lang::from_env));
         app.custom_frame = !opts.native_frame && !cfg!(target_os = "macos");
         if let Some(scene) = &opts.scene {
             app.apply_scene(scene);
@@ -80,13 +87,10 @@ impl eframe::App for FtpCraftApp {
                     let [w, h] = img.size;
                     let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
                     match image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
-                        Some(buf) => {
-                            if let Err(e) = buf.save(&path) {
-                                eprintln!("screenshot: {e}");
-                            } else {
-                                eprintln!("screenshot: {}", path.display());
-                            }
-                        }
+                        Some(buf) => match buf.save(&path) {
+                            Ok(()) => eprintln!("screenshot: {}", path.display()),
+                            Err(e) => eprintln!("screenshot: {e}"),
+                        },
                         None => eprintln!("screenshot: invalid image buffer"),
                     }
                     done.store(true, Ordering::SeqCst);

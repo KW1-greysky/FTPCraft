@@ -1,0 +1,13 @@
+[package]
+name = "ftpcraft-core"
+description = "Shared types: paths, entries, sites. No IO."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true

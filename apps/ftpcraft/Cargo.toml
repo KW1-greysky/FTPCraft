@@ -9,5 +9,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-ftpcraft-ui-egui = { path = "../../crates/ui-egui" }
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+ftpcraft-ui-egui.workspace = true
+eframe = { workspace = true, features = ["default_fonts", "glow", "wayland", "x11", "accesskit", "clipboard", "links"] }

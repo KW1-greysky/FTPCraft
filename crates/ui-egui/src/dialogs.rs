@@ -1,17 +1,28 @@
-//! Modal dialogs: host key, server editor, conflict, delete, rename, new folder,
-//! permissions, settings, about.
+//! Modal dialogs. Every confirmed action runs an engine command; errors stay in the dialog.
 
 use egui::{Align, Id, Key, Layout, Margin, RichText, TextEdit, Ui, vec2};
+use ftpcraft_core::{AuthKind, Entry, Protocol};
+use ftpcraft_engine::{ConflictChoice, Side};
+use ftpcraft_i18n::{Lang, fmt_datetime, fmt_size, tr, trf};
+use serde_json::json;
 
-use crate::app::{App, ConflictChoice, Dialog, LogKind, Side, date_key};
+use crate::app::{App, Dialog};
 use crate::icons::{self, Icon};
-use crate::mock::{self, AuthKind, Node, Protocol};
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets;
 
 enum Outcome {
     Keep,
     Close,
+}
+
+fn auth_label(a: AuthKind) -> &'static str {
+    match a {
+        AuthKind::Password => tr("Password (keychain)"),
+        AuthKind::KeyFile => tr("SSH key file"),
+        AuthKind::Agent => tr("SSH agent"),
+        AuthKind::AskEveryTime => tr("Ask every time"),
+    }
 }
 
 impl App {
@@ -28,9 +39,10 @@ impl App {
             );
         let mut outcome = Outcome::Keep;
         let resp = modal.show(&ctx, |ui| {
-            outcome = match &mut d {
-                Dialog::HostKey { .. } => self.host_key(ui, t, &mut d),
+            outcome = match &d {
+                Dialog::HostKey { .. } => self.host_key(ui, t, &d),
                 Dialog::SiteEditor(_) => self.site_editor(ui, t, &mut d),
+                Dialog::DeleteSite { .. } => self.delete_site(ui, t, &d),
                 Dialog::Conflict { .. } => self.conflict(ui, t, &mut d),
                 Dialog::Delete { .. } => self.delete(ui, t, &d),
                 Dialog::Rename { .. } | Dialog::NewFolder { .. } => self.name_prompt(ui, t, &mut d),
@@ -42,20 +54,28 @@ impl App {
         if resp.should_close() {
             outcome = Outcome::Close;
         }
+        // A command run from the dialog may have opened a follow-up dialog; that one wins.
         if matches!(outcome, Outcome::Keep) && self.dialog.is_none() {
             self.dialog = Some(d);
         }
     }
 
-    fn host_key(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
-        let Dialog::HostKey { site } = d else {
+    fn host_key(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
+        let Dialog::HostKey {
+            retry,
+            host,
+            port,
+            key_type,
+            fingerprint,
+        } = d
+        else {
             return Outcome::Close;
         };
         ui.set_width(500.0);
-        header(ui, t, Icon::Key, t.warning, "Unbekannter Server-Schlüssel");
-        ui.label(format!(
-            "Du verbindest dich zum ersten Mal mit {}:{}. Der Server weist sich mit diesem Schlüssel aus:",
-            site.host, site.port
+        header(ui, t, Icon::Key, t.warning, tr("Unknown server key"));
+        ui.label(trf(
+            "This is your first connection to {host}:{port}. The server identifies itself with this key:",
+            &[("host", host), ("port", &port.to_string())],
         ));
         ui.add_space(8.0);
         egui::Frame::new()
@@ -68,41 +88,42 @@ impl App {
                     .num_columns(2)
                     .spacing(vec2(14.0, 6.0))
                     .show(ui, |ui| {
-                        ui.label(widgets::muted(t, "Typ"));
-                        ui.label("ssh-ed25519");
+                        ui.label(widgets::muted(t, tr("Type")));
+                        ui.label(key_type);
                         ui.end_row();
-                        ui.label(widgets::muted(t, "Fingerprint"));
-                        ui.label(RichText::new(mock::fingerprint(site)).monospace());
+                        ui.label(widgets::muted(t, tr("Fingerprint")));
+                        ui.label(RichText::new(fingerprint).monospace());
                         ui.end_row();
                     });
             });
         ui.add_space(8.0);
         ui.label(widgets::muted(
             t,
-            "Vergleiche den Fingerprint mit den Angaben deines Hosters. Stimmt er nicht, verbinde dich nicht.",
+            tr("Compare the fingerprint with what your hosting provider shows. If it differs, do not connect."),
         ));
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
+        let mut trust = None;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, "Vertrauen und merken").clicked() {
-                let s = site.clone();
-                self.log(LogKind::Info, format!("Host-Schlüssel für {} gespeichert", s.host));
-                self.start_connecting(s);
-                out = Outcome::Close;
+            if widgets::primary(ui, t, tr("Trust and remember")).clicked() {
+                trust = Some("remember");
             }
-            if widgets::secondary(ui, t, "Nur dieses Mal").clicked() {
-                let s = site.clone();
-                self.start_connecting(s);
-                out = Outcome::Close;
+            if widgets::secondary(ui, t, tr("Only this time")).clicked() {
+                trust = Some("once");
             }
-            if widgets::secondary(ui, t, "Abbrechen").clicked() {
-                self.log(
-                    LogKind::Error,
-                    "Verbindung abgebrochen: Host-Schlüssel nicht bestätigt".into(),
-                );
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
                 out = Outcome::Close;
             }
         });
+        if let Some(trust) = trust {
+            let (id, params) = retry;
+            let mut params = params.clone();
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("trust".into(), json!(trust));
+            }
+            self.exec(id, params);
+            out = Outcome::Close;
+        }
         out
     }
 
@@ -110,43 +131,52 @@ impl App {
         let Dialog::SiteEditor(draft) = d else {
             return Outcome::Close;
         };
-        ui.set_width(520.0);
+        ui.set_width(540.0);
         header(
             ui,
             t,
             Icon::Server,
             t.accent,
             if draft.is_new {
-                "Neuer Server"
+                tr("New server")
             } else {
-                "Server bearbeiten"
+                tr("Edit server")
             },
         );
+        let mut groups: Vec<String> = self
+            .s
+            .sites
+            .iter()
+            .map(|s| s.group.clone())
+            .filter(|g| !g.is_empty())
+            .collect();
+        groups.sort();
+        groups.dedup();
         let s = &mut draft.site;
-        let groups: Vec<String> = {
-            let mut g: Vec<String> = self.sites.iter().map(|s| s.group.clone()).collect();
-            g.dedup();
-            g
-        };
         egui::Grid::new("site")
             .num_columns(2)
             .spacing(vec2(14.0, 10.0))
-            .min_col_width(110.0)
+            .min_col_width(120.0)
             .show(ui, |ui| {
-                ui.label("Name");
+                ui.label(tr("Name"));
                 ui.add(TextEdit::singleline(&mut s.name).desired_width(f32::INFINITY));
                 ui.end_row();
-                ui.label("Gruppe");
-                egui::ComboBox::from_id_salt("grp")
-                    .selected_text(s.group.clone())
-                    .width(200.0)
-                    .show_ui(ui, |ui| {
-                        for g in &groups {
-                            ui.selectable_value(&mut s.group, g.clone(), g);
-                        }
-                    });
+                ui.label(tr("Group"));
+                ui.horizontal(|ui| {
+                    ui.add(TextEdit::singleline(&mut s.group).desired_width(200.0));
+                    if !groups.is_empty() {
+                        egui::ComboBox::from_id_salt("grp")
+                            .selected_text("")
+                            .width(24.0)
+                            .show_ui(ui, |ui| {
+                                for g in &groups {
+                                    ui.selectable_value(&mut s.group, g.clone(), g);
+                                }
+                            });
+                    }
+                });
                 ui.end_row();
-                ui.label("Protokoll");
+                ui.label(tr("Protocol"));
                 let before = s.protocol;
                 widgets::segmented(
                     ui,
@@ -161,40 +191,43 @@ impl App {
                 if before != s.protocol && s.port == before.default_port() {
                     s.port = s.protocol.default_port();
                 }
+                if s.protocol != Protocol::Sftp && matches!(s.auth, AuthKind::KeyFile | AuthKind::Agent) {
+                    s.auth = AuthKind::Password;
+                }
                 ui.end_row();
-                ui.label("Host");
+                ui.label(tr("Host"));
                 ui.horizontal(|ui| {
                     ui.add(
                         TextEdit::singleline(&mut s.host)
                             .hint_text("server.example.com")
                             .desired_width(280.0),
                     );
-                    ui.label(widgets::muted(t, "Port"));
+                    ui.label(widgets::muted(t, tr("Port")));
                     let mut port = s.port.to_string();
                     if ui.add(TextEdit::singleline(&mut port).desired_width(52.0)).changed() {
                         s.port = port.parse().unwrap_or(s.port);
                     }
                 });
                 ui.end_row();
-                ui.label("Benutzer");
+                ui.label(tr("User"));
                 ui.add(TextEdit::singleline(&mut s.user).desired_width(f32::INFINITY));
                 ui.end_row();
-                ui.label("Anmeldung");
+                ui.label(tr("Login"));
                 egui::ComboBox::from_id_salt("auth")
-                    .selected_text(s.auth.label())
+                    .selected_text(auth_label(s.auth))
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         for a in AuthKind::ALL {
                             if matches!(a, AuthKind::KeyFile | AuthKind::Agent) && s.protocol != Protocol::Sftp {
                                 continue;
                             }
-                            ui.selectable_value(&mut s.auth, a, a.label());
+                            ui.selectable_value(&mut s.auth, a, auth_label(a));
                         }
                     });
                 ui.end_row();
                 match s.auth {
                     AuthKind::Password => {
-                        ui.label("Passwort");
+                        ui.label(tr("Password"));
                         ui.vertical(|ui| {
                             ui.add(
                                 TextEdit::singleline(&mut draft.password)
@@ -202,19 +235,22 @@ impl App {
                                     .desired_width(f32::INFINITY),
                             );
                             ui.label(
-                                widgets::muted(t, "Wird im Schlüsselbund des Systems gespeichert, nicht in FTPCraft.")
-                                    .size(11.5),
+                                widgets::muted(
+                                    t,
+                                    tr("Saving passwords in the system keychain comes with milestone M5."),
+                                )
+                                .size(11.5),
                             );
                         });
                         ui.end_row();
                     }
                     AuthKind::KeyFile => {
-                        ui.label("Schlüsseldatei");
-                        ui.horizontal(|ui| {
-                            let mut p = "~/.ssh/id_ed25519".to_string();
-                            ui.add(TextEdit::singleline(&mut p).desired_width(280.0));
-                            let _ = widgets::secondary(ui, t, "Durchsuchen …");
-                        });
+                        ui.label(tr("Key file"));
+                        ui.add(
+                            TextEdit::singleline(&mut s.key_file)
+                                .hint_text("~/.ssh/id_ed25519")
+                                .desired_width(f32::INFINITY),
+                        );
                         ui.end_row();
                     }
                     AuthKind::Agent | AuthKind::AskEveryTime => {}
@@ -227,68 +263,89 @@ impl App {
                 t,
                 Icon::Unlock,
                 t.warning,
-                "FTP überträgt Passwort und Dateien unverschlüsselt. Wenn möglich FTPS oder SFTP verwenden.",
+                tr("FTP sends password and files unencrypted. Use FTPS or SFTP if you can."),
             );
         }
         ui.add_space(8.0);
         let id = ui.make_persistent_id("adv");
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
-            .show_header(ui, |ui| ui.label(RichText::new("Erweitert").strong()))
+            .show_header(ui, |ui| ui.label(RichText::new(tr("Advanced")).strong()))
             .body(|ui| {
                 egui::Grid::new("adv_grid")
                     .num_columns(2)
                     .spacing(vec2(14.0, 10.0))
-                    .min_col_width(110.0)
+                    .min_col_width(120.0)
                     .show(ui, |ui| {
-                        ui.label("Server-Ordner");
+                        ui.label(tr("Server folder"));
                         ui.add(TextEdit::singleline(&mut s.remote_dir).desired_width(300.0));
                         ui.end_row();
-                        ui.label("Lokaler Ordner");
+                        ui.label(tr("Local folder"));
                         ui.add(TextEdit::singleline(&mut s.local_dir).desired_width(300.0));
-                        ui.end_row();
-                        if s.protocol != Protocol::Sftp {
-                            ui.label("Übertragungsmodus");
-                            let mut passive = true;
-                            widgets::segmented(ui, t, &mut passive, &[(true, "Passiv"), (false, "Aktiv")]);
-                            ui.end_row();
-                        }
-                        ui.label("Zeichensatz");
-                        let mut cs = "Automatisch (UTF-8)";
-                        egui::ComboBox::from_id_salt("cs").selected_text(cs).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut cs, "Automatisch (UTF-8)", "Automatisch (UTF-8)");
-                            ui.selectable_value(&mut cs, "ISO-8859-1", "ISO-8859-1");
-                        });
                         ui.end_row();
                     });
             });
+        if let Some(e) = &draft.error {
+            ui.add_space(8.0);
+            ui.label(RichText::new(e).color(t.danger).size(12.5));
+        }
+        ui.add_space(14.0);
+        let mut out = Outcome::Keep;
+        let mut action = None;
+        footer(ui, |ui| {
+            if widgets::primary(ui, t, tr("Save and connect")).clicked() {
+                action = Some(true);
+            }
+            if widgets::secondary(ui, t, tr("Save")).clicked() {
+                action = Some(false);
+            }
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        if let Some(connect) = action {
+            let site = serde_json::to_value(&draft.site).unwrap_or_default();
+            match self.s.execute("site.save", &json!({ "site": site })) {
+                Ok(v) => {
+                    out = Outcome::Close;
+                    self.notify(tr("Server saved"));
+                    if connect && let Some(id) = v["id"].as_u64() {
+                        self.exec("site.connect", json!({"id": id}));
+                    }
+                }
+                Err(e) => draft.error = Some(e.0),
+            }
+        }
+        out
+    }
+
+    fn delete_site(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
+        let Dialog::DeleteSite { id, name } = d else {
+            return Outcome::Close;
+        };
+        ui.set_width(420.0);
+        header(
+            ui,
+            t,
+            Icon::Trash,
+            t.danger,
+            &trf("Delete server “{name}”?", &[("name", name)]),
+        );
+        ui.label(widgets::muted(
+            t,
+            tr("Only the saved entry is removed. Files on the server stay untouched."),
+        ));
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, "Speichern und verbinden").clicked() {
-                let site = draft.site.clone();
-                self.save_site(site.clone());
-                self.connect(site);
+            if widgets::danger(ui, t, tr("Delete")).clicked() {
+                self.exec("site.delete", json!({"id": id}));
                 out = Outcome::Close;
             }
-            if widgets::secondary(ui, t, "Speichern").clicked() {
-                self.save_site(draft.site.clone());
-                out = Outcome::Close;
-            }
-            if widgets::secondary(ui, t, "Abbrechen").clicked() {
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
                 out = Outcome::Close;
             }
         });
         out
-    }
-
-    fn save_site(&mut self, site: mock::Site) {
-        if let Some(s) = self.sites.iter_mut().find(|s| s.id == site.id) {
-            *s = site;
-        } else {
-            self.selected_site = Some(site.id);
-            self.sites.push(site);
-        }
-        self.notify("Server gespeichert");
     }
 
     fn conflict(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
@@ -301,46 +358,41 @@ impl App {
         else {
             return Outcome::Close;
         };
-        let Some(src) = pending.first().cloned() else {
+        let Some(name) = pending.first().cloned() else {
             return Outcome::Close;
         };
         let side = *side;
         ui.set_width(520.0);
-        header(ui, t, Icon::Warning, t.warning, "Datei existiert bereits");
-        let target_dir = self.pane(side.other()).path_string();
-        ui.label(format!("„{}“ gibt es in {} schon.", src.name, target_dir));
+        header(ui, t, Icon::Warning, t.warning, tr("File already exists"));
+        let target_dir = self.s.pane(side.other()).path.to_string();
+        ui.label(trf(
+            "“{name}” already exists in {folder}.",
+            &[("name", &name), ("folder", &target_dir)],
+        ));
         ui.add_space(10.0);
+        let src = self.s.pane(side).listing.iter().find(|e| e.name == name).cloned();
         let dst = self
-            .fs(side.other())
-            .find(&self.pane(side.other()).path, &src.name)
+            .s
+            .pane(side.other())
+            .listing
+            .iter()
+            .find(|e| e.name == name)
             .cloned();
+        let src_newer = match (&src, &dst) {
+            (Some(a), Some(b)) => a.modified > b.modified,
+            _ => false,
+        };
+        let (src_title, dst_title) = if side == Side::Local {
+            (tr("Local (source)"), tr("Server (target)"))
+        } else {
+            (tr("Server (source)"), tr("Local (target)"))
+        };
         ui.columns(2, |cols| {
-            let src_newer = dst
-                .as_ref()
-                .is_some_and(|d| date_key(&src.modified) > date_key(&d.modified));
-            file_card(
-                &mut cols[0],
-                t,
-                if side == Side::Local {
-                    "Lokal (Quelle)"
-                } else {
-                    "Server (Quelle)"
-                },
-                &src,
-                src_newer,
-            );
-            if let Some(dst) = &dst {
-                file_card(
-                    &mut cols[1],
-                    t,
-                    if side == Side::Local {
-                        "Server (Ziel)"
-                    } else {
-                        "Lokal (Ziel)"
-                    },
-                    dst,
-                    !src_newer,
-                );
+            if let Some(e) = &src {
+                file_card(&mut cols[0], t, src_title, e, src_newer);
+            }
+            if let Some(e) = &dst {
+                file_card(&mut cols[1], t, dst_title, e, !src_newer);
             }
         });
         ui.add_space(12.0);
@@ -351,29 +403,34 @@ impl App {
         if pending.len() > 1 {
             ui.checkbox(
                 apply_all,
-                format!("Für alle weiteren {} Konflikte übernehmen", pending.len() - 1),
+                trf(
+                    "Apply to the other {count} conflicts",
+                    &[("count", &(pending.len() - 1).to_string())],
+                ),
             );
-        } else {
-            ui.checkbox(apply_all, "Für alle weiteren Konflikte dieser Übertragung übernehmen");
         }
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
+        let mut go = false;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, "Weiter").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                let take = if *apply_all { pending.len() } else { 1 };
-                let nodes: Vec<Node> = pending.drain(..take).collect();
-                let ch = *choice;
-                for n in nodes {
-                    self.resolve_conflict(side, n, ch);
-                }
-                if pending.is_empty() {
-                    out = Outcome::Close;
-                }
+            if widgets::primary(ui, t, tr("Continue")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                go = true;
             }
-            if widgets::secondary(ui, t, "Alle abbrechen").clicked() {
+            if widgets::secondary(ui, t, tr("Cancel all")).clicked() {
                 out = Outcome::Close;
             }
         });
+        if go {
+            let take = if *apply_all { pending.len() } else { 1 };
+            let names: Vec<String> = pending.drain(..take).collect();
+            self.exec(
+                "transfer.resolve",
+                json!({"side": side, "names": names, "choice": *choice}),
+            );
+            if pending.is_empty() {
+                out = Outcome::Close;
+            }
+        }
         out
     }
 
@@ -382,15 +439,14 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(440.0);
-        let where_ = if *side == Side::Remote {
-            "auf dem Server"
-        } else {
-            "lokal"
-        };
-        let title = if names.len() == 1 {
-            format!("„{}“ {where_} löschen?", names[0])
-        } else {
-            format!("{} Elemente {where_} löschen?", names.len())
+        let title = match (names.as_slice(), side) {
+            ([one], Side::Remote) => trf("Delete “{name}” on the server?", &[("name", one)]),
+            ([one], Side::Local) => trf("Delete “{name}” locally?", &[("name", one)]),
+            (_, Side::Remote) => trf(
+                "Delete {count} items on the server?",
+                &[("count", &names.len().to_string())],
+            ),
+            (_, Side::Local) => trf("Delete {count} items locally?", &[("count", &names.len().to_string())]),
         };
         header(ui, t, Icon::Trash, t.danger, &title);
         if names.len() > 1 {
@@ -404,35 +460,34 @@ impl App {
                         ui.label(n);
                     }
                     if names.len() > 6 {
-                        ui.label(widgets::muted(t, format!("… und {} weitere", names.len() - 6)));
+                        ui.label(widgets::muted(
+                            t,
+                            trf("… and {count} more", &[("count", &(names.len() - 6).to_string())]),
+                        ));
                     }
                 });
             ui.add_space(8.0);
         }
         let dirs = names
             .iter()
-            .any(|n| self.fs(*side).find(&self.pane(*side).path, n).is_some_and(|n| n.dir));
-        let mut msg = String::from("Das kann nicht rückgängig gemacht werden.");
+            .any(|n| self.s.pane(*side).listing.iter().any(|e| &e.name == n && e.is_dir()));
+        let mut msg = tr("This cannot be undone.").to_string();
         if dirs {
-            msg += " Ordner werden mit ihrem gesamten Inhalt gelöscht.";
+            msg += " ";
+            msg += tr("Folders are deleted with everything inside.");
         }
         ui.label(widgets::muted(t, msg));
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
-            if widgets::danger(ui, t, "Löschen").clicked() {
-                let path = self.pane(*side).path.clone();
-                for n in names {
-                    self.fs_mut(*side).remove(&path, n);
-                    if *side == Side::Remote {
-                        self.log(LogKind::Command, format!("DELE {n}"));
-                    }
+            if widgets::danger(ui, t, tr("Delete")).clicked() {
+                if let Some(v) = self.exec("file.delete", json!({"side": side, "names": names})) {
+                    let n = v["deleted"].as_u64().unwrap_or(0).to_string();
+                    self.notify(trf("{count} deleted", &[("count", &n)]));
                 }
-                self.pane_mut(*side).selected.clear();
-                self.notify(format!("{} gelöscht", names.len()));
                 out = Outcome::Close;
             }
-            if widgets::secondary(ui, t, "Abbrechen").clicked() {
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
                 out = Outcome::Close;
             }
         });
@@ -440,9 +495,9 @@ impl App {
     }
 
     fn name_prompt(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
-        let (side, title, text, is_rename) = match d {
-            Dialog::Rename { side, new, .. } => (*side, "Umbenennen", new, true),
-            Dialog::NewFolder { side, name } => (*side, "Neuer Ordner", name, false),
+        let (side, title, is_rename) = match d {
+            Dialog::Rename { side, .. } => (*side, tr("Rename"), true),
+            Dialog::NewFolder { side, .. } => (*side, tr("New folder"), false),
             _ => return Outcome::Close,
         };
         ui.set_width(400.0);
@@ -453,69 +508,74 @@ impl App {
             t.accent,
             title,
         );
+        let text = match d {
+            Dialog::Rename { new, .. } => new,
+            Dialog::NewFolder { name, .. } => name,
+            _ => return Outcome::Close,
+        };
         let r = ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY));
-        if !r.has_focus() && !ui.memory(|m| m.had_focus_last_frame(r.id)) {
+        if !ui.memory(|m| m.had_focus_last_frame(r.id)) {
             r.request_focus();
         }
-        let path = self.pane(side).path.clone();
-        let exists = self.fs(side).find(&path, text).is_some();
+        let invalid = ftpcraft_core::validate_name(text.trim()).is_err();
+        let exists = self.s.pane(side).listing.iter().any(|e| e.name == text.trim());
         let unchanged = matches!(d, Dialog::Rename { old, new, .. } if old == new);
-        let text = match d {
-            Dialog::Rename { new, .. } => new.clone(),
-            Dialog::NewFolder { name, .. } => name.clone(),
-            _ => String::new(),
-        };
-        let invalid = text.trim().is_empty() || text.contains('/');
         if exists && !unchanged {
             ui.label(
-                RichText::new("Ein Element mit diesem Namen gibt es schon.")
+                RichText::new(tr("An item with this name already exists."))
                     .color(t.danger)
                     .size(12.0),
             );
         } else if invalid {
             ui.label(
-                RichText::new("Name darf nicht leer sein und keinen „/“ enthalten.")
+                RichText::new(tr("The name must not be empty or contain “/”."))
                     .color(t.danger)
                     .size(12.0),
             );
         }
+        let error = match d {
+            Dialog::Rename { error, .. } | Dialog::NewFolder { error, .. } => error.clone(),
+            _ => None,
+        };
+        if let Some(e) = &error {
+            ui.label(RichText::new(e).color(t.danger).size(12.0));
+        }
         ui.add_space(14.0);
         let ok_enabled = !invalid && (!exists || unchanged);
         let mut out = Outcome::Keep;
+        let mut go = false;
         footer(ui, |ui| {
             let ok = ui
                 .add_enabled_ui(ok_enabled, |ui| {
-                    widgets::primary(ui, t, if is_rename { "Umbenennen" } else { "Anlegen" })
+                    widgets::primary(ui, t, if is_rename { tr("Rename") } else { tr("Create") })
                 })
                 .inner;
             if ok.clicked() || ok_enabled && ui.input(|i| i.key_pressed(Key::Enter)) {
-                match d {
-                    Dialog::Rename { old, new, .. } => {
-                        let (old, new) = (old.clone(), new.clone());
-                        self.fs_mut(side).rename(&path, &old, &new);
-                        let pane = self.pane_mut(side);
-                        pane.selected.clear();
-                        pane.selected.insert(new.clone());
-                        if side == Side::Remote {
-                            self.log(LogKind::Command, format!("RNFR {old}, RNTO {new}"));
-                        }
-                    }
-                    Dialog::NewFolder { name, .. } => {
-                        let name = name.clone();
-                        self.fs_mut(side)
-                            .insert(&path, Node::dir(&name, "28.11.2026 09:41", Vec::new()));
-                        if side == Side::Remote {
-                            self.log(LogKind::Command, format!("MKD {name}"));
-                        }
-                    }
-                    _ => {}
-                }
-                out = Outcome::Close;
+                go = true;
             }
-            if widgets::secondary(ui, t, "Abbrechen").clicked() {
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
                 out = Outcome::Close;
             }
         });
+        if go {
+            let r = match d {
+                Dialog::Rename { old, new, .. } => self
+                    .s
+                    .execute("file.rename", &json!({"side": side, "from": old, "to": new.trim()})),
+                Dialog::NewFolder { name, .. } => self
+                    .s
+                    .execute("file.mkdir", &json!({"side": side, "name": name.trim()})),
+                _ => return Outcome::Close,
+            };
+            match r {
+                Ok(_) => out = Outcome::Close,
+                Err(e) => {
+                    if let Dialog::Rename { error, .. } | Dialog::NewFolder { error, .. } = d {
+                        *error = Some(e.0);
+                    }
+                }
+            }
+        }
         out
     }
 
@@ -524,13 +584,14 @@ impl App {
             side,
             name,
             bits,
-            recursive,
+            is_dir,
+            error,
         } = d
         else {
             return Outcome::Close;
         };
         ui.set_width(420.0);
-        header(ui, t, Icon::Lock, t.accent, "Rechte ändern");
+        header(ui, t, Icon::Lock, t.accent, tr("Change permissions"));
         ui.label(widgets::muted(t, name.clone()));
         ui.add_space(8.0);
         egui::Grid::new("perm")
@@ -538,11 +599,11 @@ impl App {
             .spacing(vec2(24.0, 8.0))
             .show(ui, |ui| {
                 ui.label("");
-                for h in ["Lesen", "Schreiben", "Ausführen"] {
+                for h in [tr("Read"), tr("Write"), tr("Execute")] {
                     ui.label(widgets::muted(t, h));
                 }
                 ui.end_row();
-                for (row, who) in ["Besitzer", "Gruppe", "Andere"].iter().enumerate() {
+                for (row, who) in [tr("Owner"), tr("Group"), tr("Others")].iter().enumerate() {
                     ui.label(*who);
                     for col in 0..3 {
                         ui.checkbox(&mut bits[row * 3 + col], "");
@@ -550,50 +611,56 @@ impl App {
                     ui.end_row();
                 }
             });
-        let octal: String = (0..3)
-            .map(|r| (bits[r * 3] as u8 * 4 + bits[r * 3 + 1] as u8 * 2 + bits[r * 3 + 2] as u8).to_string())
-            .collect();
+        let mode: u32 = bits.iter().fold(0, |acc, b| (acc << 1) | u32::from(*b));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Zahlenwert");
-            ui.label(RichText::new(&octal).monospace().strong());
+            ui.label(tr("Numeric value"));
+            ui.label(RichText::new(format!("{mode:03o}")).monospace().strong());
         });
-        let is_dir = self.fs(*side).find(&self.pane(*side).path, name).is_some_and(|n| n.dir);
-        if is_dir {
-            ui.checkbox(recursive, "Auf Unterordner und Dateien anwenden");
+        if *is_dir {
+            ui.label(widgets::muted(t, tr("Applying to subfolders comes with milestone M4.")).size(11.5));
+        }
+        if let Some(e) = error {
+            ui.label(RichText::new(e.as_str()).color(t.danger).size(12.0));
         }
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
+        let mut go = false;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, "Übernehmen").clicked() {
-                let chars = ['r', 'w', 'x'];
-                let mut s = String::from(if is_dir { "d" } else { "-" });
-                for (i, b) in bits.iter().enumerate() {
-                    s.push(if *b { chars[i % 3] } else { '-' });
-                }
-                let path = self.pane(*side).path.clone();
-                self.fs_mut(*side).set_perms(&path, name, s);
-                if *side == Side::Remote {
-                    self.log(LogKind::Command, format!("SITE CHMOD {octal} {name}"));
-                }
-                out = Outcome::Close;
+            if widgets::primary(ui, t, tr("Apply")).clicked() {
+                go = true;
             }
-            if widgets::secondary(ui, t, "Abbrechen").clicked() {
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
                 out = Outcome::Close;
             }
         });
+        if go {
+            match self.s.execute(
+                "file.chmod",
+                &json!({"side": side, "name": name, "mode": format!("{mode:o}")}),
+            ) {
+                Ok(_) => out = Outcome::Close,
+                Err(e) => *error = Some(e.0),
+            }
+        }
         out
     }
 
     fn settings_dialog(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
-        ui.set_width(480.0);
-        header(ui, t, Icon::Gear, t.accent, "Einstellungen");
+        ui.set_width(500.0);
+        header(ui, t, Icon::Gear, t.accent, tr("Settings"));
+        let st = self.s.settings.clone();
+        let mut parallel = st.parallel;
+        let mut hidden = st.show_hidden;
+        let mut confirm = st.confirm_delete;
+        let mut conflict = st.conflict_default;
+        let mut lang = self.lang;
         egui::Grid::new("settings")
             .num_columns(2)
             .spacing(vec2(18.0, 12.0))
-            .min_col_width(170.0)
+            .min_col_width(190.0)
             .show(ui, |ui| {
-                ui.label("Design");
+                ui.label(tr("Theme"));
                 widgets::segmented(
                     ui,
                     t,
@@ -605,37 +672,66 @@ impl App {
                     ],
                 );
                 ui.end_row();
-                ui.label("Sprache");
+                ui.label(tr("Language"));
                 egui::ComboBox::from_id_salt("lang")
-                    .selected_text(self.settings.language)
+                    .selected_text(lang.native_name())
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.settings.language, "Deutsch", "Deutsch");
-                        ui.selectable_value(&mut self.settings.language, "English", "English");
-                    });
-                ui.end_row();
-                ui.label("Gleichzeitige Übertragungen");
-                ui.add(egui::Slider::new(&mut self.settings.parallel, 1..=8));
-                ui.end_row();
-                ui.label("Wenn Ziel existiert");
-                egui::ComboBox::from_id_salt("conf")
-                    .selected_text(self.settings.conflict_default)
-                    .show_ui(ui, |ui| {
-                        for v in ["Fragen", "Überschreiben, wenn neuer", "Überspringen"] {
-                            ui.selectable_value(&mut self.settings.conflict_default, v, v);
+                        for l in Lang::ALL {
+                            ui.selectable_value(&mut lang, l, l.native_name());
                         }
                     });
                 ui.end_row();
-                ui.label("Löschen bestätigen");
-                ui.checkbox(&mut self.settings.confirm_delete, "");
+                ui.label(tr("Parallel transfers"));
+                ui.add(egui::Slider::new(&mut parallel, 1..=8));
                 ui.end_row();
-                ui.label("Versteckte Dateien");
-                ui.checkbox(&mut self.show_hidden, "anzeigen");
+                ui.label(tr("If the target exists"));
+                let label = |c: Option<ConflictChoice>| c.map(ConflictChoice::label).unwrap_or(tr("Ask"));
+                egui::ComboBox::from_id_salt("conf")
+                    .selected_text(label(conflict))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut conflict, None, tr("Ask"));
+                        for c in ConflictChoice::ALL {
+                            ui.selectable_value(&mut conflict, Some(c), c.label());
+                        }
+                    });
+                ui.end_row();
+                ui.label(tr("Confirm deletion"));
+                ui.checkbox(&mut confirm, "");
+                ui.end_row();
+                ui.label(tr("Hidden files"));
+                ui.checkbox(&mut hidden, tr("show"));
                 ui.end_row();
             });
+        ui.add_space(6.0);
+        ui.label(
+            widgets::muted(
+                t,
+                tr("Settings are kept for this session; saving them comes with milestone M5."),
+            )
+            .size(11.5),
+        );
+        if lang != self.lang {
+            self.lang = lang;
+            ftpcraft_i18n::set_lang(lang);
+        }
+        if parallel != st.parallel
+            || hidden != st.show_hidden
+            || confirm != st.confirm_delete
+            || conflict != st.conflict_default
+        {
+            let conflict_json = match conflict {
+                None => json!("ask"),
+                Some(c) => json!(c),
+            };
+            self.exec(
+                "settings.set",
+                json!({"parallel": parallel, "showHidden": hidden, "confirmDelete": confirm, "conflictDefault": conflict_json}),
+            );
+        }
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, "Fertig").clicked() {
+            if widgets::primary(ui, t, tr("Done")).clicked() {
                 out = Outcome::Close;
             }
         });
@@ -646,15 +742,15 @@ impl App {
 fn about(ui: &mut Ui, t: &Tokens) -> Outcome {
     ui.set_width(380.0);
     header(ui, t, Icon::Upload, t.accent, "FTPCraft");
-    ui.label("Version 0.1.0 · Clickdummy");
+    ui.label(trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))]));
     ui.label(widgets::muted(
         t,
-        "Nativer FTP-, FTPS- und SFTP-Client in Rust. Open Source unter MIT oder Apache-2.0.",
+        tr("Native FTP, FTPS and SFTP client written in Rust. Open source under MIT or Apache-2.0."),
     ));
     ui.add_space(14.0);
     let mut out = Outcome::Keep;
     footer(ui, |ui| {
-        if widgets::primary(ui, t, "Schließen").clicked() {
+        if widgets::primary(ui, t, tr("Close")).clicked() {
             out = Outcome::Close;
         }
     });
@@ -694,7 +790,7 @@ fn notice(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, text: &str)
         });
 }
 
-fn file_card(ui: &mut Ui, t: &Tokens, title: &str, n: &Node, newer: bool) {
+fn file_card(ui: &mut Ui, t: &Tokens, title: &str, e: &Entry, newer: bool) {
     egui::Frame::new()
         .fill(t.surface_alt)
         .corner_radius(t.r_small())
@@ -702,11 +798,19 @@ fn file_card(ui: &mut Ui, t: &Tokens, title: &str, n: &Node, newer: bool) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(widgets::muted(t, title).size(11.5));
-            ui.label(RichText::new(mock::human_size(n.total_size())).strong());
+            let size = if e.is_dir() {
+                tr("Folder").to_string()
+            } else {
+                fmt_size(e.size)
+            };
+            ui.label(RichText::new(size).strong());
             ui.horizontal(|ui| {
-                ui.label(widgets::muted(t, &n.modified));
+                ui.label(widgets::muted(
+                    t,
+                    e.modified.as_ref().map(fmt_datetime).unwrap_or_default(),
+                ));
                 if newer {
-                    widgets::badge(ui, t, "neuer", t.success);
+                    widgets::badge(ui, t, tr("newer"), t.success);
                 }
             });
         });
