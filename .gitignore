@@ -3,3 +3,4 @@
 .claude/
 *.swp
 .DS_Store
+/docs/screenshots/
