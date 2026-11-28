@@ -27,6 +27,8 @@ pub struct Options {
     pub scene: Option<String>,
     /// Save a PNG of the window after a few frames and quit.
     pub screenshot: Option<PathBuf>,
+    /// Use the operating system's window frame instead of FTPCraft's own title bar.
+    pub native_frame: bool,
 }
 
 pub struct FtpCraftApp {
@@ -46,6 +48,7 @@ impl FtpCraftApp {
         let mode = opts.theme.unwrap_or(ThemeMode::System);
         theme::install(&cc.egui_ctx, mode);
         let mut app = App::new(mode);
+        app.custom_frame = !opts.native_frame && !cfg!(target_os = "macos");
         if let Some(scene) = &opts.scene {
             app.apply_scene(scene);
         }

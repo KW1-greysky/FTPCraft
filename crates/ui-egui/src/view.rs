@@ -23,14 +23,18 @@ impl App {
         self.shortcuts(ui);
         self.external_drop(ui);
 
+        if self.custom_frame {
+            self.window_frame(ui, &t);
+        }
         egui::Panel::top("menubar")
             .frame(egui::Frame::new().fill(t.bg).inner_margin(Margin {
-                left: 12,
-                right: 12,
-                top: 6,
-                bottom: 2,
+                left: if cfg!(target_os = "macos") { 78 } else { 12 },
+                right: 6,
+                top: 0,
+                bottom: 0,
             }))
             .show_separator_line(false)
+            .exact_size(42.0)
             .show(ui, |ui| self.menu_bar(ui, &t));
         egui::Panel::top("toolbar")
             .frame(egui::Frame::new().fill(t.bg).inner_margin(Margin {
@@ -96,6 +100,58 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ui.ctx().set_theme(self.theme.preference());
+    }
+
+    // ---- own window frame -----------------------------------------------------------------
+
+    /// Resize handles along the window edges and a thin outline, needed without system frame.
+    fn window_frame(&mut self, ui: &mut Ui, t: &Tokens) {
+        use egui::{CursorIcon as C, ResizeDirection as R};
+        let ctx = ui.ctx().clone();
+        let (maximized, fullscreen) = ctx.input(|i| {
+            (
+                i.viewport().maximized.unwrap_or(false),
+                i.viewport().fullscreen.unwrap_or(false),
+            )
+        });
+        if maximized || fullscreen {
+            return;
+        }
+        let screen = ctx.content_rect();
+        ctx.layer_painter(egui::LayerId::new(Order::Foreground, Id::unique("window_outline")))
+            .rect_stroke(
+                screen,
+                CornerRadius::ZERO,
+                Stroke::new(1.0, t.border),
+                egui::StrokeKind::Inside,
+            );
+        let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        let m = 5.0;
+        let (l, r, top, b) = (
+            p.x - screen.left() < m,
+            screen.right() - p.x < m,
+            p.y - screen.top() < m,
+            screen.bottom() - p.y < m,
+        );
+        let dir = match (l, r, top, b) {
+            (true, _, true, _) => Some((R::NorthWest, C::ResizeNorthWest)),
+            (_, true, true, _) => Some((R::NorthEast, C::ResizeNorthEast)),
+            (true, _, _, true) => Some((R::SouthWest, C::ResizeSouthWest)),
+            (_, true, _, true) => Some((R::SouthEast, C::ResizeSouthEast)),
+            (true, ..) => Some((R::West, C::ResizeWest)),
+            (_, true, ..) => Some((R::East, C::ResizeEast)),
+            (_, _, true, _) => Some((R::North, C::ResizeNorth)),
+            (.., true) => Some((R::South, C::ResizeSouth)),
+            _ => None,
+        };
+        if let Some((dir, cursor)) = dir {
+            ctx.set_cursor_icon(cursor);
+            if ctx.input(|i| i.pointer.primary_pressed()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+            }
+        }
     }
 
     // ---- shortcuts ------------------------------------------------------------------------
@@ -226,7 +282,17 @@ impl App {
     // ---- top ------------------------------------------------------------------------------
 
     fn menu_bar(&mut self, ui: &mut Ui, t: &Tokens) {
-        ui.horizontal(|ui| {
+        // The whole bar moves the window; widgets added afterwards take priority over it.
+        let bar = ui.max_rect();
+        let drag = ui.interact(bar, Id::unique("title_drag"), Sense::click_and_drag());
+        if drag.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        }
+        ui.horizontal_centered(|ui| {
             // Menu titles without frames, like a native menu bar.
             let w = &mut ui.visuals_mut().widgets;
             w.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -263,6 +329,10 @@ impl App {
                 });
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.custom_frame {
+                    window_controls(ui, t);
+                    ui.add_space(10.0);
+                }
                 let (icon, next, tip) = match self.theme {
                     ThemeMode::System => (Icon::Gear, ThemeMode::Light, "Design: System (klicken für Hell)"),
                     ThemeMode::Light => (Icon::Sun, ThemeMode::Dark, "Design: Hell (klicken für Dunkel)"),
@@ -312,18 +382,26 @@ impl App {
 
     fn quick_connect_bar(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.horizontal(|ui| {
-            if icons::button_ex(
-                ui,
-                t,
-                Icon::Sidebar,
-                "Serverliste ein-/ausblenden (Strg+B)",
-                self.sidebar_open,
-                true,
-            )
-            .clicked()
-            {
-                self.run("view.toggleSidebar");
-            }
+            // Same frame as the quick-connect card, so both have the same height.
+            egui::Frame::new()
+                .fill(t.surface)
+                .stroke(Stroke::new(1.0, t.border))
+                .corner_radius(t.r())
+                .inner_margin(Margin::same(4))
+                .show(ui, |ui| {
+                    if icons::button_ex(
+                        ui,
+                        t,
+                        Icon::Sidebar,
+                        "Serverliste ein-/ausblenden (Strg+B)",
+                        self.sidebar_open,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.run("view.toggleSidebar");
+                    }
+                });
             ui.add_space(4.0);
             egui::Frame::new()
                 .fill(t.surface)
@@ -1523,6 +1601,39 @@ impl App {
 
 /// Palette entry: label, right-hand hint, command id or site id.
 type PaletteItem = (String, Option<String>, Option<&'static str>, Option<u32>);
+
+/// Minimise, maximise/restore and close, drawn in our own style.
+fn window_controls(ui: &mut Ui, t: &Tokens) {
+    let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+    let ctx = ui.ctx().clone();
+    let button = |ui: &mut Ui, icon: Icon, label: &str, close: bool| -> bool {
+        let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 30.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        let hovered = resp.hovered();
+        let (bg, fg) = match (close, hovered) {
+            (true, true) => (Color32::from_rgb(0xd9, 0x3b, 0x30), Color32::WHITE),
+            (false, true) => (t.surface_alt, t.text),
+            _ => (Color32::TRANSPARENT, t.text_muted),
+        };
+        ui.painter().rect_filled(rect, t.r_small(), bg);
+        icons::paint(ui, Rect::from_center_size(rect.center(), vec2(14.0, 14.0)), icon, fg);
+        resp.on_hover_text(label).clicked()
+    };
+    if button(ui, Icon::Close, "Schließen", true) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+    let (icon, label) = if maximized {
+        (Icon::WinRestore, "Wiederherstellen")
+    } else {
+        (Icon::WinMaximize, "Maximieren")
+    };
+    if button(ui, icon, label, false) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+    if button(ui, Icon::WinMinimize, "Minimieren", false) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
+}
 
 fn logo(ui: &mut Ui, t: &Tokens) {
     let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());

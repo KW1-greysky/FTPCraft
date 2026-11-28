@@ -1,7 +1,7 @@
 //! FTPCraft desktop app.
 //!
 //! ```text
-//! ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size 1440x900]
+//! ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size 1440x900] [--native-frame]
 //! ```
 //! Scenes: empty, main, live, conflict, hostkey, palette, site, settings, delete, permissions, log.
 
@@ -21,6 +21,7 @@ fn main() -> eframe::Result {
                 }
             }
             "--scene" => opts.scene = args.next(),
+            "--native-frame" => opts.native_frame = true,
             "--screenshot" => opts.screenshot = args.next().map(Into::into),
             "--size" => {
                 if let Some((w, h)) = args.next().as_deref().and_then(|s| s.split_once('x'))
@@ -30,19 +31,31 @@ fn main() -> eframe::Result {
                 }
             }
             "--help" | "-h" => {
-                println!("ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size WxH]");
+                println!(
+                    "ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size WxH] [--native-frame]"
+                );
                 return Ok(());
             }
             other => eprintln!("Unbekannte Option: {other}"),
         }
     }
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("FTPCraft")
+        .with_app_id("ftpcraft")
+        .with_inner_size(size)
+        .with_min_inner_size([960.0, 600.0]);
+    if cfg!(target_os = "macos") {
+        // Keep the native traffic lights, draw our bar underneath them.
+        viewport = viewport
+            .with_fullsize_content_view(true)
+            .with_title_shown(false)
+            .with_titlebar_shown(false);
+    } else if !opts.native_frame {
+        viewport = viewport.with_decorations(false);
+    }
     let native = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("FTPCraft")
-            .with_app_id("ftpcraft")
-            .with_inner_size(size)
-            .with_min_inner_size([960.0, 600.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

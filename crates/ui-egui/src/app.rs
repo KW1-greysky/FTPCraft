@@ -247,6 +247,8 @@ pub struct App {
     pub queue_paused: bool,
     pub now: f64,
     pub quit_requested: bool,
+    /// Draw our own title bar and window controls instead of the system frame.
+    pub custom_frame: bool,
 }
 
 impl App {
@@ -289,6 +291,7 @@ impl App {
             queue_paused: false,
             now: 0.0,
             quit_requested: false,
+            custom_frame: true,
         };
         app.log(
             LogKind::Info,

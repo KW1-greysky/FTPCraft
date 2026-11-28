@@ -38,6 +38,9 @@ pub enum Icon {
     ChevronRight,
     ChevronDown,
     ChevronUp,
+    WinMinimize,
+    WinMaximize,
+    WinRestore,
 }
 
 /// Paint `icon` centred in `rect`.
@@ -122,6 +125,36 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::ChevronDown => {
             p.add(Shape::line(vec![at(4.0, 6.0), at(8.0, 10.0), at(12.0, 6.0)], st));
+        }
+        Icon::WinMinimize => {
+            p.line_segment([at(3.5, 8.5), at(12.5, 8.5)], Stroke::new(1.1 * u.max(0.8), color));
+        }
+        Icon::WinMaximize => {
+            p.rect_stroke(
+                Rect::from_min_max(at(3.5, 3.5), at(12.5, 12.5)),
+                1.0 * u,
+                Stroke::new(1.1 * u.max(0.8), color),
+                egui::StrokeKind::Middle,
+            );
+        }
+        Icon::WinRestore => {
+            let thin = Stroke::new(1.1 * u.max(0.8), color);
+            p.rect_stroke(
+                Rect::from_min_max(at(3.5, 5.5), at(10.5, 12.5)),
+                1.0 * u,
+                thin,
+                egui::StrokeKind::Middle,
+            );
+            p.add(Shape::line(
+                vec![
+                    at(5.5, 5.5),
+                    at(5.5, 3.5),
+                    at(12.5, 3.5),
+                    at(12.5, 10.5),
+                    at(10.5, 10.5),
+                ],
+                thin,
+            ));
         }
         Icon::ChevronUp => {
             p.add(Shape::line(vec![at(4.0, 10.0), at(8.0, 6.0), at(12.0, 10.0)], st));
