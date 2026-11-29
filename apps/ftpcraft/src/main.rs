@@ -1,7 +1,7 @@
 //! FTPCraft desktop app.
 //!
 //! ```text
-//! ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size 1440x900] [--native-frame] [--demo] [--lang de|en]
+//! ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size 1440x900] [--native-frame] [--demo] [--lang de|en] [--control PORT]
 //! ```
 //! Scenes: empty, main, live, conflict, hostkey, palette, site, settings, delete, permissions, log.
 
@@ -23,6 +23,17 @@ fn main() -> eframe::Result {
             "--scene" => opts.scene = args.next(),
             "--native-frame" => opts.native_frame = true,
             "--demo" => opts.demo = true,
+            "--write-icon" => {
+                let path = args.next().unwrap_or_else(|| "ftpcraft.png".into());
+                return match ftpcraft_ui_egui::app_icon::write_png(std::path::Path::new(&path), 512) {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        Ok(())
+                    }
+                };
+            }
+            "--control" => opts.control = args.next().and_then(|p| p.parse().ok()),
             "--lang" => {
                 opts.lang = match args.next().as_deref() {
                     Some("de") => Some(Lang::De),
@@ -40,7 +51,7 @@ fn main() -> eframe::Result {
             }
             "--help" | "-h" => {
                 println!(
-                    "ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size WxH] [--native-frame] [--demo] [--lang de|en]"
+                    "ftpcraft [--theme light|dark|system] [--scene NAME] [--screenshot out.png] [--size WxH] [--native-frame] [--demo] [--lang de|en] [--control PORT]"
                 );
                 return Ok(());
             }
@@ -51,6 +62,7 @@ fn main() -> eframe::Result {
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("FTPCraft")
         .with_app_id("ftpcraft")
+        .with_icon(std::sync::Arc::new(ftpcraft_ui_egui::app_icon::icon_data()))
         .with_inner_size(size)
         .with_min_inner_size([960.0, 600.0]);
     if cfg!(target_os = "macos") {

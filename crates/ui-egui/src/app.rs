@@ -533,6 +533,32 @@ impl App {
         }
     }
 
+    /// What the window shows right now (for the control channel).
+    pub fn state_json(&self) -> Json {
+        let dialog = self.dialog.as_ref().map(|d| match d {
+            Dialog::HostKey { .. } => "hostKey",
+            Dialog::Password { .. } => "password",
+            Dialog::SiteEditor(_) => "siteEditor",
+            Dialog::DeleteSite { .. } => "deleteSite",
+            Dialog::Conflict { .. } => "conflict",
+            Dialog::Delete { .. } => "delete",
+            Dialog::Rename { .. } => "rename",
+            Dialog::NewFolder { .. } => "newFolder",
+            Dialog::Permissions { .. } => "permissions",
+            Dialog::Settings => "settings",
+            Dialog::About => "about",
+        });
+        let mut state = self.s.execute_readonly_state();
+        if let Some(o) = state.as_object_mut() {
+            o.insert("dialog".into(), json!(dialog));
+            o.insert("palette".into(), json!(self.palette.is_some()));
+            o.insert("notice".into(), json!(self.notice.as_ref().map(|n| n.0.clone())));
+            o.insert("focus".into(), json!(self.s.focus));
+            o.insert("ui".into(), self.prefs());
+        }
+        state
+    }
+
     /// Put the demo into a named state for screenshots.
     pub fn apply_scene(&mut self, scene: &str) {
         ftpcraft_engine::demo::scene(&mut self.s, scene);

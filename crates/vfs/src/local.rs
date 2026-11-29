@@ -35,7 +35,10 @@ impl LocalFs {
     }
 
     pub fn from_os(path: &std::path::Path) -> Result<VPath> {
-        Ok(VPath::parse(&path.to_string_lossy())?)
+        let text = path.to_string_lossy();
+        // Windows "verbatim" paths from canonicalize(): \\?\C:\x → C:\x
+        let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+        Ok(VPath::parse(text)?)
     }
 }
 
@@ -176,6 +179,12 @@ mod tests {
         assert!(names.contains(&"b".to_string()) && !names.contains(&"a".to_string()));
         assert!(fs.remove(&dir, "b").is_ok());
         assert!(fs.list(&dir).map(|l| l.entries.is_empty()).unwrap_or(false));
+    }
+
+    #[test]
+    fn windows_verbatim_prefix_is_dropped() {
+        let p = LocalFs::from_os(std::path::Path::new(r"\\?\C:\Users\me")).unwrap_or_default();
+        assert_eq!(p.segments(), ["C:", "Users", "me"]);
     }
 
     #[test]

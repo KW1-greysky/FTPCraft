@@ -19,7 +19,7 @@ use ftpcraft_i18n::{Lang, tr};
 use serde_json::{Value as Json, json};
 
 const USAGE: &str =
-    "usage: ftpcraft-cli [--demo] [--lang de|en] <commands | exec COMMAND [PARAMS] | ls [PATH] | run | mcp OPTIONS>
+    "usage: ftpcraft-cli [--demo] [--lang de|en] <commands | exec COMMAND [PARAMS] | ls [PATH] | run | mcp OPTIONS | control PORT METHOD [PARAMS]>
 
 mcp options (MCP server on stdin/stdout for AI agents):
   --automation-read-root DIR    local folder the agent may read (required, repeatable)
@@ -92,6 +92,7 @@ fn main() -> ExitCode {
         }
         Some("run") => run_lines(&mut session),
         Some("mcp") => mcp(session, &rest[1..]),
+        Some("control") => control(&rest[1..]),
         _ => usage(),
     }
 }
@@ -136,6 +137,66 @@ fn mcp(session: Session, args: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Talk to a running `ftpcraft --control PORT`. The token comes from
+/// `FTPCRAFT_CONTROL_TOKEN` or the app's token file.
+fn control(args: &[String]) -> ExitCode {
+    use std::io::{BufRead, BufReader};
+    let (Some(port), Some(method)) = (args.first().and_then(|p| p.parse::<u16>().ok()), args.get(1)) else {
+        return usage();
+    };
+    let params: Json = match args.get(2).map(|p| serde_json::from_str(p)) {
+        None => json!({}),
+        Some(Ok(v)) => v,
+        Some(Err(e)) => {
+            eprintln!("{}: {e}", tr("Invalid JSON"));
+            return ExitCode::from(2);
+        }
+    };
+    let token = std::env::var("FTPCRAFT_CONTROL_TOKEN").ok().or_else(|| {
+        ftpcraft_protocol::config_dir()
+            .and_then(|d| std::fs::read_to_string(d.join(format!("control-{port}.token"))).ok())
+            .map(|t| t.trim().to_string())
+    });
+    let Some(token) = token else {
+        eprintln!("no control token: is `ftpcraft --control {port}` running?");
+        return ExitCode::FAILURE;
+    };
+    let run = || -> std::io::Result<Json> {
+        let conn = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        let mut out = conn.try_clone()?;
+        let mut reader = BufReader::new(conn);
+        let mut line = String::new();
+        writeln!(
+            out,
+            "{}",
+            json!({"id": 0, "method": "auth", "params": {"token": token}})
+        )?;
+        reader.read_line(&mut line)?;
+        let auth: Json = serde_json::from_str(&line).unwrap_or(Json::Null);
+        if auth["ok"] != json!(true) {
+            return Ok(auth);
+        }
+        writeln!(out, "{}", json!({"id": 1, "method": method, "params": params}))?;
+        line.clear();
+        reader.read_line(&mut line)?;
+        Ok(serde_json::from_str(&line).unwrap_or(Json::Null))
+    };
+    match run() {
+        Ok(v) => {
+            print_json(&v);
+            if v["ok"] == json!(true) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("127.0.0.1:{port}: {e}");
             ExitCode::FAILURE
         }
     }

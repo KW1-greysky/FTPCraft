@@ -13,4 +13,5 @@ ftpcraft-core.workspace = true
 ftpcraft-i18n.workspace = true
 ftpcraft-engine.workspace = true
 ftpcraft-mcp.workspace = true
+ftpcraft-protocol.workspace = true
 serde_json.workspace = true

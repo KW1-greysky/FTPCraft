@@ -446,6 +446,26 @@ impl Session {
         (spec.run)(self, params)
     }
 
+    /// Connection, folders and transfer counts, without changing anything.
+    pub fn execute_readonly_state(&self) -> Json {
+        let conn = match &self.conn {
+            Conn::Off => json!({"state": "off"}),
+            Conn::Connecting { site, .. } => json!({"state": "connecting", "host": site.host}),
+            Conn::Online { site } => {
+                json!({"state": "online", "host": site.host, "protocol": site.protocol, "user": site.user})
+            }
+        };
+        json!({
+            "demo": self.demo,
+            "connection": conn,
+            "local": self.local.path.to_string(),
+            "remote": if self.is_online() { Json::String(self.remote.path.to_string()) } else { Json::Null },
+            "localSelected": self.local.selected,
+            "remoteSelected": self.remote.selected,
+            "transfers": self.transfers.iter().map(Transfer::to_json).collect::<Vec<_>>(),
+        })
+    }
+
     pub fn pane(&self, side: Side) -> &Pane {
         match side {
             Side::Local => &self.local,

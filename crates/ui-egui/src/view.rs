@@ -1669,7 +1669,7 @@ impl App {
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Tooltip, Id::unique("drag_ghost")));
         let galley = painter.layout_no_wrap(format!("{verb}: {label}"), FontId::proportional(12.5), t.on_accent);
         let r = Rect::from_min_size(p + vec2(14.0, 10.0), galley.size() + vec2(20.0, 10.0));
-        painter.rect_filled(r, t.r_small(), t.accent);
+        painter.rect_filled(r, t.r_small(), t.accent_fill);
         painter.galley(r.min + vec2(10.0, 5.0), galley, t.on_accent);
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
     }
