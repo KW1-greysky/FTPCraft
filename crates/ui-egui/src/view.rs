@@ -1543,7 +1543,9 @@ impl App {
                     ui.painter()
                         .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
                 }
-                let icon = if x.direction == Direction::Upload {
+                let icon = if x.chmod.is_some() {
+                    Icon::Lock
+                } else if x.direction == Direction::Upload {
                     Icon::Upload
                 } else {
                     Icon::Download
@@ -1566,7 +1568,9 @@ impl App {
                     FontId::proportional(13.0),
                     t.text,
                 );
-                let prefix = if x.is_dir {
+                let prefix = if x.chmod.is_some() {
+                    format!("{} · ", tr("Permissions"))
+                } else if x.is_dir {
                     format!("{} · ", tr("Folder"))
                 } else {
                     String::new()
@@ -1599,9 +1603,22 @@ impl App {
                         } else {
                             t.text_muted
                         };
-                        widgets::progress(&mut child, t, 160.0, frac, color);
+                        // A permission job has no known total: count instead of percent.
+                        let counted = x.chmod.is_some();
+                        if !counted {
+                            widgets::progress(&mut child, t, 160.0, frac, color);
+                        }
+                        if counted && x.state == TState::Running && !paused_all {
+                            let sr = Rect::from_center_size(pos2(info_x + 150.0, r.center().y), vec2(14.0, 14.0));
+                            let mut spin = ui.new_child(UiBuilder::new().max_rect(sr));
+                            spin.add(egui::Spinner::new().size(12.0).color(t.accent));
+                        }
                         let pct = format!("{} %", (frac * 100.0) as u32);
+                        let checked = trf("{count} checked", &[("count", &(x.done as u64).to_string())]);
                         let status = match x.state {
+                            TState::Running if counted && paused_all => format!("{checked}  ·  {}", tr("halted")),
+                            TState::Running if counted => checked,
+                            TState::Queued if counted => tr("waiting").to_string(),
                             TState::Running if paused_all => format!("{pct}  ·  {}", tr("halted")),
                             TState::Running => {
                                 let left = (1.0 - f64::from(frac)) * (x.size as f64 / x.speed.max(1.0)).max(2.5);
@@ -1656,16 +1673,34 @@ impl App {
                         }
                     }
                     TState::Done => {
+                        // Permission jobs: how many changed, and (warning, not success) how many not.
+                        let (icon, color, text) = match &x.chmod {
+                            Some(c) => {
+                                let mut text = format!(
+                                    "{} · {}",
+                                    tr("done"),
+                                    trf("{count} changed", &[("count", &c.changed.to_string())])
+                                );
+                                if c.failed > 0 {
+                                    text.push_str(" · ");
+                                    text.push_str(&trf("{count} failed", &[("count", &c.failed.to_string())]));
+                                    (Icon::Warning, t.warning, text)
+                                } else {
+                                    (Icon::Check, t.success, text)
+                                }
+                            }
+                            None => (Icon::Check, t.success, format!("{} · {}", tr("done"), fmt_size(x.size))),
+                        };
                         icons::paint(
                             ui,
                             Rect::from_center_size(pos2(info_x + 8.0, r.center().y), vec2(14.0, 14.0)),
-                            Icon::Check,
-                            t.success,
+                            icon,
+                            color,
                         );
                         ui.painter().text(
                             pos2(info_x + 22.0, r.center().y),
                             Align2::LEFT_CENTER,
-                            format!("{} · {}", tr("done"), fmt_size(x.size)),
+                            text,
                             FontId::proportional(12.0),
                             t.text_muted,
                         );

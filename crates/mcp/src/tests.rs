@@ -100,6 +100,33 @@ fn handshake_and_notifications() {
     let _ = (&e.srv, &e.remote);
 }
 
+#[cfg(unix)]
+#[test]
+fn recursive_chmod_waits_for_its_job_and_reports_counts() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(mut e) = env(|p| p) else { return };
+    let s = &mut e.server;
+    let (ok, v) = call(s, "connect", json!({"server": "Test"}));
+    assert!(ok, "{v}");
+    let (ok, v) = call(
+        s,
+        "chmod_remote",
+        json!({"path": "/www/html", "mode": "600", "recursive": true, "apply": "files"}),
+    );
+    assert!(ok, "{v}");
+    assert_eq!(v["changed"], json!(1));
+    let mode = std::fs::metadata(e.remote.path().join("www/html/index.html")).map(|m| m.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o600));
+    // A file is not a folder: refused, nothing queued.
+    let (ok, _) = call(
+        s,
+        "chmod_remote",
+        json!({"path": "/www/html/index.html", "mode": "644", "recursive": true}),
+    );
+    assert!(!ok);
+    let _ = (&e.srv, &e.read, &e.write);
+}
+
 #[test]
 fn agent_connects_lists_and_transfers_inside_the_limits() {
     let Some(mut e) = env(|p| p) else { return };

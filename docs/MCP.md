@@ -30,7 +30,8 @@ Weitere Regeln:
 
 `chmod_remote` ändert mit `recursive: true` einen Ordner samt Inhalt. `apply` (`all`, `files`, `dirs`) legt fest, was
 geändert wird. Symbolische Links werden übersprungen und nie verfolgt. Höchstens 64 Ebenen und 100 000 Einträge.
-Konnte etwas nicht geändert werden, meldet das Werkzeug einen Fehler mit der Anzahl.
+Der Lauf ist ein Job auf einer eigenen Verbindung. Das Werkzeug wartet darauf (höchstens 6 Stunden) und meldet dann
+`changed` und `skipped_links`. Konnte etwas nicht geändert werden, meldet das Werkzeug einen Fehler mit der Anzahl.
 
 Werkzeuge, die die Grenzen nicht erlauben, werden gar nicht erst angeboten:
 - `--read-only` blendet alle ändernden Werkzeuge aus.

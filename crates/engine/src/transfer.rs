@@ -13,6 +13,7 @@ use ftpcraft_protocol::ConnectSpec;
 use ftpcraft_vfs::{Vfs, VfsError};
 
 use crate::Direction;
+use crate::remote::{ChmodScope, OpOut, chmod_tree_with};
 
 /// Control flag values for a running job.
 pub const RUN: u8 = 0;
@@ -35,6 +36,17 @@ pub struct Job {
     /// Continue partial files instead of overwriting them.
     pub resume: bool,
     pub ctl: Arc<AtomicU8>,
+    /// Not a copy but a recursive permission change of `remote` (a folder on the pool's
+    /// file system: the server, or the local disk for [`Pool::local`]).
+    pub chmod: Option<(u32, ChmodScope)>,
+}
+
+/// What the workers of a pool connect to.
+#[derive(Clone)]
+pub enum Target {
+    Server(ConnectSpec),
+    /// The local disk (for permission jobs on local folders).
+    Local,
 }
 
 #[derive(Debug)]
@@ -59,6 +71,27 @@ pub enum XMsg {
         id: u64,
         error: String,
     },
+    /// A permission job finished (possibly with some entries that could not be changed).
+    Changed {
+        id: u64,
+        changed: usize,
+        failed: usize,
+        skipped: usize,
+        errors: Vec<String>,
+    },
+}
+
+impl XMsg {
+    pub fn id(&self) -> u64 {
+        match self {
+            Self::Total { id, .. }
+            | Self::Progress { id, .. }
+            | Self::Done { id }
+            | Self::Stopped { id, .. }
+            | Self::Failed { id, .. }
+            | Self::Changed { id, .. } => *id,
+        }
+    }
 }
 
 pub struct Pool {
@@ -66,18 +99,30 @@ pub struct Pool {
     msgs: Receiver<XMsg>,
 }
 
+/// Pool key of [`Pool::local`].
+pub const LOCAL_POOL: &str = "local";
+
 impl Pool {
     pub fn new(spec: ConnectSpec, threads: usize) -> Self {
+        Self::spawn(Target::Server(spec), threads)
+    }
+
+    /// One worker on the local disk, so long permission jobs never block the window.
+    pub fn local() -> Self {
+        Self::spawn(Target::Local, 1)
+    }
+
+    fn spawn(target: Target, threads: usize) -> Self {
         let (jobs_tx, jobs_rx) = channel::<Job>();
         let jobs_rx = Arc::new(Mutex::new(jobs_rx));
         let (msg_tx, msg_rx) = channel::<XMsg>();
         for i in 0..threads.clamp(1, 8) {
             let rx = jobs_rx.clone();
             let tx = msg_tx.clone();
-            let spec = spec.clone();
+            let target = target.clone();
             let _ = std::thread::Builder::new()
                 .name(format!("ftpcraft-transfer-{i}"))
-                .spawn(move || worker(spec, rx, tx));
+                .spawn(move || worker(target, rx, tx));
         }
         Self {
             jobs: jobs_tx,
@@ -98,7 +143,55 @@ impl Pool {
     }
 }
 
-fn worker(spec: ConnectSpec, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
+fn open(target: &Target) -> Result<Box<dyn Vfs>, String> {
+    match target {
+        Target::Server(spec) => ftpcraft_protocol::connect(spec)
+            .map(|c| c.fs)
+            .map_err(|e| e.to_string()),
+        Target::Local => Ok(Box::new(ftpcraft_vfs::LocalFs::new())),
+    }
+}
+
+/// Run a permission job; reports progress (entries looked at) like a transfer.
+fn run_chmod(fs: &mut dyn Vfs, job: &Job, mode: u32, scope: ChmodScope, out: &Sender<XMsg>) -> XMsg {
+    let id = job.id;
+    let (Some(parent), Some(name)) = (job.remote.parent(), job.remote.name()) else {
+        return XMsg::Failed {
+            id,
+            error: format!("{}: not a folder", job.remote),
+        };
+    };
+    let mut last = Instant::now();
+    let mut progress = |seen: usize| {
+        if last.elapsed() >= REPORT_EVERY {
+            last = Instant::now();
+            let _ = out.send(XMsg::Progress { id, done: seen as u64 });
+        }
+        job.ctl.load(Ordering::Relaxed) == RUN
+    };
+    match chmod_tree_with(fs, &parent, name, mode, scope, &mut progress) {
+        Ok(OpOut::Changed {
+            changed,
+            failed,
+            skipped,
+            errors,
+        }) => XMsg::Changed {
+            id,
+            changed,
+            failed,
+            skipped,
+            errors,
+        },
+        Ok(_) => XMsg::Done { id },
+        Err(VfsError::Aborted) => XMsg::Stopped { id, done: 0 },
+        Err(e) => XMsg::Failed {
+            id,
+            error: e.to_string(),
+        },
+    }
+}
+
+fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
     let mut conn: Option<Box<dyn Vfs>> = None;
     loop {
         let job = {
@@ -113,19 +206,22 @@ fn worker(spec: ConnectSpec, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>)
             continue;
         }
         if conn.is_none() {
-            match ftpcraft_protocol::connect(&spec) {
-                Ok(c) => conn = Some(c.fs),
-                Err(e) => {
-                    let _ = out.send(XMsg::Failed {
-                        id: job.id,
-                        error: e.to_string(),
-                    });
+            match open(&target) {
+                Ok(fs) => conn = Some(fs),
+                Err(error) => {
+                    let _ = out.send(XMsg::Failed { id: job.id, error });
                     continue;
                 }
             }
         }
         let Some(fs) = conn.as_mut() else { continue };
         let id = job.id;
+        if let Some((mode, scope)) = job.chmod {
+            if out.send(run_chmod(fs.as_mut(), &job, mode, scope, &out)).is_err() {
+                return;
+            }
+            continue;
+        }
         let msg = match run(fs.as_mut(), &job, &out) {
             Ok(()) => XMsg::Done { id },
             Err((VfsError::Aborted, done)) => XMsg::Stopped { id, done },

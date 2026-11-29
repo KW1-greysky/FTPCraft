@@ -181,6 +181,22 @@ pub struct Transfer {
     pub tab: u32,
     /// Real transfers: which server connection pool runs it (see [`pool_key`]).
     pub pool_key: Option<String>,
+    /// Set for a recursive permission job instead of a copy.
+    pub chmod: Option<ChmodJob>,
+}
+
+/// A recursive permission change running in the queue.
+#[derive(Clone, Debug)]
+pub struct ChmodJob {
+    pub side: Side,
+    /// The folder whose contents are changed.
+    pub path: VPath,
+    pub mode: u32,
+    pub scope: remote::ChmodScope,
+    /// Result, once done.
+    pub changed: usize,
+    pub failed: usize,
+    pub skipped: usize,
 }
 
 impl Transfer {
@@ -958,30 +974,35 @@ impl Session {
                 skipped,
                 errors,
             } => {
-                for e in &errors {
-                    self.log(LogKind::Error, e.clone());
-                }
-                let mut message = trf("{count} changed", &[("count", &changed.to_string())]);
-                if skipped > 0 {
-                    message.push_str(" · ");
-                    message.push_str(&trf("{count} links skipped", &[("count", &skipped.to_string())]));
-                }
-                self.events.push(Event::Notice { message });
-                if failed > 0 {
-                    let first = errors.first().cloned().unwrap_or_default();
-                    self.events.push(Event::Error {
-                        message: trf(
-                            "{count} could not be changed, e.g. {error}",
-                            &[("count", &failed.to_string()), ("error", &first)],
-                        ),
-                    });
-                }
+                self.report_changed(changed, failed, skipped, &errors);
                 (
                     json!({"changed": changed, "failed": failed, "skipped": skipped}),
                     after.select,
                 )
             }
             _ => (json!({}), after.select),
+        }
+    }
+
+    /// Log and tell the user how a permission change went.
+    fn report_changed(&mut self, changed: usize, failed: usize, skipped: usize, errors: &[String]) {
+        for e in errors {
+            self.log(LogKind::Error, e.clone());
+        }
+        let mut message = trf("{count} changed", &[("count", &changed.to_string())]);
+        if skipped > 0 {
+            message.push_str(" · ");
+            message.push_str(&trf("{count} links skipped", &[("count", &skipped.to_string())]));
+        }
+        self.events.push(Event::Notice { message });
+        if failed > 0 {
+            let first = errors.first().cloned().unwrap_or_default();
+            self.events.push(Event::Error {
+                message: trf(
+                    "{count} could not be changed, e.g. {error}",
+                    &[("count", &failed.to_string()), ("error", &first)],
+                ),
+            });
         }
     }
 
@@ -1356,12 +1377,15 @@ impl Session {
                 if free == 0 {
                     break;
                 }
-                let (Some(local), Some(remote)) = (&t.local_path, &t.remote_path) else {
-                    continue;
-                };
                 if t.state != TState::Queued {
                     continue;
                 }
+                // A copy needs both ends; a permission job only its folder.
+                let (local, remote, chmod) = match (&t.chmod, &t.local_path, &t.remote_path) {
+                    (Some(c), ..) => (std::path::PathBuf::new(), c.path.clone(), Some((c.mode, c.scope))),
+                    (None, Some(l), Some(r)) => (l.clone(), r.clone(), None),
+                    _ => continue,
+                };
                 // Waits until a tab connects to its server again.
                 let Some(pool) = t.pool_key.as_ref().and_then(|k| self.pools.get(k)) else {
                     continue;
@@ -1370,11 +1394,12 @@ impl Session {
                 let job = transfer::Job {
                     id: t.id,
                     direction: t.direction,
-                    local: local.clone(),
-                    remote: remote.clone(),
+                    local,
+                    remote,
                     is_dir: t.is_dir,
                     resume: t.resume,
                     ctl: ctl.clone(),
+                    chmod,
                 };
                 if pool.send(job) {
                     t.ctl = Some(ctl);
@@ -1387,18 +1412,31 @@ impl Session {
         let msgs: Vec<transfer::XMsg> = self.pools.values().flat_map(transfer::Pool::poll).collect();
         let mut finished = Vec::new();
         let mut failed = Vec::new();
+        let mut changed = Vec::new();
         for m in msgs {
-            let id = match &m {
-                transfer::XMsg::Total { id, .. }
-                | transfer::XMsg::Progress { id, .. }
-                | transfer::XMsg::Done { id }
-                | transfer::XMsg::Stopped { id, .. }
-                | transfer::XMsg::Failed { id, .. } => *id,
-            };
+            let id = m.id();
             let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
                 continue;
             };
             match m {
+                transfer::XMsg::Changed {
+                    changed: n,
+                    failed: f,
+                    skipped,
+                    errors,
+                    ..
+                } => {
+                    t.done = n as f64;
+                    t.speed = 0.0;
+                    t.ctl = None;
+                    t.state = TState::Done;
+                    if let Some(c) = &mut t.chmod {
+                        c.changed = n;
+                        c.failed = f;
+                        c.skipped = skipped;
+                        changed.push((c.clone(), t.pool_key.clone(), errors));
+                    }
+                }
                 transfer::XMsg::Total { total, .. } => t.size = total.max(1),
                 transfer::XMsg::Progress { done, .. } => {
                     let delta = (done as f64 - t.done).max(0.0);
@@ -1445,6 +1483,10 @@ impl Session {
         for line in failed {
             self.log(LogKind::Error, line);
         }
+        for (job, pool, errors) in changed {
+            self.report_changed(job.changed, job.failed, job.skipped, &errors);
+            self.reload_inside(job.side, &job.path, pool.as_deref());
+        }
         for (dir, name, size, to_dir, pool) in finished {
             let text = if dir == Direction::Upload {
                 "Uploaded: {name} ({size})"
@@ -1455,6 +1497,20 @@ impl Session {
             self.log(LogKind::Reply, trf(text, &[("name", &name), ("size", &sz)]));
             self.reload_where(dir, &to_dir, pool.as_deref());
         }
+    }
+
+    /// After a permission job on `folder`: reload every tab showing it, its parent or anything
+    /// inside it (on the server: only tabs connected to the same server).
+    pub(crate) fn reload_inside(&mut self, side: Side, folder: &VPath, pool: Option<&str>) {
+        let parent = folder.parent();
+        self.for_each_tab(|s| {
+            let same_server = side == Side::Local || s.tab.pool_key.as_deref() == pool;
+            let path = &s.pane(side).path;
+            let shows = path.segments().starts_with(folder.segments()) || parent.as_ref() == Some(path);
+            if same_server && shows && (side == Side::Local || s.is_online()) {
+                let _ = s.reload(side);
+            }
+        });
     }
 
     /// After a finished transfer: reload every tab that shows the target folder (for uploads

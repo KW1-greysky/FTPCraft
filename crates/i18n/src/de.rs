@@ -417,6 +417,11 @@ pub static TABLE: &[(&str, &str)] = &[
     ),
     ("{count} changed", "{count} geändert"),
     ("{count} links skipped", "{count} Links übersprungen"),
+    ("{count} checked", "{count} geprüft"),
+    ("{count} failed", "{count} fehlgeschlagen"),
+    ("all", "alle"),
+    ("files only", "nur Dateien"),
+    ("folders only", "nur Ordner"),
     (
         "{count} could not be changed, e.g. {error}",
         "{count} konnten nicht geändert werden, z. B. {error}",

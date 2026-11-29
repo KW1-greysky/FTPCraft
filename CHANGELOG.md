@@ -2,6 +2,10 @@
 
 ## Unveröffentlicht (nach 0.1.0)
 
+- **Rechte rekursiv als Job:** läuft in der Warteschlange mit Zähler, Pausieren und Abbrechen.
+  - Auf dem Server über eine eigene Verbindung, lokal in einem Hintergrund-Thread. Fenster und Navigation bleiben bedienbar.
+  - Ergebnis in „Erledigt“: Anzahl geändert; bei Teilfehlern Warnsymbol und Anzahl.
+  - MCP `chmod_remote` wartet auf den Job und meldet die Zahlen.
 - **Tabs:** mehrere Verbindungen gleichzeitig (höchstens 16)
   - Jeder Tab hat sein eigenes lokales und Server-Fenster samt Verlauf.
   - Gemeinsame Warteschlange; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
