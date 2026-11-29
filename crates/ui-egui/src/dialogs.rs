@@ -57,6 +57,14 @@ impl App {
         if resp.should_close() {
             outcome = Outcome::Close;
         }
+        // A closed dialog must not keep keyboard focus (its text field is gone).
+        if matches!(outcome, Outcome::Close) {
+            ui.ctx().memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
         // A command run from the dialog may have opened a follow-up dialog; that one wins.
         if matches!(outcome, Outcome::Keep) && self.dialog.is_none() {
             self.dialog = Some(d);
@@ -74,7 +82,7 @@ impl App {
         else {
             return Outcome::Close;
         };
-        ui.set_width(500.0);
+        ui.set_width(W_MEDIUM);
         let cert = key_type.starts_with("x509");
         header(
             ui,
@@ -117,7 +125,6 @@ impl App {
             t,
             tr("Compare the fingerprint with what your hosting provider shows. If it differs, do not connect."),
         ));
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         let mut trust = None;
         footer(ui, |ui| {
@@ -157,7 +164,7 @@ impl App {
         else {
             return Outcome::Close;
         };
-        ui.set_width(420.0);
+        ui.set_width(W_SMALL);
         let title = if *passphrase {
             tr("Key passphrase")
         } else {
@@ -181,7 +188,6 @@ impl App {
         if !*passphrase {
             ui.checkbox(save, self.save_label());
         }
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         let mut go = false;
         footer(ui, |ui| {
@@ -220,7 +226,7 @@ impl App {
         let Dialog::VaultUnlock { retry, input, error } = d else {
             return Outcome::Close;
         };
-        ui.set_width(420.0);
+        ui.set_width(W_SMALL);
         header(ui, t, Icon::Lock, t.accent, tr("Unlock password vault"));
         ui.label(widgets::muted(
             t,
@@ -234,7 +240,6 @@ impl App {
         if let Some(e) = error.as_ref() {
             ui.label(RichText::new(e.as_str()).color(t.danger).size(12.5));
         }
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         let mut go = false;
         footer(ui, |ui| {
@@ -273,7 +278,7 @@ impl App {
         else {
             return Outcome::Close;
         };
-        ui.set_width(460.0);
+        ui.set_width(W_MEDIUM);
         let title = if *change {
             tr("Change master password")
         } else {
@@ -317,7 +322,6 @@ impl App {
         if let Some(e) = error.as_ref() {
             ui.label(RichText::new(e.as_str()).color(t.danger).size(12.5));
         }
-        ui.add_space(14.0);
         let ok = !short && !differ;
         let mut out = Outcome::Keep;
         let mut go = false;
@@ -363,7 +367,7 @@ impl App {
         let Dialog::SiteEditor(draft) = d else {
             return Outcome::Close;
         };
-        ui.set_width(540.0);
+        ui.set_width(W_LARGE);
         header(
             ui,
             t,
@@ -525,7 +529,6 @@ impl App {
             ui.add_space(8.0);
             ui.label(RichText::new(e).color(t.danger).size(12.5));
         }
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         let mut action = None;
         footer(ui, |ui| {
@@ -568,7 +571,7 @@ impl App {
         let Dialog::DeleteSite { id, name } = d else {
             return Outcome::Close;
         };
-        ui.set_width(420.0);
+        ui.set_width(W_SMALL);
         header(
             ui,
             t,
@@ -580,10 +583,9 @@ impl App {
             t,
             tr("Only the saved entry is removed. Files on the server stay untouched."),
         ));
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
-            if widgets::danger(ui, t, tr("Delete")).clicked() {
+            if widgets::danger(ui, t, tr("Delete")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.exec("site.delete", json!({"id": id}));
                 out = Outcome::Close;
             }
@@ -608,7 +610,7 @@ impl App {
             return Outcome::Close;
         };
         let side = *side;
-        ui.set_width(520.0);
+        ui.set_width(W_MEDIUM);
         header(ui, t, Icon::Warning, t.warning, tr("File already exists"));
         let target_dir = self.s.pane(side.other()).path.to_string();
         ui.label(trf(
@@ -655,7 +657,6 @@ impl App {
                 ),
             );
         }
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         let mut go = false;
         footer(ui, |ui| {
@@ -684,7 +685,7 @@ impl App {
         let Dialog::Delete { side, names } = d else {
             return Outcome::Close;
         };
-        ui.set_width(440.0);
+        ui.set_width(W_SMALL);
         let title = match (names.as_slice(), side) {
             ([one], Side::Remote) => trf("Delete “{name}” on the server?", &[("name", one)]),
             ([one], Side::Local) => trf("Delete “{name}” locally?", &[("name", one)]),
@@ -723,10 +724,9 @@ impl App {
             msg += tr("Folders are deleted with everything inside.");
         }
         ui.label(widgets::muted(t, msg));
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
-            if widgets::danger(ui, t, tr("Delete")).clicked() {
+            if widgets::danger(ui, t, tr("Delete")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 if let Some(v) = self.exec("file.delete", json!({"side": side, "names": names})) {
                     let n = v["deleted"].as_u64().unwrap_or(0).to_string();
                     self.notify(trf("{count} deleted", &[("count", &n)]));
@@ -746,7 +746,7 @@ impl App {
             Dialog::NewFolder { side, .. } => (*side, tr("New folder"), false),
             _ => return Outcome::Close,
         };
-        ui.set_width(400.0);
+        ui.set_width(W_SMALL);
         header(
             ui,
             t,
@@ -786,7 +786,6 @@ impl App {
         if let Some(e) = &error {
             ui.label(RichText::new(e).color(t.danger).size(12.0));
         }
-        ui.add_space(14.0);
         let ok_enabled = !invalid && (!exists || unchanged);
         let mut out = Outcome::Keep;
         let mut go = false;
@@ -836,7 +835,7 @@ impl App {
         else {
             return Outcome::Close;
         };
-        ui.set_width(420.0);
+        ui.set_width(W_SMALL);
         header(ui, t, Icon::Lock, t.accent, tr("Change permissions"));
         ui.label(widgets::muted(t, name.clone()));
         ui.add_space(8.0);
@@ -869,11 +868,10 @@ impl App {
         if let Some(e) = error {
             ui.label(RichText::new(e.as_str()).color(t.danger).size(12.0));
         }
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         let mut go = false;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, tr("Apply")).clicked() {
+            if widgets::primary(ui, t, tr("Apply")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 go = true;
             }
             if widgets::secondary(ui, t, tr("Cancel")).clicked() {
@@ -893,7 +891,7 @@ impl App {
     }
 
     fn settings_dialog(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
-        ui.set_width(500.0);
+        ui.set_width(W_LARGE);
         header(ui, t, Icon::Gear, t.accent, tr("Settings"));
         let st = self.s.settings.clone();
         let mut parallel = st.parallel;
@@ -1039,10 +1037,9 @@ impl App {
             }
             _ => {}
         }
-        ui.add_space(14.0);
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, tr("Done")).clicked() {
+            if widgets::primary(ui, t, tr("Done")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 out = Outcome::Close;
             }
         });
@@ -1051,17 +1048,16 @@ impl App {
 }
 
 fn about(ui: &mut Ui, t: &Tokens) -> Outcome {
-    ui.set_width(380.0);
+    ui.set_width(W_SMALL);
     header(ui, t, Icon::Upload, t.accent, "FTPCraft");
     ui.label(trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))]));
     ui.label(widgets::muted(
         t,
         tr("Native FTP, FTPS and SFTP client written in Rust. Open source under MIT or Apache-2.0."),
     ));
-    ui.add_space(14.0);
     let mut out = Outcome::Keep;
     footer(ui, |ui| {
-        if widgets::primary(ui, t, tr("Close")).clicked() {
+        if widgets::primary(ui, t, tr("Close")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
             out = Outcome::Close;
         }
     });
@@ -1083,8 +1079,20 @@ fn header(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, title: &str
     ui.add_space(10.0);
 }
 
+/// Dialog widths: every dialog uses one of these.
+const W_SMALL: f32 = 440.0;
+const W_MEDIUM: f32 = 520.0;
+const W_LARGE: f32 = 580.0;
+
+/// Button row at the bottom: same gap above and same height in every dialog.
+/// (A plain `with_layout` would stretch over the remaining height.)
 fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.with_layout(Layout::right_to_left(Align::Center), add);
+    ui.add_space(20.0);
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 32.0),
+        Layout::right_to_left(Align::Center),
+        add,
+    );
 }
 
 fn notice(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, text: &str) {

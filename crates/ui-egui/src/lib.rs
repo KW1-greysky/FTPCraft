@@ -10,6 +10,9 @@ pub mod theme;
 mod view;
 pub mod widgets;
 
+#[cfg(test)]
+mod keys_tests;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -16,6 +16,22 @@ Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte un
   - `ftpcraft-cli mcp` ist ein MCP-Server mit festen Grenzen (siehe [docs/MCP.md](docs/MCP.md)).
   - `ftpcraft --control PORT` erlaubt die Fernsteuerung der laufenden App über einen lokalen Port mit Token-Schutz.
 
+## Tastatur
+
+| Taste | Wirkung |
+|---|---|
+| ↑ ↓, Pos1, Ende, Bild ↑/↓ | Auswahl bewegen (mit Umschalt: erweitern) |
+| Enter | Ordner öffnen bzw. Auswahl übertragen |
+| Rücktaste, Alt+↑ | eine Ebene höher |
+| Alt+← / Alt+→ | zurück / vor |
+| Entf | Löschen (mit Rückfrage; Enter bestätigt) |
+| F2 / F5 / F7 | Umbenennen / Aktualisieren / Neuer Ordner |
+| Tab | zwischen lokal und Server wechseln |
+| Esc | Auswahl aufheben bzw. Dialog schließen |
+| Strg+A / Strg+C | alles auswählen / Pfad kopieren |
+| Buchstaben tippen | zur passenden Datei springen |
+| Strg+K | Command-Palette |
+
 ## Starten
 
 ```bash
