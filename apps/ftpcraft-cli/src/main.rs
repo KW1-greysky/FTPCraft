@@ -19,7 +19,7 @@ use ftpcraft_i18n::{Lang, tr};
 use serde_json::{Value as Json, json};
 
 const USAGE: &str =
-    "usage: ftpcraft-cli [--demo] [--lang de|en] <commands | exec COMMAND [PARAMS] | ls [PATH] | run | mcp OPTIONS>
+    "usage: ftpcraft-cli [--demo] [--lang de|en] <commands | exec COMMAND [PARAMS] | ls [PATH] | run | mcp OPTIONS | control PORT METHOD [PARAMS]>
 
 mcp options (MCP server on stdin/stdout for AI agents):
   --automation-read-root DIR    local folder the agent may read (required, repeatable)
@@ -28,7 +28,8 @@ mcp options (MCP server on stdin/stdout for AI agents):
   --remote-root PATH            keep the agent below this server folder (default /)
   --read-only                   no uploads or changes on the server
   --allow-destructive           allow deleting and overwriting
-  --password-env VAR            take the server password from this environment variable";
+  --password-env VAR            take the server password from this environment variable
+  --vault-password-env VAR      unlock the FTPCraft password vault with the master password in VAR";
 /// Longest line accepted on stdin by `run`.
 const MAX_LINE: usize = 1 << 20;
 /// Longest wait for background work after a command.
@@ -92,6 +93,7 @@ fn main() -> ExitCode {
         }
         Some("run") => run_lines(&mut session),
         Some("mcp") => mcp(session, &rest[1..]),
+        Some("control") => control(&rest[1..]),
         _ => usage(),
     }
 }
@@ -101,6 +103,7 @@ fn mcp(session: Session, args: &[String]) -> ExitCode {
     let mut read = Vec::new();
     let mut write = Vec::new();
     let mut policy = ftpcraft_mcp::Policy::default();
+    let mut vault_env: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().unwrap_or_default();
@@ -118,6 +121,7 @@ fn mcp(session: Session, args: &[String]) -> ExitCode {
             "--read-only" => policy.read_only = true,
             "--allow-destructive" => policy.allow_destructive = true,
             "--password-env" => policy.password_env = Some(value()),
+            "--vault-password-env" => vault_env = Some(value()),
             other => {
                 eprintln!("unknown mcp option: {other}\n{USAGE}");
                 return ExitCode::from(2);
@@ -131,11 +135,82 @@ fn mcp(session: Session, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let mut session = session;
+    if let Some(var) = vault_env {
+        let Ok(pw) = std::env::var(&var) else {
+            eprintln!("ftpcraft-cli mcp: {var} is not set");
+            return ExitCode::from(2);
+        };
+        if let Err(e) = session.execute("vault.unlock", &json!({"password": pw})) {
+            eprintln!("ftpcraft-cli mcp: {e}");
+            return ExitCode::from(2);
+        }
+    }
     let mut server = ftpcraft_mcp::Server::new(session, policy);
     match server.serve(std::io::stdin().lock(), std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Talk to a running `ftpcraft --control PORT`. The token comes from
+/// `FTPCRAFT_CONTROL_TOKEN` or the app's token file.
+fn control(args: &[String]) -> ExitCode {
+    use std::io::{BufRead, BufReader};
+    let (Some(port), Some(method)) = (args.first().and_then(|p| p.parse::<u16>().ok()), args.get(1)) else {
+        return usage();
+    };
+    let params: Json = match args.get(2).map(|p| serde_json::from_str(p)) {
+        None => json!({}),
+        Some(Ok(v)) => v,
+        Some(Err(e)) => {
+            eprintln!("{}: {e}", tr("Invalid JSON"));
+            return ExitCode::from(2);
+        }
+    };
+    let token = std::env::var("FTPCRAFT_CONTROL_TOKEN").ok().or_else(|| {
+        ftpcraft_protocol::config_dir()
+            .and_then(|d| std::fs::read_to_string(d.join(format!("control-{port}.token"))).ok())
+            .map(|t| t.trim().to_string())
+    });
+    let Some(token) = token else {
+        eprintln!("no control token: is `ftpcraft --control {port}` running?");
+        return ExitCode::FAILURE;
+    };
+    let run = || -> std::io::Result<Json> {
+        let conn = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        let mut out = conn.try_clone()?;
+        let mut reader = BufReader::new(conn);
+        let mut line = String::new();
+        writeln!(
+            out,
+            "{}",
+            json!({"id": 0, "method": "auth", "params": {"token": token}})
+        )?;
+        reader.read_line(&mut line)?;
+        let auth: Json = serde_json::from_str(&line).unwrap_or(Json::Null);
+        if auth["ok"] != json!(true) {
+            return Ok(auth);
+        }
+        writeln!(out, "{}", json!({"id": 1, "method": method, "params": params}))?;
+        line.clear();
+        reader.read_line(&mut line)?;
+        Ok(serde_json::from_str(&line).unwrap_or(Json::Null))
+    };
+    match run() {
+        Ok(v) => {
+            print_json(&v);
+            if v["ok"] == json!(true) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("127.0.0.1:{port}: {e}");
             ExitCode::FAILURE
         }
     }

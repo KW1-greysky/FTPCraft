@@ -42,6 +42,8 @@ impl App {
             outcome = match &d {
                 Dialog::HostKey { .. } => self.host_key(ui, t, &d),
                 Dialog::Password { .. } => self.password(ui, t, &mut d),
+                Dialog::VaultUnlock { .. } => self.vault_unlock(ui, t, &mut d),
+                Dialog::VaultSetup { .. } => self.vault_setup(ui, t, &mut d),
                 Dialog::SiteEditor(_) => self.site_editor(ui, t, &mut d),
                 Dialog::DeleteSite { .. } => self.delete_site(ui, t, &d),
                 Dialog::Conflict { .. } => self.conflict(ui, t, &mut d),
@@ -177,7 +179,7 @@ impl App {
             r.request_focus();
         }
         if !*passphrase {
-            ui.checkbox(save, tr("Save in the system keychain"));
+            ui.checkbox(save, self.save_label());
         }
         ui.add_space(14.0);
         let mut out = Outcome::Keep;
@@ -205,7 +207,159 @@ impl App {
         out
     }
 
+    /// "Save in …" checkbox text for the chosen password store.
+    fn save_label(&self) -> &'static str {
+        if self.s.settings.password_store == "vault" {
+            tr("Save in the FTPCraft vault")
+        } else {
+            tr("Save in the system keychain")
+        }
+    }
+
+    fn vault_unlock(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
+        let Dialog::VaultUnlock { retry, input, error } = d else {
+            return Outcome::Close;
+        };
+        ui.set_width(420.0);
+        header(ui, t, Icon::Lock, t.accent, tr("Unlock password vault"));
+        ui.label(widgets::muted(
+            t,
+            tr("Enter your master password to use the saved passwords."),
+        ));
+        ui.add_space(6.0);
+        let r = ui.add(TextEdit::singleline(input).password(true).desired_width(f32::INFINITY));
+        if !ui.memory(|m| m.had_focus_last_frame(r.id)) {
+            r.request_focus();
+        }
+        if let Some(e) = error.as_ref() {
+            ui.label(RichText::new(e.as_str()).color(t.danger).size(12.5));
+        }
+        ui.add_space(14.0);
+        let mut out = Outcome::Keep;
+        let mut go = false;
+        footer(ui, |ui| {
+            if widgets::primary(ui, t, tr("Unlock")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                go = true;
+            }
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        if go {
+            match self.s.execute("vault.unlock", &json!({"password": input.as_str()})) {
+                Ok(_) => {
+                    input.clear();
+                    out = Outcome::Close;
+                    if let Some((id, params)) = retry.take() {
+                        self.exec(&id, params);
+                    }
+                }
+                Err(e) => {
+                    input.clear();
+                    *error = Some(e.0);
+                }
+            }
+        }
+        out
+    }
+
+    fn vault_setup(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
+        let Dialog::VaultSetup {
+            change,
+            input,
+            repeat,
+            error,
+        } = d
+        else {
+            return Outcome::Close;
+        };
+        ui.set_width(460.0);
+        let title = if *change {
+            tr("Change master password")
+        } else {
+            tr("Create password vault")
+        };
+        header(ui, t, Icon::Lock, t.accent, title);
+        ui.label(tr(
+            "Passwords are encrypted with a key derived from your master password (Argon2id, XChaCha20-Poly1305).",
+        ));
+        ui.add_space(4.0);
+        notice(
+            ui,
+            t,
+            Icon::Warning,
+            t.warning,
+            tr("There is no way to recover a forgotten master password. Saved passwords would be lost."),
+        );
+        ui.add_space(8.0);
+        egui::Grid::new("vault")
+            .num_columns(2)
+            .spacing(vec2(14.0, 10.0))
+            .show(ui, |ui| {
+                ui.label(tr("Master password"));
+                ui.add(TextEdit::singleline(input).password(true).desired_width(240.0));
+                ui.end_row();
+                ui.label(tr("Repeat"));
+                ui.add(TextEdit::singleline(repeat).password(true).desired_width(240.0));
+                ui.end_row();
+            });
+        let short = input.chars().count() < 8;
+        let differ = input != repeat;
+        if !input.is_empty() && short {
+            ui.label(RichText::new(tr("At least 8 characters.")).color(t.danger).size(12.0));
+        } else if !repeat.is_empty() && differ {
+            ui.label(
+                RichText::new(tr("The passwords do not match."))
+                    .color(t.danger)
+                    .size(12.0),
+            );
+        }
+        if let Some(e) = error.as_ref() {
+            ui.label(RichText::new(e.as_str()).color(t.danger).size(12.5));
+        }
+        ui.add_space(14.0);
+        let ok = !short && !differ;
+        let mut out = Outcome::Keep;
+        let mut go = false;
+        footer(ui, |ui| {
+            let label = if *change { tr("Change") } else { tr("Create") };
+            if ui
+                .add_enabled_ui(ok, |ui| widgets::primary(ui, t, label))
+                .inner
+                .clicked()
+            {
+                go = true;
+            }
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        if go {
+            let cmd = if *change {
+                "vault.changePassword"
+            } else {
+                "vault.create"
+            };
+            let r = self.s.execute(cmd, &json!({"password": input.as_str()}));
+            input.clear();
+            repeat.clear();
+            match r {
+                Ok(_) => {
+                    self.notify(if *change {
+                        tr("Master password changed")
+                    } else {
+                        tr("Password vault created")
+                    });
+                    out = Outcome::Close;
+                }
+                Err(e) => *error = Some(e.0),
+            }
+        }
+        out
+    }
+
     fn site_editor(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
+        let save_label = self.save_label();
         let Dialog::SiteEditor(draft) = d else {
             return Outcome::Close;
         };
@@ -312,7 +466,7 @@ impl App {
                                     .password(true)
                                     .desired_width(f32::INFINITY),
                             );
-                            ui.checkbox(&mut draft.save_password, tr("Save in the system keychain"));
+                            ui.checkbox(&mut draft.save_password, save_label);
                             if !draft.is_new && draft.password.is_empty() {
                                 ui.label(widgets::muted(t, tr("Leave empty to keep the saved password.")).size(11.5));
                             }
@@ -747,6 +901,12 @@ impl App {
         let mut confirm = st.confirm_delete;
         let mut conflict = st.conflict_default;
         let mut lang = self.lang;
+        let mut store: &str = if st.password_store == "vault" {
+            "vault"
+        } else {
+            "keychain"
+        };
+        let mut vault_action: Option<&str> = None;
         egui::Grid::new("settings")
             .num_columns(2)
             .spacing(vec2(18.0, 12.0))
@@ -793,6 +953,44 @@ impl App {
                 ui.label(tr("Hidden files"));
                 ui.checkbox(&mut hidden, tr("show"));
                 ui.end_row();
+                ui.label(tr("Save passwords in"));
+                ui.vertical(|ui| {
+                    widgets::segmented(
+                        ui,
+                        t,
+                        &mut store,
+                        &[("keychain", tr("System keychain")), ("vault", tr("FTPCraft vault"))],
+                    );
+                    if store == "vault" {
+                        let (exists, unlocked) = self
+                            .s
+                            .vault
+                            .as_ref()
+                            .map(|v| (v.exists(), v.unlocked()))
+                            .unwrap_or((false, false));
+                        ui.horizontal(|ui| {
+                            if !exists {
+                                if widgets::secondary(ui, t, tr("Create vault…")).clicked() {
+                                    vault_action = Some("create");
+                                }
+                            } else if unlocked {
+                                ui.label(widgets::muted(t, tr("unlocked")).size(12.0));
+                                if widgets::secondary(ui, t, tr("Lock")).clicked() {
+                                    vault_action = Some("lock");
+                                }
+                                if widgets::secondary(ui, t, tr("Change master password…")).clicked() {
+                                    vault_action = Some("change");
+                                }
+                            } else {
+                                ui.label(widgets::muted(t, tr("locked")).size(12.0));
+                                if widgets::secondary(ui, t, tr("Unlock…")).clicked() {
+                                    vault_action = Some("unlock");
+                                }
+                            }
+                        });
+                    }
+                });
+                ui.end_row();
             });
 
         if lang != self.lang {
@@ -812,6 +1010,34 @@ impl App {
                 "settings.set",
                 json!({"parallel": parallel, "showHidden": hidden, "confirmDelete": confirm, "conflictDefault": conflict_json}),
             );
+        }
+        if store != st.password_store {
+            self.exec("settings.set", json!({ "passwordStore": store }));
+            let exists = self.s.vault.as_ref().is_some_and(|v| v.exists());
+            if store == "vault" && !exists {
+                vault_action = Some("create");
+            }
+        }
+        match vault_action {
+            Some("create") | Some("change") => {
+                self.dialog = Some(Dialog::VaultSetup {
+                    change: vault_action == Some("change"),
+                    input: String::new(),
+                    repeat: String::new(),
+                    error: None,
+                })
+            }
+            Some("unlock") => {
+                self.dialog = Some(Dialog::VaultUnlock {
+                    retry: None,
+                    input: String::new(),
+                    error: None,
+                })
+            }
+            Some("lock") => {
+                self.exec("vault.lock", json!({}));
+            }
+            _ => {}
         }
         ui.add_space(14.0);
         let mut out = Outcome::Keep;

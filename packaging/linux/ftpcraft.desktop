@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=FTPCraft
+GenericName=FTP Client
+Comment=Native FTP, FTPS and SFTP client
+Comment[de]=Nativer FTP-, FTPS- und SFTP-Client
+Exec=ftpcraft
+Icon=ftpcraft
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=ftp;sftp;ftps;upload;server;
+StartupWMClass=ftpcraft

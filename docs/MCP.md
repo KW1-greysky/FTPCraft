@@ -14,7 +14,8 @@ aber nur innerhalb der Grenzen, die du beim Start festlegst.
 | `--remote-root PATH` | Der Agent bleibt auf dem Server unterhalb dieses Ordners (Standard `/`). |
 | `--read-only` | Nur ansehen und herunterladen, keine Änderungen auf dem Server. |
 | `--allow-destructive` | Löschen und Überschreiben erlauben. Ohne die Option wird nie gelöscht oder überschrieben. |
-| `--password-env VAR` | Passwort aus dieser Umgebungsvariable nehmen, falls es nicht im Schlüsselbund liegt. |
+| `--password-env VAR` | Passwort aus dieser Umgebungsvariable nehmen, falls es nicht im Schlüsselbund oder Tresor liegt. |
+| `--vault-password-env VAR` | FTPCraft-Tresor beim Start mit dem Master-Passwort aus dieser Umgebungsvariable entsperren. |
 
 Weitere Regeln:
 - Pfade werden aufgelöst (`..` und Symlinks), bevor sie geprüft werden.

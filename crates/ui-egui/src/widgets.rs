@@ -7,7 +7,7 @@ use crate::theme::Tokens;
 pub fn primary(ui: &mut Ui, t: &Tokens, text: &str) -> Response {
     ui.add(
         Button::new(RichText::new(text).color(t.on_accent).strong())
-            .fill(t.accent)
+            .fill(t.accent_fill)
             .stroke(Stroke::NONE)
             .corner_radius(t.r_small())
             .min_size(vec2(0.0, 30.0)),

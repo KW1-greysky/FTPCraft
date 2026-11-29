@@ -17,6 +17,10 @@ serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 keyring.workspace = true
+argon2.workspace = true
+chacha20poly1305.workspace = true
+zeroize.workspace = true
+getrandom.workspace = true
 
 [dev-dependencies]
 ftpcraft-protocol = { workspace = true, features = ["test-server"] }

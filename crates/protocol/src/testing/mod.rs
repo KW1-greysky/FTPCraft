@@ -45,8 +45,17 @@ pub fn start(root: &Path) -> Option<TestServer> {
     start_on(root, 0)
 }
 
+/// Like [`start`], but every write takes `delay` (to test pausing mid-transfer).
+pub fn start_slow(root: &Path, delay: Duration) -> Option<TestServer> {
+    start_inner(root, 0, delay)
+}
+
 /// Start a server for `root` on `port` of 127.0.0.1 (0 = any free port).
 pub fn start_on(root: &Path, port: u16) -> Option<TestServer> {
+    start_inner(root, port, Duration::ZERO)
+}
+
+fn start_inner(root: &Path, port: u16, delay: Duration) -> Option<TestServer> {
     let key = russh::keys::decode_secret_key(SERVER_KEY, None).ok()?;
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
     let key_type = key.algorithm().to_string();
@@ -65,7 +74,7 @@ pub fn start_on(root: &Path, port: u16) -> Option<TestServer> {
     });
     let root = root.to_path_buf();
     rt.spawn(async move {
-        let mut server = Server { root };
+        let mut server = Server { root, delay };
         let _ = server.run_on_socket(config, &listener).await;
     });
     Some(TestServer {
@@ -86,6 +95,7 @@ fn allowed_keys() -> Vec<russh::keys::PublicKey> {
 #[derive(Clone)]
 struct Server {
     root: PathBuf,
+    delay: Duration,
 }
 
 impl russh::server::Server for Server {
@@ -93,6 +103,7 @@ impl russh::server::Server for Server {
 
     fn new_client(&mut self, _: Option<SocketAddr>) -> Ssh {
         Ssh {
+            delay: self.delay,
             root: self.root.clone(),
             channels: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -100,6 +111,7 @@ impl russh::server::Server for Server {
 }
 
 struct Ssh {
+    delay: Duration,
     root: PathBuf,
     channels: Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
 }
@@ -146,6 +158,7 @@ impl russh::server::Handler for Ssh {
                     dirs: HashMap::new(),
                     files: HashMap::new(),
                     next: 0,
+                    delay: self.delay,
                 };
                 russh_sftp::server::run(channel.into_stream(), handler).await;
             }
@@ -161,6 +174,7 @@ struct Sftp {
     dirs: HashMap<String, (PathBuf, bool)>,
     files: HashMap<String, std::fs::File>,
     next: u64,
+    delay: Duration,
 }
 
 fn ok(id: u32) -> Status {
@@ -271,6 +285,9 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
         use std::io::{Seek, SeekFrom, Write};
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
         let f = self
             .files
             .get_mut(String::from_utf8_lossy(handle.as_bytes()).as_ref())

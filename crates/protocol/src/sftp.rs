@@ -96,6 +96,7 @@ fn entry(name: String, attrs: &FileAttributes, link_to_dir: bool) -> Entry {
         modified: attrs.mtime.and_then(|t| DateTime::from_timestamp(i64::from(t), 0)),
         mode: attrs.permissions.map(|p| p & 0o7777),
         link_to_dir,
+        hidden: false,
     }
 }
 

@@ -42,6 +42,8 @@ pub struct Tokens {
     pub text: Color32,
     pub text_muted: Color32,
     pub accent: Color32,
+    /// Fill of primary buttons: dark enough for white text (WCAG 4.5:1).
+    pub accent_fill: Color32,
     pub accent_soft: Color32,
     pub on_accent: Color32,
     pub success: Color32,
@@ -74,6 +76,7 @@ impl Tokens {
             text: Color32::from_rgb(0xe6, 0xe8, 0xec),
             text_muted: Color32::from_rgb(0x9a, 0xa1, 0xad),
             accent: Color32::from_rgb(0x4c, 0x8d, 0xff),
+            accent_fill: Color32::from_rgb(0x2d, 0x6f, 0xe8),
             accent_soft: Color32::from_rgba_unmultiplied(0x4c, 0x8d, 0xff, 40),
             on_accent: Color32::WHITE,
             success: Color32::from_rgb(0x3f, 0xb9, 0x7a),
@@ -99,6 +102,7 @@ impl Tokens {
             text: Color32::from_rgb(0x1d, 0x21, 0x29),
             text_muted: Color32::from_rgb(0x5b, 0x63, 0x70),
             accent: Color32::from_rgb(0x25, 0x63, 0xeb),
+            accent_fill: Color32::from_rgb(0x25, 0x63, 0xeb),
             accent_soft: Color32::from_rgba_unmultiplied(0x25, 0x63, 0xeb, 28),
             on_accent: Color32::WHITE,
             success: Color32::from_rgb(0x15, 0x80, 0x4f),
@@ -230,4 +234,45 @@ pub fn install(ctx: &egui::Context, mode: ThemeMode) {
             .insert(TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace));
     });
     ctx.set_theme(mode.preference());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG relative luminance.
+    fn lum(c: Color32) -> f64 {
+        let ch = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    }
+
+    fn ratio(a: Color32, b: Color32) -> f64 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn text_and_controls_meet_wcag_contrast_in_both_themes() {
+        for t in [Tokens::light(), Tokens::dark()] {
+            for bg in [t.surface, t.surface_alt, t.bg] {
+                assert!(ratio(t.text, bg) >= 4.5, "text on {bg:?} (dark={})", t.dark);
+                assert!(ratio(t.text_muted, bg) >= 4.5, "muted text on {bg:?} (dark={})", t.dark);
+            }
+            for c in [t.accent, t.success, t.warning, t.danger] {
+                assert!(ratio(c, t.surface) >= 3.0, "{c:?} on surface (dark={})", t.dark);
+            }
+            assert!(
+                ratio(t.on_accent, t.accent_fill) >= 4.5,
+                "button text (dark={})",
+                t.dark
+            );
+        }
+    }
 }

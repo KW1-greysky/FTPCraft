@@ -177,6 +177,9 @@ fn exec(s: &mut Session, id: &str, p: Json) -> R {
             Event::HostKeyUnknown { fingerprint, .. } => Some(format!(
                 "server identity {fingerprint} is not trusted yet: connect once in the FTPCraft app and confirm it"
             )),
+            Event::VaultLocked { .. } => {
+                Some("the FTPCraft password vault is locked: start with --vault-password-env".into())
+            }
             Event::Notice { .. } => None,
         })
         .collect();

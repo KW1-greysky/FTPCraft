@@ -2,6 +2,8 @@
 //! through an engine command, so the CLI and MCP can do the same things.
 
 pub mod app;
+pub mod app_icon;
+pub mod control;
 mod dialogs;
 pub mod icons;
 pub mod theme;
@@ -30,10 +32,13 @@ pub struct Options {
     pub screenshot: Option<PathBuf>,
     /// Use the operating system's window frame instead of FTPCraft's own title bar.
     pub native_frame: bool,
+    /// Listen for control requests on this loopback port.
+    pub control: Option<u16>,
 }
 
 pub struct FtpCraftApp {
     app: App,
+    control: Option<control::Control>,
     shot: Option<Shot>,
     frame: u64,
 }
@@ -66,13 +71,102 @@ impl FtpCraftApp {
             requested: false,
             done: Arc::new(AtomicBool::new(false)),
         });
-        Self { app, shot, frame: 0 }
+        let control = opts.control.and_then(|port| {
+            let ctx = cc.egui_ctx.clone();
+            let token = std::env::var("FTPCRAFT_CONTROL_TOKEN").ok();
+            match control::start(port, token, move || ctx.request_repaint()) {
+                Ok(c) => {
+                    match &c.token_file {
+                        Some(f) => eprintln!("control: 127.0.0.1:{} (token in {})", c.port, f.display()),
+                        None => eprintln!("control: 127.0.0.1:{} (token from FTPCRAFT_CONTROL_TOKEN)", c.port),
+                    }
+                    Some(c)
+                }
+                Err(e) => {
+                    eprintln!("control: {e}");
+                    None
+                }
+            }
+        });
+        Self {
+            app,
+            control,
+            shot,
+            frame: 0,
+        }
+    }
+}
+
+impl FtpCraftApp {
+    /// Answer control requests between frames.
+    fn handle_control(&mut self, ctx: &egui::Context) {
+        let Some(c) = &self.control else { return };
+        while let Ok(req) = c.requests.try_recv() {
+            let app = &mut self.app;
+            let answer = match req.method.as_str() {
+                "commands" => {
+                    let engine: Vec<_> = ftpcraft_engine::COMMANDS.iter().map(|c| c.info(&app.s)).collect();
+                    let ui: Vec<_> = app::UI_COMMANDS
+                        .iter()
+                        .map(|c| serde_json::json!({"id": c.id, "label": c.label}))
+                        .collect();
+                    serde_json::json!({"engine": engine, "ui": ui})
+                }
+                "engine.execute" => {
+                    let id = req.params["command"].as_str().unwrap_or_default().to_string();
+                    let params = req
+                        .params
+                        .get("params")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!({}));
+                    match app.s.execute(&id, &params) {
+                        Ok(v) => v,
+                        Err(e) => serde_json::json!({"error": e.0}),
+                    }
+                }
+                "ui.run" => {
+                    let id = req.params["id"].as_str().unwrap_or_default().to_string();
+                    if app::command_meta(&id).is_some() {
+                        app.run(&id);
+                        serde_json::json!({})
+                    } else {
+                        serde_json::json!({"error": format!("unknown command: {id}")})
+                    }
+                }
+                "ui.state" => app.state_json(),
+                "ui.screenshot" => {
+                    let Some(path) = req.params["path"].as_str().map(PathBuf::from) else {
+                        let _ = req.reply.send(serde_json::json!({"error": "missing parameter: path"}));
+                        continue;
+                    };
+                    let reply = req.reply.clone();
+                    ctx.request_screenshot(move |img| {
+                        let [w, h] = img.size;
+                        let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                        let r = match image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                            Some(buf) => match buf.save(&path) {
+                                Ok(()) => serde_json::json!({"path": path, "width": w, "height": h}),
+                                Err(e) => serde_json::json!({"error": e.to_string()}),
+                            },
+                            None => serde_json::json!({"error": "invalid image"}),
+                        };
+                        let _ = reply.send(r);
+                    });
+                    ctx.request_repaint();
+                    continue;
+                }
+                other => serde_json::json!({"error": format!("unknown method: {other}")}),
+            };
+            let _ = req.reply.send(answer);
+            ctx.request_repaint();
+        }
     }
 }
 
 impl eframe::App for FtpCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame += 1;
+        self.handle_control(ui.ctx());
         self.app.show(ui);
 
         if let Some(shot) = &mut self.shot {

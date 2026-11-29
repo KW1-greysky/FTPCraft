@@ -46,6 +46,19 @@ pub enum Dialog {
         input: String,
         save: bool,
     },
+    /// Unlock the password vault, then run `retry` again (if any).
+    VaultUnlock {
+        retry: Option<(String, Json)>,
+        input: String,
+        error: Option<String>,
+    },
+    /// Create the vault (`change: false`) or set a new master password (`change: true`).
+    VaultSetup {
+        change: bool,
+        input: String,
+        repeat: String,
+        error: Option<String>,
+    },
     SiteEditor(SiteDraft),
     DeleteSite {
         id: u32,
@@ -399,6 +412,15 @@ impl App {
                         save: false,
                     });
                 }
+                Event::VaultLocked { command, params } => {
+                    if !matches!(self.dialog, Some(Dialog::VaultUnlock { .. })) {
+                        self.dialog = Some(Dialog::VaultUnlock {
+                            retry: command.map(|c| (c, params)),
+                            input: String::new(),
+                            error: None,
+                        });
+                    }
+                }
                 Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
                 Event::Notice { message } => self.notify(message),
             }
@@ -533,6 +555,34 @@ impl App {
         }
     }
 
+    /// What the window shows right now (for the control channel).
+    pub fn state_json(&self) -> Json {
+        let dialog = self.dialog.as_ref().map(|d| match d {
+            Dialog::HostKey { .. } => "hostKey",
+            Dialog::Password { .. } => "password",
+            Dialog::VaultUnlock { .. } => "vaultUnlock",
+            Dialog::VaultSetup { .. } => "vaultSetup",
+            Dialog::SiteEditor(_) => "siteEditor",
+            Dialog::DeleteSite { .. } => "deleteSite",
+            Dialog::Conflict { .. } => "conflict",
+            Dialog::Delete { .. } => "delete",
+            Dialog::Rename { .. } => "rename",
+            Dialog::NewFolder { .. } => "newFolder",
+            Dialog::Permissions { .. } => "permissions",
+            Dialog::Settings => "settings",
+            Dialog::About => "about",
+        });
+        let mut state = self.s.execute_readonly_state();
+        if let Some(o) = state.as_object_mut() {
+            o.insert("dialog".into(), json!(dialog));
+            o.insert("palette".into(), json!(self.palette.is_some()));
+            o.insert("notice".into(), json!(self.notice.as_ref().map(|n| n.0.clone())));
+            o.insert("focus".into(), json!(self.s.focus));
+            o.insert("ui".into(), self.prefs());
+        }
+        state
+    }
+
     /// Put the demo into a named state for screenshots.
     pub fn apply_scene(&mut self, scene: &str) {
         ftpcraft_engine::demo::scene(&mut self.s, scene);
@@ -565,6 +615,12 @@ impl App {
                 self.run("file.chmod");
             }
             "log" => self.tab = BottomTab::Log,
+            "vault" => {
+                self.dialog = Some(Dialog::VaultSetup { change: false, input: String::new(), repeat: String::new(), error: None })
+            }
+            "unlock" => {
+                self.dialog = Some(Dialog::VaultUnlock { retry: None, input: String::new(), error: Some(tr("Wrong master password").into()) })
+            }
             "password" => {
                 self.dialog = Some(Dialog::Password {
                     retry: ("site.connect".into(), json!({"id": 3})),

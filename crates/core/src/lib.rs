@@ -129,6 +129,9 @@ pub struct Entry {
     pub mode: Option<u32>,
     /// For symlinks: whether the target is a folder (so it can be opened like one).
     pub link_to_dir: bool,
+    /// Marked hidden by the file system (Windows attribute); dot-names count as hidden anyway.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 impl Entry {
@@ -137,7 +140,7 @@ impl Entry {
     }
 
     pub fn is_hidden(&self) -> bool {
-        self.name.starts_with('.')
+        self.hidden || self.name.starts_with('.')
     }
 }
 
