@@ -88,8 +88,16 @@ pub enum Dialog {
     Permissions {
         side: Side,
         name: String,
+        /// rwx for owner, group, others.
         bits: [bool; 9],
+        /// setuid, setgid, sticky (kept as they were, editable via the number).
+        special: u32,
+        /// The numeric value as typed; follows the checkboxes and vice versa.
+        text: String,
         is_dir: bool,
+        recursive: bool,
+        /// "all", "files" or "dirs" (for `recursive`).
+        apply: &'static str,
         error: Option<String>,
     },
     Settings,
@@ -529,16 +537,17 @@ impl App {
                 if let Some(name) = selection.first() {
                     let entry = self.s.pane(side).listing.iter().find(|e| &e.name == name).cloned();
                     let mode = entry.as_ref().and_then(|e| e.mode).unwrap_or(0o644);
-                    let mut bits = [false; 9];
-                    for (i, b) in bits.iter_mut().enumerate() {
-                        *b = mode & (1 << (8 - i)) != 0;
-                    }
-                    let is_dir = entry.is_some_and(|e| e.is_dir());
+                    // Only real folders: recursion never follows symbolic links.
+                    let is_dir = entry.is_some_and(|e| e.kind == ftpcraft_core::EntryKind::Dir);
                     self.dialog = Some(Dialog::Permissions {
                         side,
                         name: name.clone(),
-                        bits,
+                        bits: crate::dialogs::mode_bits(mode),
+                        special: mode & 0o7000,
+                        text: crate::dialogs::mode_text(mode),
                         is_dir,
+                        recursive: false,
+                        apply: "all",
                         error: None,
                     });
                 }
@@ -625,6 +634,9 @@ impl App {
             "permissions" => {
                 self.exec("pane.select", json!({"side": "remote", "names": ["cgi-bin"]}));
                 self.run("file.chmod");
+                if let Some(Dialog::Permissions { recursive, .. }) = &mut self.dialog {
+                    *recursive = true;
+                }
             }
             "log" => self.tab = BottomTab::Log,
             "vault" => {

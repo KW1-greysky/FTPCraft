@@ -106,6 +106,83 @@ fn command_ids_are_unique() {
 
 // ---- real SFTP against the in-process test server ----------------------------------------
 
+mod chmod_tree {
+    use ftpcraft_core::{EntryKind, VPath};
+    use ftpcraft_vfs::{MemNode, MemoryFs, Vfs};
+
+    use crate::remote::{CHMOD_MAX_DEPTH, ChmodScope, OpOut, chmod_tree};
+
+    fn tree() -> MemoryFs {
+        let mut link = MemNode::file("link", 0, None);
+        link.entry.kind = EntryKind::Symlink;
+        link.entry.mode = Some(0o777);
+        let site = MemNode::dir(
+            "site",
+            None,
+            vec![
+                MemNode::file("index.html", 1, None),
+                MemNode::dir("css", None, vec![MemNode::file("a.css", 1, None)]),
+                link,
+            ],
+        );
+        MemoryFs::new("t", VPath::root(), vec![site])
+    }
+
+    fn modes(fs: &mut MemoryFs, dir: &str) -> Vec<(String, Option<u32>)> {
+        let Ok(p) = VPath::parse(dir) else { return vec![] };
+        let mut v: Vec<_> = fs
+            .list(&p)
+            .map(|l| l.entries.into_iter().map(|e| (e.name, e.mode)).collect())
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn only_files_leaves_folders_alone() {
+        let mut fs = tree();
+        let r = chmod_tree(&mut fs, &VPath::root(), "site", 0o600, ChmodScope::Files);
+        assert!(matches!(r, Ok(OpOut::Changed { changed: 2, failed: 0, skipped: 1, .. })), "{r:?}");
+        assert_eq!(modes(&mut fs, "/"), vec![("site".into(), Some(0o755))]);
+        assert_eq!(
+            modes(&mut fs, "/site"),
+            vec![
+                ("css".into(), Some(0o755)),
+                ("index.html".into(), Some(0o600)),
+                ("link".into(), Some(0o777)),
+            ]
+        );
+        assert_eq!(modes(&mut fs, "/site/css"), vec![("a.css".into(), Some(0o600))]);
+    }
+
+    #[test]
+    fn only_folders_and_all() {
+        let mut fs = tree();
+        let r = chmod_tree(&mut fs, &VPath::root(), "site", 0o750, ChmodScope::Dirs);
+        assert!(matches!(r, Ok(OpOut::Changed { changed: 2, .. })), "{r:?}");
+        assert_eq!(modes(&mut fs, "/"), vec![("site".into(), Some(0o750))]);
+        assert_eq!(modes(&mut fs, "/site/css"), vec![("a.css".into(), Some(0o644))]);
+
+        let r = chmod_tree(&mut fs, &VPath::root(), "site", 0o700, ChmodScope::All);
+        assert!(matches!(r, Ok(OpOut::Changed { changed: 4, .. })), "{r:?}");
+        assert_eq!(modes(&mut fs, "/site/css"), vec![("a.css".into(), Some(0o700))]);
+    }
+
+    #[test]
+    fn deep_trees_stop_at_the_limit() {
+        let mut node = MemNode::dir("d", None, vec![]);
+        for _ in 0..CHMOD_MAX_DEPTH + 5 {
+            node = MemNode::dir("d", None, vec![node]);
+        }
+        let mut fs = MemoryFs::new("t", VPath::root(), vec![node]);
+        let r = chmod_tree(&mut fs, &VPath::root(), "d", 0o700, ChmodScope::All);
+        assert!(
+            matches!(r, Ok(OpOut::Changed { changed: CHMOD_MAX_DEPTH, failed: 1, .. })),
+            "{r:?}"
+        );
+    }
+}
+
 mod sftp {
     use std::time::Duration;
 
@@ -242,6 +319,67 @@ mod sftp {
         wait(&mut s);
         assert!(s.remote.path.is_root(), "failed navigation must keep the folder");
         assert!(s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_chmod_on_the_server() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.permissions().mode() & 0o777).unwrap_or(0);
+        let Ok(dir) = tempfile::tempdir() else { return };
+        let root = dir.path();
+        let _ = std::fs::create_dir_all(root.join("site/css"));
+        let _ = std::fs::write(root.join("site/index.html"), b"x");
+        let _ = std::fs::write(root.join("site/css/a.css"), b"x");
+        let Some(srv) = testing::start(root) else { return };
+        let mut s = real();
+        let _ = s
+            .known_hosts
+            .trust("127.0.0.1", srv.port, &srv.key_type, &srv.fingerprint);
+        let _ = s.execute(
+            "site.quickConnect",
+            &quick(srv.port, json!({"password": testing::PASSWORD})),
+        );
+        wait(&mut s);
+        assert!(s.is_online());
+
+        // Files only.
+        let r = s.execute(
+            "file.chmod",
+            &json!({"side": "remote", "name": "site", "mode": "600", "recursive": true, "apply": "files"}),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        wait(&mut s);
+        assert_eq!(mode(&root.join("site/index.html")), 0o600);
+        assert_eq!(mode(&root.join("site/css/a.css")), 0o600);
+        assert_eq!(mode(&root.join("site/css")), 0o755);
+
+        // Everything, with a mode that would lock us out of the folders if they were changed
+        // first: folders are changed after their contents, so nothing is missed.
+        let _ = s.take_events();
+        let _ = s.execute(
+            "file.chmod",
+            &json!({"side": "remote", "name": "site", "mode": "640", "recursive": true}),
+        );
+        wait(&mut s);
+        let events = s.take_events();
+        assert!(!events.iter().any(|e| matches!(e, Event::Error { .. })), "{events:?}");
+        assert_eq!(mode(&root.join("site")), 0o640);
+        for p in ["site", "site/css"] {
+            let _ = std::fs::set_permissions(root.join(p), std::fs::Permissions::from_mode(0o755));
+        }
+        assert_eq!(mode(&root.join("site/css")), 0o755, "reset above");
+        assert_eq!(mode(&root.join("site/css/a.css")), 0o640);
+        assert_eq!(mode(&root.join("site/index.html")), 0o640);
+
+        // Bad parameters are refused before anything is sent.
+        for bad in [json!({"recursive": "yes"}), json!({"recursive": true, "apply": "some"})] {
+            let mut p = json!({"side": "remote", "name": "site", "mode": "644"});
+            if let (Some(o), Some(b)) = (p.as_object_mut(), bad.as_object()) {
+                o.extend(b.clone());
+            }
+            assert!(s.execute("file.chmod", &p).is_err());
+        }
     }
 
     /// Real local disk on the left, test server on the right.

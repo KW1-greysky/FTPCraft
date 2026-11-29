@@ -135,8 +135,14 @@ pub fn definitions(p: &crate::Policy) -> Vec<Json> {
             tool(
                 "chmod_remote",
                 "Change permissions",
-                "Set Unix permissions on the server.",
-                json!({"path": s("File or folder"), "mode": s("Octal, e.g. 644 or 755")}),
+                "Set Unix permissions on the server. With recursive=true on a folder, also everything inside it \
+                 (symbolic links are skipped, never followed).",
+                json!({
+                    "path": s("File or folder"),
+                    "mode": s("Octal, e.g. 644 or 755"),
+                    "recursive": b("Also change everything inside the folder"),
+                    "apply": {"type": "string", "enum": ["all", "files", "dirs"], "description": "With recursive: which entries to change (default all)"},
+                }),
                 &["path", "mode"],
                 false,
                 false,
@@ -415,10 +421,22 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             need_online(s)?;
             let path = p.remote(arg(a, "path")?).map_err(|d| d.0)?;
             let mode = arg(a, "mode")?;
+            let recursive = a["recursive"].as_bool() == Some(true);
+            let apply = a["apply"].as_str().unwrap_or("all");
             let (parent, name) = split(&path)?;
             remote_cd(s, &parent)?;
-            exec(s, "file.chmod", json!({"side": "remote", "name": name, "mode": mode}))?;
-            Ok(json!({"path": path.to_string(), "mode": mode}))
+            if recursive && !s.remote.listing.iter().any(|e| e.name == name && e.kind == EntryKind::Dir) {
+                return Err(format!("recursive needs a folder (symbolic links are not followed): {path}"));
+            }
+            exec(
+                s,
+                "file.chmod",
+                json!({"side": "remote", "name": name, "mode": mode, "recursive": recursive, "apply": apply}),
+            )?;
+            if s.busy() {
+                return Err("the permission change is still running on the server; check the result later".into());
+            }
+            Ok(json!({"path": path.to_string(), "mode": mode, "recursive": recursive, "apply": recursive.then_some(apply)}))
         }
         "delete_remote" => {
             need_online(s)?;

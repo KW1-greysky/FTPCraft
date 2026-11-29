@@ -15,10 +15,6 @@ pub static TABLE: &[(&str, &str)] = &[
         "Apply to the other {count} conflicts",
         "Für die übrigen {count} Konflikte übernehmen",
     ),
-    (
-        "Applying to subfolders comes with milestone M4.",
-        "Rechte auf Unterordner anwenden kommt mit Meilenstein M4.",
-    ),
     ("Ask", "Fragen"),
     ("Ask every time", "Jedes Mal fragen"),
     ("Back", "Zurück"),
@@ -395,9 +391,30 @@ pub static TABLE: &[(&str, &str)] = &[
         "Already on the server, skipped: {names}",
         "Schon auf dem Server, übersprungen: {names}",
     ),
+    // Recursive permissions
+    ("Also apply to everything inside", "Auch auf alles darin anwenden"),
+    ("All files and folders", "Alle Dateien und Ordner"),
+    ("Only files", "Nur Dateien"),
+    ("Only folders", "Nur Ordner"),
+    ("Symbolic links are skipped.", "Symbolische Links werden übersprungen."),
+    ("e.g. 755 or 644", "z. B. 755 oder 644"),
+    ("Enter 3 or 4 digits from 0 to 7.", "3 oder 4 Ziffern von 0 bis 7 eingeben."),
+    ("{count} changed", "{count} geändert"),
+    ("{count} links skipped", "{count} Links übersprungen"),
     (
-        "Applying to subfolders is not supported yet.",
-        "Auf Unterordner anwenden wird noch nicht unterstützt.",
+        "{count} could not be changed, e.g. {error}",
+        "{count} konnten nicht geändert werden, z. B. {error}",
+    ),
+    ("Stopped after {count} entries", "Nach {count} Einträgen abgebrochen"),
+    ("folders nested too deeply", "Ordner zu tief verschachtelt"),
+    (
+        "too many entries, only part was changed",
+        "zu viele Einträge, nur ein Teil wurde geändert",
+    ),
+    ("recursive must be true or false", "recursive muss true oder false sein"),
+    (
+        "apply must be \"all\", \"files\" or \"dirs\"",
+        "apply muss \"all\", \"files\" oder \"dirs\" sein",
     ),
     (
         "Could not save the server list: {detail}",

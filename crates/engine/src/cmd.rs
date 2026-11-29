@@ -7,7 +7,7 @@ use ftpcraft_protocol::{Auth, ConnectSpec};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 
-use crate::remote::{Op, Worker};
+use crate::remote::{ChmodScope, Op, Worker};
 use crate::{
     After, ConflictChoice, Conn, ConnectCtx, Direction, EngineError, Event, Hist, LogKind, Result, Session, Side,
     SortCol, TState, Transfer, demo, err,
@@ -617,12 +617,33 @@ fn file_chmod(s: &mut Session, p: &Json) -> Result<Json> {
     }
     .filter(|m| *m <= 0o7777)
     .ok_or_else(|| crate::EngineError(tr("mode must be octal, e.g. \"755\"").into()))?;
-    let dir = s.pane(side).path.clone();
-    let after = After {
-        logs: vec![format!("SITE CHMOD {mode:o} {name}")],
-        select: Some(name.clone()),
+    let recursive = match p.get("recursive") {
+        None | Some(Json::Null) => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| crate::EngineError(tr("recursive must be true or false").into()))?,
     };
-    s.fs_op(side, Op::Chmod(dir, name, mode), after)
+    let scope = match p.get("apply").and_then(Json::as_str) {
+        None => ChmodScope::All,
+        Some(a) => ChmodScope::parse(a)
+            .ok_or_else(|| crate::EngineError(tr("apply must be \"all\", \"files\" or \"dirs\"").into()))?,
+    };
+    let dir = s.pane(side).path.clone();
+    let op = if recursive {
+        Op::ChmodTree(dir, name.clone(), mode, scope)
+    } else {
+        Op::Chmod(dir, name.clone(), mode)
+    };
+    let log = if recursive {
+        format!("SITE CHMOD {mode:o} {name} (recursive)")
+    } else {
+        format!("SITE CHMOD {mode:o} {name}")
+    };
+    let after = After {
+        logs: vec![log],
+        select: Some(name),
+    };
+    s.fs_op(side, op, after)
 }
 
 // ---- transfers -----------------------------------------------------------------------------
@@ -1264,7 +1285,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "file.chmod",
         "Change permissions",
         None,
-        "{side?, name, mode}",
+        "{side?, name, mode, recursive?, apply?: all|files|dirs}",
         false,
         always,
         file_chmod

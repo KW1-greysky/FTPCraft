@@ -655,6 +655,38 @@ impl Session {
                 }
                 (json!({"deleted": deleted, "failed": errors.len()}), None)
             }
+            OpOut::Changed {
+                changed,
+                failed,
+                skipped,
+                errors,
+            } => {
+                for e in &errors {
+                    self.log(LogKind::Error, e.clone());
+                }
+                let mut message = trf("{count} changed", &[("count", &changed.to_string())]);
+                if skipped > 0 {
+                    message.push_str(" · ");
+                    message.push_str(&trf(
+                        "{count} links skipped",
+                        &[("count", &skipped.to_string())],
+                    ));
+                }
+                self.events.push(Event::Notice { message });
+                if failed > 0 {
+                    let first = errors.first().cloned().unwrap_or_default();
+                    self.events.push(Event::Error {
+                        message: trf(
+                            "{count} could not be changed, e.g. {error}",
+                            &[("count", &failed.to_string()), ("error", &first)],
+                        ),
+                    });
+                }
+                (
+                    json!({"changed": changed, "failed": failed, "skipped": skipped}),
+                    after.select,
+                )
+            }
             _ => (json!({}), after.select),
         }
     }

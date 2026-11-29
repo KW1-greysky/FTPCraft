@@ -1,5 +1,14 @@
 # Changelog
 
+## Unveröffentlicht (nach 0.1.0)
+
+- **Rechte:**
+  - Rechte rekursiv setzen: Ordner samt Inhalt, wahlweise alle Einträge, nur Dateien oder nur Ordner
+  - Symbolische Links werden übersprungen
+  - Grenzen: 64 Ebenen, 100 000 Einträge
+- **Zahlenwert:** Der Zahlenwert (z. B. `755`) lässt sich direkt eintippen und bleibt mit den Kästchen abgeglichen; setuid/setgid/sticky bleiben erhalten (4 Ziffern).
+- **CLI/MCP:** `file.chmod` und `chmod_remote` kennen `recursive` und `apply`.
+
 ## 0.1.0 (unveröffentlicht)
 
 Erste vollständige Version (MVP).
