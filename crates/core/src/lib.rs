@@ -247,7 +247,7 @@ impl Site {
             user: String::new(),
             auth: AuthKind::Password,
             key_file: String::new(),
-            remote_dir: "/".into(),
+            remote_dir: String::new(),
             local_dir: String::new(),
             host_key_known: false,
         }

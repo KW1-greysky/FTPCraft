@@ -12,6 +12,7 @@ license = "MIT OR Apache-2.0"
 ftpcraft-core = { path = "crates/core" }     # L0
 ftpcraft-i18n = { path = "crates/i18n" }     # L0
 ftpcraft-vfs = { path = "crates/vfs" }       # L1
+ftpcraft-protocol = { path = "crates/protocol" } # L1
 ftpcraft-engine = { path = "crates/engine" } # L2
 ftpcraft-ui-egui = { path = "crates/ui-egui" } # L3
 # external
@@ -22,6 +23,14 @@ egui = "0.37"
 eframe = { version = "0.37", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile = "3"
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+russh-sftp = "4"
+suppaftp = { version = "13", default-features = false, features = ["rustls-ring", "deprecated"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+sha2 = "0.10"
+keyring = "4"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

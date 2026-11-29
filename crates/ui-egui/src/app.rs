@@ -2,7 +2,7 @@
 //! [`App::exec`] (engine commands); this file adds UI-only commands, menus and dialogs.
 
 use ftpcraft_core::{Protocol, Site};
-use ftpcraft_engine::{ConflictChoice, Session, Side};
+use ftpcraft_engine::{ConflictChoice, Event, Session, Side};
 use ftpcraft_i18n::{Lang, tr};
 use serde_json::{Value as Json, json};
 
@@ -20,6 +20,8 @@ pub enum BottomTab {
 pub struct SiteDraft {
     pub site: Site,
     pub password: String,
+    /// Put the password into the system keychain.
+    pub save_password: bool,
     pub is_new: bool,
     pub error: Option<String>,
 }
@@ -33,6 +35,16 @@ pub enum Dialog {
         port: u16,
         key_type: String,
         fingerprint: String,
+    },
+    /// Ask for a password or key passphrase, then run `retry` again with `password` set.
+    Password {
+        retry: (String, Json),
+        host: String,
+        user: String,
+        failed: bool,
+        passphrase: bool,
+        input: String,
+        save: bool,
     },
     SiteEditor(SiteDraft),
     DeleteSite {
@@ -221,6 +233,8 @@ pub struct App {
     pub qc_width: f32,
     /// Text to put on the clipboard this frame.
     pub clipboard: Option<String>,
+    /// Last saved GUI preferences, to save only on change.
+    pub saved_prefs: Json,
 }
 
 impl App {
@@ -249,6 +263,61 @@ impl App {
             custom_frame: true,
             qc_width: 0.0,
             clipboard: None,
+            saved_prefs: Json::Null,
+        }
+    }
+
+    fn prefs(&self) -> Json {
+        let theme = match self.theme {
+            ThemeMode::System => "system",
+            ThemeMode::Light => "light",
+            ThemeMode::Dark => "dark",
+        };
+        let lang = match self.lang {
+            Lang::De => "de",
+            Lang::En => "en",
+        };
+        json!({"theme": theme, "lang": lang, "sidebarOpen": self.sidebar_open, "queueOpen": self.queue_open})
+    }
+
+    /// Take theme, language and panel visibility from the saved settings.
+    /// Command-line options (`theme`, `lang` when given) win.
+    pub fn load_prefs(&mut self, theme_forced: bool, lang_forced: bool) {
+        let ui = self.s.settings.ui.clone();
+        if !theme_forced {
+            match ui["theme"].as_str() {
+                Some("light") => self.theme = ThemeMode::Light,
+                Some("dark") => self.theme = ThemeMode::Dark,
+                Some("system") => self.theme = ThemeMode::System,
+                _ => {}
+            }
+        }
+        if !lang_forced {
+            match ui["lang"].as_str() {
+                Some("de") => self.lang = Lang::De,
+                Some("en") => self.lang = Lang::En,
+                _ => {}
+            }
+            ftpcraft_i18n::set_lang(self.lang);
+        }
+        if let Some(b) = ui["sidebarOpen"].as_bool() {
+            self.sidebar_open = b;
+        }
+        if let Some(b) = ui["queueOpen"].as_bool() {
+            self.queue_open = b;
+        }
+        self.saved_prefs = self.prefs();
+    }
+
+    /// Save GUI preferences when they changed (not in demo mode).
+    pub fn save_ui_prefs(&mut self) {
+        if self.s.demo {
+            return;
+        }
+        let now = self.prefs();
+        if now != self.saved_prefs {
+            self.saved_prefs = now.clone();
+            let _ = self.s.execute("settings.set", &json!({ "ui": now }));
         }
     }
 
@@ -272,15 +341,7 @@ impl App {
     }
 
     fn follow_up(&mut self, id: &str, params: &Json, v: &Json) {
-        if v.get("status").and_then(Json::as_str) == Some("hostKeyUnknown") {
-            self.dialog = Some(Dialog::HostKey {
-                retry: (id.to_string(), params.clone()),
-                host: v["host"].as_str().unwrap_or_default().to_string(),
-                port: v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(22),
-                key_type: v["keyType"].as_str().unwrap_or_default().to_string(),
-                fingerprint: v["fingerprint"].as_str().unwrap_or_default().to_string(),
-            });
-        }
+        let _ = (id, params);
         if let Some(c) = v.get("conflicts").and_then(Json::as_array)
             && !c.is_empty()
         {
@@ -296,6 +357,51 @@ impl App {
         if v.get("queued").and_then(Json::as_u64).is_some_and(|n| n > 0) {
             self.tab = BottomTab::Queue;
             self.queue_open = true;
+        }
+    }
+
+    /// React to what the engine reported (also from background work): open dialogs,
+    /// show errors and notices.
+    pub fn handle_events(&mut self) {
+        for e in self.s.take_events() {
+            match e {
+                Event::HostKeyUnknown {
+                    command,
+                    params,
+                    host,
+                    port,
+                    key_type,
+                    fingerprint,
+                } => {
+                    self.dialog = Some(Dialog::HostKey {
+                        retry: (command, params),
+                        host,
+                        port,
+                        key_type,
+                        fingerprint,
+                    });
+                }
+                Event::PasswordRequired {
+                    command,
+                    params,
+                    host,
+                    user,
+                    failed,
+                    passphrase,
+                } => {
+                    self.dialog = Some(Dialog::Password {
+                        retry: (command, params),
+                        host,
+                        user,
+                        failed,
+                        passphrase,
+                        input: String::new(),
+                        save: false,
+                    });
+                }
+                Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
+                Event::Notice { message } => self.notify(message),
+            }
         }
     }
 
@@ -323,6 +429,7 @@ impl App {
                 self.dialog = Some(Dialog::SiteEditor(SiteDraft {
                     site,
                     password: String::new(),
+                    save_password: true,
                     is_new: true,
                     error: None,
                 }));
@@ -332,6 +439,7 @@ impl App {
                     self.dialog = Some(Dialog::SiteEditor(SiteDraft {
                         site,
                         password: String::new(),
+                        save_password: true,
                         is_new: false,
                         error: None,
                     }))
@@ -457,6 +565,26 @@ impl App {
                 self.run("file.chmod");
             }
             "log" => self.tab = BottomTab::Log,
+            "password" => {
+                self.dialog = Some(Dialog::Password {
+                    retry: ("site.connect".into(), json!({"id": 3})),
+                    host: "ftp.example.net".into(),
+                    user: "web42".into(),
+                    failed: true,
+                    passphrase: false,
+                    input: String::new(),
+                    save: true,
+                })
+            }
+            "cert" => {
+                self.dialog = Some(Dialog::HostKey {
+                    retry: ("site.connect".into(), json!({"id": 3})),
+                    host: "ftp.example.net".into(),
+                    port: 21,
+                    key_type: "x509 (self-signed)".into(),
+                    fingerprint: "SHA256:3A:91:0C:7F:22:B4:5E:19:AA:40:6D:E2:08:CF:71:93:5B:12:C8:E0:47:9D:31:6A:BE:05:F3:28:84:7C:D1:66".into(),
+                })
+            }
             _ => {}
         }
     }

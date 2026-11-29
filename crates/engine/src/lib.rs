@@ -13,14 +13,19 @@
 
 pub mod cmd;
 pub mod demo;
+pub mod remote;
+pub mod store;
+pub mod transfer;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, Site, VPath};
 use ftpcraft_i18n::{tr, trf};
-use ftpcraft_vfs::{LocalFs, MemNode, Vfs};
+use ftpcraft_protocol::{ConnectError, ConnectSpec, KnownHosts};
+use ftpcraft_vfs::{Listing, LocalFs, MemNode, Vfs};
+use remote::{Msg, Op, OpOut, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
@@ -48,6 +53,7 @@ impl From<ftpcraft_vfs::VfsError> for EngineError {
             V::NotADirectory(p) => trf("Not a folder: {path}", &[("path", &p)]),
             V::Invalid(m) => trf("Invalid input: {detail}", &[("detail", &m)]),
             V::Unsupported(w) => trf("Not supported here: {what}", &[("what", w)]),
+            V::Aborted => tr("Stopped").to_string(),
             V::Io(m) => m,
         })
     }
@@ -102,6 +108,8 @@ pub struct Pane {
     pub asc: bool,
     pub listing: Vec<Entry>,
     pub truncated: bool,
+    /// A listing is on its way from the server.
+    pub loading: bool,
 }
 
 impl Pane {
@@ -117,6 +125,7 @@ impl Pane {
             asc: true,
             listing: Vec::new(),
             truncated: false,
+            loading: false,
         }
     }
 }
@@ -160,6 +169,13 @@ pub struct Transfer {
     pub state: TState,
     /// Demo only: the content to place at the target when done.
     pub payload: Option<MemNode>,
+    /// Real transfers: local file or folder and remote path.
+    pub local_path: Option<std::path::PathBuf>,
+    pub remote_path: Option<VPath>,
+    /// Continue a partial target instead of overwriting it.
+    pub resume: bool,
+    /// Pause/cancel switch shared with the worker thread.
+    pub ctl: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
 }
 
 impl Transfer {
@@ -222,13 +238,28 @@ impl ConflictChoice {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub parallel: usize,
     pub show_hidden: bool,
     pub confirm_delete: bool,
     /// `None` = ask.
     pub conflict_default: Option<ConflictChoice>,
+    /// Preferences of the GUI (theme, language, panels); the engine only stores them.
+    pub ui: Json,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            parallel: 2,
+            show_hidden: false,
+            confirm_delete: true,
+            conflict_default: None,
+            ui: Json::Null,
+        }
+    }
 }
 
 pub struct Session {
@@ -249,6 +280,100 @@ pub struct Session {
     pub now: f64,
     /// Demo mode: fake servers and simulated transfers.
     pub demo: bool,
+    /// Background connection (real servers).
+    pub(crate) worker: Option<Worker>,
+    pub(crate) pending: HashMap<u64, Pending>,
+    pub(crate) connect_ctx: Option<ConnectCtx>,
+    /// Things the user should see: dialogs to open, errors, notices. See [`Session::take_events`].
+    pub events: Vec<Event>,
+    /// Passwords typed this session, by `user@host:port`. Memory only, never logged.
+    pub(crate) secrets: HashMap<String, String>,
+    pub known_hosts: KnownHosts,
+    /// Where servers and settings are saved (`None` in demo mode and tests).
+    pub store: Option<store::Store>,
+    /// Use the system keychain for passwords (off in tests).
+    pub use_keychain: bool,
+    /// Connection settings for transfer workers (same server as browsing).
+    pub(crate) conn_spec: Option<ConnectSpec>,
+    pub(crate) pool: Option<transfer::Pool>,
+}
+
+/// Something the UI (or CLI) should react to.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum Event {
+    /// Ask whether to trust this server key; on yes, run `command` again with
+    /// `trust` (`once`/`remember`) and `fingerprint` added to `params`.
+    #[serde(rename_all = "camelCase")]
+    HostKeyUnknown {
+        command: String,
+        params: Json,
+        host: String,
+        port: u16,
+        key_type: String,
+        fingerprint: String,
+    },
+    /// Ask for a password (or key passphrase); then run `command` again with `password` added.
+    #[serde(rename_all = "camelCase")]
+    PasswordRequired {
+        command: String,
+        params: Json,
+        host: String,
+        user: String,
+        failed: bool,
+        passphrase: bool,
+    },
+    Error {
+        message: String,
+    },
+    Notice {
+        message: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Hist {
+    /// Not recorded (first listing after connect).
+    None,
+    Push,
+    Back,
+    Forward,
+}
+
+#[derive(Debug)]
+pub(crate) struct After {
+    pub logs: Vec<String>,
+    pub select: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) enum Pending {
+    Navigate {
+        side: Side,
+        target: VPath,
+        hist: Hist,
+        select: Option<String>,
+        fallback: Option<VPath>,
+    },
+    Reload {
+        side: Side,
+        select: Option<String>,
+    },
+    Op {
+        side: Side,
+        after: After,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) struct ConnectCtx {
+    pub site: Site,
+    pub command: String,
+    pub params: Json,
+    pub secret_key: String,
+    pub remember: bool,
+    pub save_password: bool,
+    pub spec: ConnectSpec,
 }
 
 /// Longest log we keep in memory.
@@ -260,6 +385,16 @@ impl Session {
         let fs = LocalFs::new();
         let home = fs.home();
         let mut s = Self::with(Box::new(fs), home, Vec::new(), false);
+        s.use_keychain = true;
+        if let Some(dir) = ftpcraft_protocol::config_dir() {
+            let st = store::Store::new(dir);
+            s.known_hosts = KnownHosts::load(&st.known_hosts_path());
+            s.sites = st.load_sites();
+            if let Some(settings) = st.load_settings() {
+                s.settings = settings;
+            }
+            s.store = Some(st);
+        }
         s.log(LogKind::Info, tr("FTPCraft started").to_string());
         s
     }
@@ -277,15 +412,20 @@ impl Session {
             transfers: Vec::new(),
             next_id: 1,
             log: Vec::new(),
-            settings: Settings {
-                parallel: 2,
-                show_hidden: false,
-                confirm_delete: true,
-                conflict_default: None,
-            },
+            settings: Settings::default(),
             queue_paused: false,
             now: 0.0,
             demo,
+            worker: None,
+            pending: HashMap::new(),
+            connect_ctx: None,
+            events: Vec::new(),
+            secrets: HashMap::new(),
+            known_hosts: KnownHosts::in_memory(),
+            store: None,
+            use_keychain: false,
+            conn_spec: None,
+            pool: None,
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -357,40 +497,431 @@ impl Session {
         }
     }
 
-    /// Re-read a pane's folder.
+    /// Re-read a pane's folder. With a server connection this only starts the listing.
     pub fn reload(&mut self, side: Side) -> Result<()> {
+        self.reload_select(side, None)
+    }
+
+    pub(crate) fn reload_select(&mut self, side: Side, select: Option<String>) -> Result<()> {
         let path = self.pane(side).path.clone();
+        if side == Side::Remote && self.worker.is_some() {
+            return self.send(Op::List(path), Pending::Reload { side, select });
+        }
         let listing = self.fs_mut(side)?.list(&path)?;
+        self.set_listing(side, listing, select);
+        Ok(())
+    }
+
+    fn set_listing(&mut self, side: Side, listing: Listing, select: Option<String>) {
         let pane = self.pane_mut(side);
         pane.listing = listing.entries;
         pane.truncated = listing.truncated;
+        pane.loading = false;
         let names: BTreeSet<&String> = pane.listing.iter().map(|e| &e.name).collect();
         pane.selected.retain(|n| names.contains(n));
-        Ok(())
+        if let Some(sel) = select
+            && names.contains(&sel)
+        {
+            pane.selected = [sel.clone()].into();
+            pane.anchor = Some(sel);
+        }
     }
 
     /// Go to a folder; keeps the old one if it can't be read.
     pub fn navigate(&mut self, side: Side, path: VPath) -> Result<()> {
-        let old = self.pane(side).path.clone();
-        if old == path {
-            return self.reload(side);
-        }
-        self.pane_mut(side).path = path;
-        if let Err(e) = self.reload(side) {
-            self.pane_mut(side).path = old;
-            return Err(e);
-        }
-        let pane = self.pane_mut(side);
-        pane.back.push(old);
-        pane.fwd.clear();
-        pane.selected.clear();
-        pane.anchor = None;
-        pane.filter.clear();
+        self.navigate_with(side, path, Hist::Push, None)
+    }
+
+    pub(crate) fn navigate_with(
+        &mut self,
+        side: Side,
+        target: VPath,
+        hist: Hist,
+        select: Option<String>,
+    ) -> Result<()> {
         if side == Side::Remote {
-            let p = self.remote.path.to_string();
+            let p = target.to_string();
             self.log(LogKind::Command, format!("LIST {p}"));
+            if self.worker.is_some() {
+                return self.send(
+                    Op::List(target.clone()),
+                    Pending::Navigate {
+                        side,
+                        target,
+                        hist,
+                        select,
+                        fallback: None,
+                    },
+                );
+            }
         }
+        let listing = self.fs_mut(side)?.list(&target)?;
+        self.arrive(side, target, hist, listing, select);
         Ok(())
+    }
+
+    /// A listing for `target` arrived: switch the pane there and update history.
+    fn arrive(&mut self, side: Side, target: VPath, hist: Hist, listing: Listing, select: Option<String>) {
+        let pane = self.pane_mut(side);
+        let old = std::mem::replace(&mut pane.path, target);
+        if old != pane.path {
+            match hist {
+                Hist::None => {}
+                Hist::Push => {
+                    pane.back.push(old);
+                    pane.fwd.clear();
+                }
+                Hist::Back => pane.fwd.push(old),
+                Hist::Forward => pane.back.push(old),
+            }
+            pane.selected.clear();
+            pane.anchor = None;
+            pane.filter.clear();
+        }
+        self.set_listing(side, listing, select);
+    }
+
+    /// Run a file operation. Local and demo work immediately; a server connection runs it
+    /// in the background and reports through [`Session::events`].
+    pub(crate) fn fs_op(&mut self, side: Side, op: Op, after: After) -> Result<Json> {
+        if side == Side::Remote && self.worker.is_some() {
+            self.send(op, Pending::Op { side, after })?;
+            return Ok(json!({"status": "pending"}));
+        }
+        let out = remote::run_op(self.fs_mut(side)?.as_mut(), op).map_err(EngineError::from)?;
+        let result = self.finish_op(side, out, after);
+        self.reload_select(side, result.1)?;
+        Ok(result.0)
+    }
+
+    /// Logs and notices after a finished operation; returns (result JSON, name to select).
+    fn finish_op(&mut self, side: Side, out: OpOut, after: After) -> (Json, Option<String>) {
+        if side == Side::Remote {
+            for l in after.logs {
+                self.log(LogKind::Command, l);
+            }
+        }
+        match out {
+            OpOut::Removed { deleted, errors } => {
+                for e in &errors {
+                    self.log(LogKind::Error, e.clone());
+                }
+                let n = deleted.to_string();
+                self.events.push(Event::Notice {
+                    message: trf("{count} deleted", &[("count", &n)]),
+                });
+                if let Some(e) = errors.first() {
+                    self.events.push(Event::Error { message: e.clone() });
+                }
+                (json!({"deleted": deleted, "failed": errors.len()}), None)
+            }
+            _ => (json!({}), after.select),
+        }
+    }
+
+    fn send(&mut self, op: Op, pending: Pending) -> Result<()> {
+        let loading_side = match &pending {
+            Pending::Navigate { side, .. } | Pending::Reload { side, .. } => Some(*side),
+            Pending::Op { .. } => None,
+        };
+        let Some(id) = self.worker.as_mut().and_then(|w| w.send(op)) else {
+            return err(tr("The connection was lost"));
+        };
+        if let Some(side) = loading_side {
+            self.pane_mut(side).loading = true;
+        }
+        self.pending.insert(id, pending);
+        Ok(())
+    }
+
+    /// Take everything the user should be told about since the last call.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Something is still running (connecting, server operations, demo transfers).
+    pub fn busy(&self) -> bool {
+        matches!(self.conn, Conn::Connecting { .. })
+            || !self.pending.is_empty()
+            || self.transfers.iter().any(|t| t.state == TState::Running)
+            || (self.is_online()
+                && !self.queue_paused
+                && self
+                    .transfers
+                    .iter()
+                    .any(|t| matches!(t.state, TState::Queued | TState::Running)))
+    }
+
+    /// Block until nothing is running or `timeout` passed (CLI, tests).
+    pub fn wait_idle(&mut self, timeout: std::time::Duration) {
+        let start = std::time::Instant::now();
+        while self.busy() && start.elapsed() < timeout {
+            self.tick(0.05);
+            if self.busy() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+
+    // ---- background messages ---------------------------------------------------------------
+
+    fn poll_worker(&mut self) {
+        let Some(w) = &self.worker else { return };
+        for m in w.poll() {
+            match m {
+                Msg::Connected {
+                    home,
+                    key_type,
+                    fingerprint,
+                } => self.on_connected(home, key_type, fingerprint),
+                Msg::Failed(e) => self.on_connect_failed(e),
+                Msg::Done { id, result } => self.on_done(id, result),
+                Msg::Closed => {
+                    if self.worker.is_some() {
+                        let was_online = self.is_online();
+                        self.drop_connection();
+                        if was_online {
+                            let msg = tr("The connection was closed").to_string();
+                            self.log(LogKind::Error, msg.clone());
+                            self.events.push(Event::Error { message: msg });
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn drop_connection(&mut self) {
+        // Running transfers stop and continue from where they are after reconnecting.
+        for t in &mut self.transfers {
+            if t.state == TState::Running && t.local_path.is_some() {
+                if let Some(c) = &t.ctl {
+                    c.store(transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
+                }
+                t.state = TState::Queued;
+                t.resume = true;
+                t.speed = 0.0;
+            }
+        }
+        self.pool = None;
+        self.conn_spec = None;
+        self.worker = None;
+        self.pending.clear();
+        self.remote_fs = None;
+        self.remote = Pane::new(VPath::root());
+        self.conn = Conn::Off;
+        self.connect_ctx = None;
+    }
+
+    fn on_connected(&mut self, home: VPath, key_type: String, fingerprint: String) {
+        let Some(ctx) = self.connect_ctx.take() else { return };
+        if ctx.remember {
+            match self
+                .known_hosts
+                .trust(&ctx.site.host, ctx.site.port, &key_type, &fingerprint)
+            {
+                Ok(()) => self.log(
+                    LogKind::Info,
+                    trf("Host key for {host} saved", &[("host", &ctx.site.host)]),
+                ),
+                Err(e) => self.log(
+                    LogKind::Error,
+                    trf("Could not save the host key: {detail}", &[("detail", &e.to_string())]),
+                ),
+            }
+        }
+        if let Some(x) = self.sites.iter_mut().find(|x| x.id == ctx.site.id) {
+            x.host_key_known = true;
+        }
+        if ctx.save_password
+            && self.use_keychain
+            && let Some(pw) = self.secrets.get(&ctx.secret_key).cloned()
+        {
+            match store::keychain::set(&ctx.secret_key, &pw) {
+                Ok(()) => self.log(LogKind::Info, tr("Password saved in the system keychain").to_string()),
+                Err(e) => {
+                    let msg = trf(
+                        "Keychain not available ({detail}); the password is kept for this session only.",
+                        &[("detail", &e)],
+                    );
+                    self.log(LogKind::Error, msg.clone());
+                    self.events.push(Event::Notice { message: msg });
+                }
+            }
+        }
+        let detail = if key_type.is_empty() {
+            ctx.site.protocol.label().to_string()
+        } else {
+            format!("{}, {key_type}", ctx.site.protocol.label())
+        };
+        self.log(LogKind::Reply, trf("Connected ({detail})", &[("detail", &detail)]));
+        if ctx.site.protocol == ftpcraft_core::Protocol::Ftp {
+            self.log(
+                LogKind::Error,
+                tr("Warning: FTP sends password and data in plain text").to_string(),
+            );
+        }
+        // Transfer workers open their own connections with the verified identity.
+        let mut spec = ctx.spec.clone();
+        if !fingerprint.is_empty() {
+            spec.known_fingerprint = Some(fingerprint.clone());
+        }
+        spec.accept_fingerprint = None;
+        // Up to 8 workers; each connects only when it gets its first job.
+        self.pool = Some(transfer::Pool::new(spec.clone(), 8));
+        self.conn_spec = Some(spec);
+        self.log(LogKind::Reply, trf("Logged in as {user}", &[("user", &ctx.site.user)]));
+        let target = match VPath::parse(&ctx.site.remote_dir) {
+            Ok(p) if !ctx.site.remote_dir.trim().is_empty() => p,
+            _ => home.clone(),
+        };
+        self.remote = Pane::new(target.clone());
+        self.conn = Conn::Online { site: ctx.site };
+        let p = target.to_string();
+        self.log(LogKind::Command, format!("LIST {p}"));
+        let fallback = (target != home).then_some(home);
+        let _ = self.send(
+            Op::List(target.clone()),
+            Pending::Navigate {
+                side: Side::Remote,
+                target,
+                hist: Hist::None,
+                select: None,
+                fallback,
+            },
+        );
+    }
+
+    fn on_connect_failed(&mut self, e: ConnectError) {
+        let ctx = self.connect_ctx.take();
+        self.drop_connection();
+        let Some(ctx) = ctx else { return };
+        let site = &ctx.site;
+        match e {
+            ConnectError::HostKeyUnknown { key_type, fingerprint } => {
+                self.log(
+                    LogKind::Info,
+                    trf("Unknown host key for {host}", &[("host", &site.host)]),
+                );
+                self.events.push(Event::HostKeyUnknown {
+                    command: ctx.command,
+                    params: ctx.params,
+                    host: site.host.clone(),
+                    port: site.port,
+                    key_type,
+                    fingerprint,
+                });
+            }
+            ConnectError::HostKeyChanged { expected, got, .. } => {
+                let msg = trf(
+                    "Warning: the server key of {host} has changed (stored {expected}, now {got}). This can mean an attack. Not connected.",
+                    &[("host", &site.host), ("expected", &expected), ("got", &got)],
+                );
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
+            }
+            ConnectError::AuthFailed { .. } | ConnectError::KeyFile(_) => {
+                self.secrets.remove(&ctx.secret_key);
+                let passphrase = matches!(e, ConnectError::KeyFile(_));
+                let msg = if passphrase {
+                    trf("Could not read the key file: {detail}", &[("detail", &e.to_string())])
+                } else {
+                    tr("Login failed: user or password wrong").to_string()
+                };
+                self.log(LogKind::Error, msg);
+                self.events.push(Event::PasswordRequired {
+                    command: ctx.command,
+                    params: ctx.params,
+                    host: site.host.clone(),
+                    user: site.user.clone(),
+                    failed: true,
+                    passphrase,
+                });
+            }
+            ConnectError::Agent(d) => {
+                let msg = trf("SSH agent: {detail}", &[("detail", &d)]);
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
+            }
+            ConnectError::Timeout => {
+                let msg = trf("Connection to {host} timed out", &[("host", &site.host)]);
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
+            }
+            ConnectError::Network(d) | ConnectError::Protocol(d) => {
+                let msg = trf(
+                    "Could not connect to {host}: {detail}",
+                    &[("host", &site.host), ("detail", &d)],
+                );
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
+            }
+        }
+    }
+
+    fn on_done(&mut self, id: u64, result: std::result::Result<OpOut, ftpcraft_vfs::VfsError>) {
+        let Some(pending) = self.pending.remove(&id) else {
+            return;
+        };
+        match (pending, result) {
+            (
+                Pending::Navigate {
+                    side,
+                    target,
+                    hist,
+                    select,
+                    ..
+                },
+                Ok(OpOut::Listing(l)),
+            ) => {
+                self.arrive(side, target, hist, l, select);
+                if side == Side::Remote {
+                    let n = self.remote.listing.len().to_string();
+                    self.log(
+                        LogKind::Reply,
+                        trf("Directory listing received: {count} entries", &[("count", &n)]),
+                    );
+                }
+            }
+            (
+                Pending::Navigate {
+                    side,
+                    fallback: Some(home),
+                    ..
+                },
+                Err(e),
+            ) => {
+                self.log(LogKind::Error, EngineError::from(e).0);
+                let _ = self.send(
+                    Op::List(home.clone()),
+                    Pending::Navigate {
+                        side,
+                        target: home,
+                        hist: Hist::None,
+                        select: None,
+                        fallback: None,
+                    },
+                );
+            }
+            (Pending::Reload { side, select }, Ok(OpOut::Listing(l))) => self.set_listing(side, l, select),
+            (Pending::Op { side, after }, Ok(out)) => {
+                let (_, select) = self.finish_op(side, out, after);
+                let _ = self.reload_select(side, select);
+            }
+            (Pending::Navigate { side, .. } | Pending::Reload { side, .. }, Err(e)) => {
+                self.pane_mut(side).loading = false;
+                let msg = EngineError::from(e).0;
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
+            }
+            (Pending::Op { .. }, Err(e)) => {
+                let msg = EngineError::from(e).0;
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
+            }
+            (p, Ok(_)) => self.log(LogKind::Error, format!("unexpected reply for {p:?}")),
+        }
     }
 
     /// Visible entries of a pane: hidden files and filter applied, folders first, sorted.
@@ -423,18 +954,140 @@ impl Session {
     /// Returns true while something is in progress (the UI keeps repainting).
     pub fn tick(&mut self, dt: f64) -> bool {
         self.now += dt;
-        let mut busy = false;
-        if let Conn::Connecting { site, since } = &self.conn {
+        self.poll_worker();
+        let mut busy = self.worker.is_some() && self.busy();
+        if let Conn::Connecting { site, since } = &self.conn
+            && self.worker.is_none()
+        {
             busy = true;
             if self.now - since > 0.9 {
                 let site = site.clone();
                 demo::finish_connect(self, site);
             }
         }
-        if self.is_online() && !self.queue_paused {
+        if self.is_online() && !self.queue_paused && self.worker.is_none() {
             busy |= demo::advance_transfers(self, dt);
         }
+        if self.pool.is_some() {
+            self.run_transfers(dt);
+            busy |= self.transfers.iter().any(|t| t.state == TState::Running);
+        }
         busy
+    }
+}
+
+impl Session {
+    /// Start queued real transfers (up to the parallel limit) and apply worker reports.
+    fn run_transfers(&mut self, dt: f64) {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        let Some(pool) = &self.pool else { return };
+        if !self.queue_paused && self.is_online() {
+            let mut free = self
+                .settings
+                .parallel
+                .saturating_sub(self.transfers.iter().filter(|t| t.state == TState::Running).count());
+            for t in &mut self.transfers {
+                if free == 0 {
+                    break;
+                }
+                let (Some(local), Some(remote)) = (&t.local_path, &t.remote_path) else {
+                    continue;
+                };
+                if t.state != TState::Queued {
+                    continue;
+                }
+                let ctl = std::sync::Arc::new(AtomicU8::new(transfer::RUN));
+                let job = transfer::Job {
+                    id: t.id,
+                    direction: t.direction,
+                    local: local.clone(),
+                    remote: remote.clone(),
+                    is_dir: t.is_dir,
+                    resume: t.resume,
+                    ctl: ctl.clone(),
+                };
+                if pool.send(job) {
+                    t.ctl = Some(ctl);
+                    t.state = TState::Running;
+                    t.speed = 0.0;
+                    free -= 1;
+                }
+            }
+        }
+        let msgs = pool.poll();
+        let mut finished = Vec::new();
+        for m in msgs {
+            let id = match &m {
+                transfer::XMsg::Total { id, .. }
+                | transfer::XMsg::Progress { id, .. }
+                | transfer::XMsg::Done { id }
+                | transfer::XMsg::Stopped { id, .. }
+                | transfer::XMsg::Failed { id, .. } => *id,
+            };
+            let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
+                continue;
+            };
+            match m {
+                transfer::XMsg::Total { total, .. } => t.size = total.max(1),
+                transfer::XMsg::Progress { done, .. } => {
+                    let delta = (done as f64 - t.done).max(0.0);
+                    // Smoothed speed from reports ~10× per second.
+                    let inst = if dt > 0.0 { delta / dt.max(0.05) } else { 0.0 };
+                    t.speed = if t.speed == 0.0 {
+                        inst
+                    } else {
+                        t.speed * 0.8 + inst * 0.2
+                    };
+                    t.done = done as f64;
+                }
+                transfer::XMsg::Done { .. } => {
+                    t.done = t.size as f64;
+                    t.speed = 0.0;
+                    t.state = TState::Done;
+                    t.ctl = None;
+                    finished.push((t.direction, t.name.clone(), t.size, t.to_dir.clone()));
+                }
+                transfer::XMsg::Stopped { done, .. } => {
+                    t.done = done as f64;
+                    t.speed = 0.0;
+                    t.ctl = None;
+                    t.resume = true;
+                    if t.state == TState::Running {
+                        t.state = TState::Queued;
+                    }
+                }
+                transfer::XMsg::Failed { error, .. } => {
+                    t.speed = 0.0;
+                    t.ctl = None;
+                    t.resume = true;
+                    t.state = TState::Failed(error.clone());
+                    let line = format!("{}: {error}", t.name);
+                    self.log.push(LogLine {
+                        time: Utc::now(),
+                        kind: LogKind::Error,
+                        text: line,
+                    });
+                }
+            }
+        }
+        let _ = Ordering::Relaxed;
+        for (dir, name, size, to_dir) in finished {
+            let key = if dir == Direction::Upload {
+                "Uploaded: {name} ({size})"
+            } else {
+                "Downloaded: {name} ({size})"
+            };
+            let sz = ftpcraft_i18n::fmt_size(size);
+            self.log(LogKind::Reply, trf(key, &[("name", &name), ("size", &sz)]));
+            let side = if dir == Direction::Upload {
+                Side::Remote
+            } else {
+                Side::Local
+            };
+            if self.pane(side).path == to_dir {
+                let _ = self.reload(side);
+            }
+        }
     }
 }
 

@@ -33,6 +33,7 @@ impl App {
         if let Some(text) = self.clipboard.take() {
             ui.ctx().copy_text(text);
         }
+        self.handle_events();
         self.shortcuts(ui);
         self.external_drop(ui);
         if self.custom_frame {
@@ -105,6 +106,8 @@ impl App {
             }))
             .show(ui, |ui| self.panes(ui, &t));
 
+        self.handle_events();
+        self.save_ui_prefs();
         self.palette_overlay(ui, &t);
         self.dialogs(ui, &t);
         self.drag_ghost(ui, &t);
@@ -260,12 +263,22 @@ impl App {
 
     /// Files dropped from the operating system's file manager.
     fn external_drop(&mut self, ui: &mut Ui) {
-        let dropped = ui.input(|i| !i.raw.dropped_files.is_empty());
-        if dropped {
-            self.notify(tr(
-                "Uploading files dropped from outside FTPCraft comes with milestone M4.",
-            ));
+        let paths: Vec<String> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().display().to_string())
+                .filter(|p| !p.is_empty())
+                .collect()
+        });
+        if paths.is_empty() {
+            return;
         }
+        if !self.s.is_online() {
+            self.notify(tr("Not connected"));
+            return;
+        }
+        self.exec("transfer.uploadPaths", json!({ "paths": paths }));
     }
 
     // ---- title bar ------------------------------------------------------------------------
@@ -458,13 +471,16 @@ impl App {
                     let go = enter(&r1) || enter(&r2) || enter(&r3) || enter(&r4);
                     if widgets::primary(ui, t, tr("Connect")).clicked() || go {
                         let port: Option<u16> = self.quick.port.trim().parse().ok();
-                        self.exec(
-                            "site.quickConnect",
-                            json!({
-                                "host": self.quick.host, "protocol": self.quick.protocol,
-                                "user": self.quick.user, "port": port,
-                            }),
-                        );
+                        let mut params = json!({
+                            "host": self.quick.host, "protocol": self.quick.protocol,
+                            "user": self.quick.user, "port": port,
+                        });
+                        if !self.quick.password.is_empty()
+                            && let Some(o) = params.as_object_mut()
+                        {
+                            o.insert("password".into(), json!(self.quick.password));
+                        }
+                        self.exec("site.quickConnect", params);
                     }
                 });
             });
@@ -690,6 +706,9 @@ impl App {
                         widgets::badge(ui, t, p.label(), if p.encrypted() { t.success } else { t.warning });
                     }
                 }
+            }
+            if self.s.pane(side).loading {
+                ui.add(egui::Spinner::new().size(12.0).color(t.accent));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(6.0);
@@ -1117,13 +1136,6 @@ impl App {
         ui.add_space(10.0);
         ui.label(RichText::new(tr("Not connected")).size(16.0).strong());
         ui.label(widgets::muted(t, tr("Pick a server on the left or use quick connect.")));
-        if !self.s.demo {
-            ui.add_space(4.0);
-            ui.label(widgets::muted(
-                t,
-                tr("Server connections arrive with milestone M3. Start with --demo to try everything."),
-            ));
-        }
         ui.add_space(12.0);
         if let Some(id) = self.s.selected_site
             && let Some(site) = self.s.site(id).cloned()

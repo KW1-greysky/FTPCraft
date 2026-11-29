@@ -7,6 +7,8 @@
 //! ftpcraft-cli run                           read {"command": …, "params": …} lines from stdin
 //! options: --demo (fake servers), --lang de|en
 //! ```
+//! Each command waits for background work (server connections) before answering; events
+//! such as "password required" or "unknown host key" are part of the reply.
 //! The MCP server (`ftpcraft-cli mcp`) follows in milestone M6.
 
 use std::io::{BufRead, Write};
@@ -19,6 +21,8 @@ use serde_json::{Value as Json, json};
 const USAGE: &str = "usage: ftpcraft-cli [--demo] [--lang de|en] <commands | exec COMMAND [PARAMS] | ls [PATH] | run>";
 /// Longest line accepted on stdin by `run`.
 const MAX_LINE: usize = 1 << 20;
+/// Longest wait for background work after a command.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn main() -> ExitCode {
     let mut demo_mode = false;
@@ -60,7 +64,12 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            report(session.execute(id, &params))
+            let r = session.execute(id, &params);
+            session.wait_idle(WAIT);
+            for e in session.take_events() {
+                eprintln!("{}", serde_json::to_string(&e).unwrap_or_default());
+            }
+            report(r)
         }
         Some("ls") => {
             if let Some(path) = rest.get(1)
@@ -129,9 +138,13 @@ fn run_lines(session: &mut Session) -> ExitCode {
                         }
                         json!({"ok": true, "result": {}})
                     } else {
-                        match session.execute(id, &params) {
-                            Ok(v) => json!({"ok": true, "result": v}),
-                            Err(e) => json!({"ok": false, "error": e.0}),
+                        let r = session.execute(id, &params);
+                        // Background work (server connections) finishes before we answer.
+                        session.wait_idle(WAIT);
+                        let events = session.take_events();
+                        match r {
+                            Ok(v) => json!({"ok": true, "result": v, "events": events}),
+                            Err(e) => json!({"ok": false, "error": e.0, "events": events}),
                         }
                     }
                 }
