@@ -28,6 +28,10 @@ Weitere Regeln:
 `status`, `list_servers`, `connect`, `disconnect`, `list_remote`, `list_local`, `download`,
 `upload`, `make_remote_dir`, `rename_remote`, `chmod_remote`, `delete_remote`.
 
+`chmod_remote` ändert mit `recursive: true` einen Ordner samt Inhalt. `apply` (`all`, `files`, `dirs`) legt fest, was
+geändert wird. Symbolische Links werden übersprungen und nie verfolgt. Höchstens 64 Ebenen und 100 000 Einträge.
+Konnte etwas nicht geändert werden, meldet das Werkzeug einen Fehler mit der Anzahl.
+
 Werkzeuge, die die Grenzen nicht erlauben, werden gar nicht erst angeboten:
 - `--read-only` blendet alle ändernden Werkzeuge aus.
 - `delete_remote` gibt es nur mit `--allow-destructive`.

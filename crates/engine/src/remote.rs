@@ -4,7 +4,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
-use ftpcraft_core::VPath;
+use ftpcraft_core::{EntryKind, VPath};
 use ftpcraft_protocol::{ConnectError, ConnectSpec};
 use ftpcraft_vfs::{Listing, Vfs, VfsError};
 
@@ -15,13 +15,59 @@ pub enum Op {
     Rename(VPath, String, String),
     Remove(VPath, Vec<String>),
     Chmod(VPath, String, u32),
+    /// Set the mode on a folder and everything below it (see [`chmod_tree`]).
+    ChmodTree(VPath, String, u32, ChmodScope),
 }
+
+/// Which entries a recursive permission change touches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChmodScope {
+    All,
+    Files,
+    Dirs,
+}
+
+impl ChmodScope {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "all" => Some(Self::All),
+            "files" => Some(Self::Files),
+            "dirs" => Some(Self::Dirs),
+            _ => None,
+        }
+    }
+
+    fn files(self) -> bool {
+        self != Self::Dirs
+    }
+
+    fn dirs(self) -> bool {
+        self != Self::Files
+    }
+}
+
+/// Deepest folder level a recursive permission change descends into.
+pub const CHMOD_MAX_DEPTH: usize = 64;
+/// Most entries a recursive permission change looks at before it stops.
+pub const CHMOD_MAX_ENTRIES: usize = 100_000;
+/// Error messages kept per recursive change (the rest are only counted).
+const CHMOD_MAX_ERRORS: usize = 20;
 
 #[derive(Debug)]
 pub enum OpOut {
     Listing(Listing),
     Done,
-    Removed { deleted: usize, errors: Vec<String> },
+    Removed {
+        deleted: usize,
+        errors: Vec<String>,
+    },
+    Changed {
+        changed: usize,
+        failed: usize,
+        /// Symbolic links, which are never followed or changed.
+        skipped: usize,
+        errors: Vec<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -53,6 +99,7 @@ pub fn run_op(fs: &mut dyn Vfs, op: Op) -> Result<OpOut, VfsError> {
         Op::Mkdir(d, n) => fs.mkdir(&d, &n).map(|()| OpOut::Done),
         Op::Rename(d, a, b) => fs.rename(&d, &a, &b).map(|()| OpOut::Done),
         Op::Chmod(d, n, m) => fs.set_mode(&d, &n, m).map(|()| OpOut::Done),
+        Op::ChmodTree(d, n, m, scope) => chmod_tree(fs, &d, &n, m, scope),
         Op::Remove(d, names) => {
             let mut deleted = 0;
             let mut errors = Vec::new();
@@ -68,6 +115,136 @@ pub fn run_op(fs: &mut dyn Vfs, op: Op) -> Result<OpOut, VfsError> {
             Ok(OpOut::Removed { deleted, errors })
         }
     }
+}
+
+enum Step {
+    /// List this folder and handle what is inside.
+    Visit(VPath, usize),
+    /// Change a folder after its contents (when the new mode would lock us out).
+    Apply(VPath, String),
+}
+
+#[derive(Default)]
+struct Tally {
+    changed: usize,
+    failed: usize,
+    skipped: usize,
+    errors: Vec<String>,
+}
+
+impl Tally {
+    fn error(&mut self, msg: String) {
+        self.failed += 1;
+        if self.errors.len() < CHMOD_MAX_ERRORS {
+            self.errors.push(msg);
+        }
+    }
+
+    fn apply(&mut self, fs: &mut dyn Vfs, dir: &VPath, name: &str, mode: u32) {
+        match fs.set_mode(dir, name, mode) {
+            Ok(()) => self.changed += 1,
+            Err(e) => self.error(format!("{name}: {e}")),
+        }
+    }
+}
+
+/// Set `mode` on the folder `dir/name` and below. Symbolic links are skipped, never followed.
+/// A folder is changed before its contents if the new mode still lets the owner read and enter
+/// it, otherwise afterwards, so that its contents can still be listed. Depth and the number of
+/// entries are limited ([`CHMOD_MAX_DEPTH`], [`CHMOD_MAX_ENTRIES`]); server listings are hostile.
+pub fn chmod_tree(fs: &mut dyn Vfs, dir: &VPath, name: &str, mode: u32, scope: ChmodScope) -> Result<OpOut, VfsError> {
+    let enterable = mode & 0o500 == 0o500;
+    let mut t = Tally::default();
+    let mut stack = Vec::new();
+    let top = dir.join(name)?;
+    if scope.dirs() && !enterable {
+        stack.push(Step::Apply(dir.clone(), name.to_string()));
+    }
+    stack.push(Step::Visit(top, 1));
+    if scope.dirs() && enterable {
+        t.apply(fs, dir, name, mode);
+    }
+    let mut seen = 0usize;
+    while let Some(step) = stack.pop() {
+        let (folder, depth) = match step {
+            Step::Apply(d, n) => {
+                t.apply(fs, &d, &n, mode);
+                continue;
+            }
+            Step::Visit(d, depth) => (d, depth),
+        };
+        let listing = match fs.list(&folder) {
+            Ok(l) => l,
+            Err(e) => {
+                t.error(format!("{folder}: {e}"));
+                continue;
+            }
+        };
+        if listing.truncated {
+            t.error(format!(
+                "{folder}: {}",
+                ftpcraft_i18n::tr("too many entries, only part was changed")
+            ));
+        }
+        for e in listing.entries {
+            if e.name == "." || e.name == ".." {
+                continue;
+            }
+            seen += 1;
+            if seen > CHMOD_MAX_ENTRIES {
+                t.error(ftpcraft_i18n::trf(
+                    "Stopped after {count} entries",
+                    &[("count", &CHMOD_MAX_ENTRIES.to_string())],
+                ));
+                return finish(t);
+            }
+            match e.kind {
+                EntryKind::Symlink => t.skipped += 1,
+                EntryKind::File => {
+                    if scope.files() {
+                        t.apply(fs, &folder, &e.name, mode);
+                    }
+                }
+                EntryKind::Dir => {
+                    if depth >= CHMOD_MAX_DEPTH {
+                        t.error(format!(
+                            "{folder}/{}: {}",
+                            e.name,
+                            ftpcraft_i18n::tr("folders nested too deeply")
+                        ));
+                        continue;
+                    }
+                    let sub = match folder.join(&e.name) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            t.error(format!("{}: {err}", e.name));
+                            continue;
+                        }
+                    };
+                    if scope.dirs() && !enterable {
+                        stack.push(Step::Apply(folder.clone(), e.name.clone()));
+                    }
+                    if scope.dirs() && enterable {
+                        t.apply(fs, &folder, &e.name, mode);
+                    }
+                    stack.push(Step::Visit(sub, depth + 1));
+                }
+            }
+        }
+    }
+    finish(t)
+}
+
+fn finish(t: Tally) -> Result<OpOut, VfsError> {
+    if t.changed == 0 && t.failed > 0 {
+        return Err(VfsError::Io(t.errors.join("; ")));
+    }
+    Ok(OpOut::Changed {
+        changed: t.changed,
+        failed: t.failed,
+        skipped: t.skipped,
+        errors: t.errors,
+    })
 }
 
 impl Worker {

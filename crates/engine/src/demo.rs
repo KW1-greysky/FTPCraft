@@ -271,16 +271,16 @@ pub(crate) fn finish_connect(s: &mut Session, site: Site) {
         Ok(p) if !site.remote_dir.trim().is_empty() => p,
         _ => fs.home(),
     };
-    s.remote_fs = Some(Box::new(fs));
-    s.remote = crate::Pane::new(start);
+    s.tab.remote_fs = Some(Box::new(fs));
+    s.tab.remote = crate::Pane::new(start);
     if let Some(known) = s.sites.iter_mut().find(|x| x.id == site.id) {
         known.host_key_known = true;
     }
-    s.conn = Conn::Online { site };
+    s.tab.conn = Conn::Online { site };
     match s.reload(Side::Remote) {
         Ok(()) => {
-            let n = s.remote.listing.len().to_string();
-            let p = s.remote.path.to_string();
+            let n = s.tab.remote.listing.len().to_string();
+            let p = s.tab.remote.path.to_string();
             s.log(LogKind::Command, format!("LIST {p}"));
             s.log(
                 LogKind::Reply,
@@ -293,13 +293,16 @@ pub(crate) fn finish_connect(s: &mut Session, site: Site) {
 
 /// Move running demo transfers forward; returns true while any runs.
 pub(crate) fn advance_transfers(s: &mut Session, dt: f64) -> bool {
+    // Demo transfers run while the tab they came from is connected.
+    let online: Vec<u32> = s.tabs().iter().filter(|t| t.state == "online").map(|t| t.id).collect();
+    let simulated = |t: &crate::Transfer| t.payload.is_some() && online.contains(&t.tab);
     let running = s.transfers.iter().filter(|t| t.state == TState::Running).count();
     let mut free = s.settings.parallel.saturating_sub(running);
     for t in &mut s.transfers {
         if free == 0 {
             break;
         }
-        if t.state == TState::Queued {
+        if t.state == TState::Queued && simulated(t) {
             t.state = TState::Running;
             free -= 1;
         }
@@ -308,7 +311,7 @@ pub(crate) fn advance_transfers(s: &mut Session, dt: f64) -> bool {
     let mut busy = false;
     let mut finished = Vec::new();
     for t in &mut s.transfers {
-        if t.state != TState::Running {
+        if t.state != TState::Running || !simulated(t) {
             continue;
         }
         busy = true;
@@ -328,22 +331,31 @@ pub(crate) fn advance_transfers(s: &mut Session, dt: f64) -> bool {
         } else {
             Side::Local
         };
-        if let Some(node) = t.payload.clone()
-            && let Ok(fs) = s.fs_mut(side)
-            && let Some(mem) = fs.as_memory_mut()
-            && let Err(e) = mem.import(&t.to_dir, node)
-        {
-            s.log(LogKind::Error, e.to_string());
+        // The upload lands in the server file system of the tab it came from.
+        let back = s.tab.id;
+        if s.enter_tab(t.tab) {
+            if let Some(node) = t.payload.clone()
+                && let Ok(fs) = s.fs_mut(side)
+                && let Some(mem) = fs.as_memory_mut()
+                && let Err(e) = mem.import(&t.to_dir, node)
+            {
+                s.log(LogKind::Error, e.to_string());
+            }
+            let key = if t.direction == Direction::Upload {
+                "Uploaded: {name} ({size})"
+            } else {
+                "Downloaded: {name} ({size})"
+            };
+            let size = ftpcraft_i18n::fmt_size(t.size);
+            s.log(LogKind::Reply, trf(key, &[("name", &t.name), ("size", &size)]));
+            if side == Side::Remote && s.pane(side).path == t.to_dir {
+                let _ = s.reload(side);
+            }
+            s.enter_tab(back);
         }
-        let key = if t.direction == Direction::Upload {
-            "Uploaded: {name} ({size})"
-        } else {
-            "Downloaded: {name} ({size})"
-        };
-        let size = ftpcraft_i18n::fmt_size(t.size);
-        s.log(LogKind::Reply, trf(key, &[("name", &t.name), ("size", &size)]));
-        if s.pane(side).path == t.to_dir {
-            let _ = s.reload(side);
+        if side == Side::Local {
+            // The local disk is shared: every tab showing the folder sees the new file.
+            s.reload_where(t.direction, &t.to_dir, None);
         }
     }
     busy
@@ -370,10 +382,10 @@ pub fn scene(s: &mut Session, name: &str) {
         finish_connect(s, site);
     }
     for n in ["index.html", "sitemap.xml"] {
-        s.local.selected.insert(n.to_string());
+        s.tab.local.selected.insert(n.to_string());
     }
-    let local = s.local.path.clone();
-    let remote = s.remote.path.clone();
+    let local = s.tab.local.path.clone();
+    let remote = s.tab.remote.path.clone();
     let add = |s: &mut Session, name: &str, frac: f64, state: TState| {
         let Some(node) = s.local_fs.as_memory_mut().and_then(|m| m.export(&local, name)) else {
             return;
@@ -398,6 +410,8 @@ pub fn scene(s: &mut Session, name: &str) {
             remote_path: None,
             resume: false,
             ctl: None,
+            tab: s.tab.id,
+            pool_key: None,
         });
     };
     add(s, "images", 0.42, TState::Running);

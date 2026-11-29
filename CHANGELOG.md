@@ -1,5 +1,22 @@
 # Changelog
 
+## Unveröffentlicht (nach 0.1.0)
+
+- **Tabs:** mehrere Verbindungen gleichzeitig (höchstens 16)
+  - Jeder Tab hat sein eigenes lokales und Server-Fenster samt Verlauf.
+  - Gemeinsame Warteschlange; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
+  - Strg+T, Strg+W, Strg+Tab, Strg+Umschalt+Tab
+  - In der Serverliste: „In neuem Tab verbinden“, Mittelklick oder Strg+Doppelklick
+  - Das Protokoll nennt bei mehreren Tabs den Server jeder Zeile.
+  - Befehle `tab.new`, `tab.close`, `tab.select`, `tab.next`, `tab.previous`, `tab.list`; jeder Befehl nimmt `tab` an.
+- **Korrektur:** Übertragungen in der Warteschlange starten nur noch auf dem Server, für den sie angelegt wurden (vorher auch nach dem Verbinden mit einem anderen Server).
+- **Rechte:**
+  - Rechte rekursiv setzen: Ordner samt Inhalt, wahlweise alle Einträge, nur Dateien oder nur Ordner
+  - Symbolische Links werden übersprungen
+  - Grenzen: 64 Ebenen, 100 000 Einträge
+- **Zahlenwert:** Der Zahlenwert (z. B. `755`) lässt sich direkt eintippen und bleibt mit den Kästchen abgeglichen; setuid/setgid/sticky bleiben erhalten (4 Ziffern).
+- **CLI/MCP:** `file.chmod` und `chmod_remote` kennen `recursive` und `apply`.
+
 ## 0.1.0 (unveröffentlicht)
 
 Erste vollständige Version (MVP).

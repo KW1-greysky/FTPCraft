@@ -829,7 +829,11 @@ impl App {
             side,
             name,
             bits,
+            special,
+            text,
             is_dir,
+            recursive,
+            apply,
             error,
         } = d
         else {
@@ -839,6 +843,7 @@ impl App {
         header(ui, t, Icon::Lock, t.accent, tr("Change permissions"));
         ui.label(widgets::muted(t, name.clone()));
         ui.add_space(8.0);
+        let mut ticked = false;
         egui::Grid::new("perm")
             .num_columns(4)
             .spacing(vec2(24.0, 8.0))
@@ -851,19 +856,50 @@ impl App {
                 for (row, who) in [tr("Owner"), tr("Group"), tr("Others")].iter().enumerate() {
                     ui.label(*who);
                     for col in 0..3 {
-                        ui.checkbox(&mut bits[row * 3 + col], "");
+                        ticked |= ui.checkbox(&mut bits[row * 3 + col], "").changed();
                     }
                     ui.end_row();
                 }
             });
-        let mode: u32 = bits.iter().fold(0, |acc, b| (acc << 1) | u32::from(*b));
+        if ticked {
+            *text = mode_text(*special | bits_mode(bits));
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(tr("Numeric value"));
-            ui.label(RichText::new(format!("{mode:03o}")).monospace().strong());
+            let r = ui.add(
+                TextEdit::singleline(text)
+                    .font(egui::TextStyle::Monospace)
+                    .char_limit(4)
+                    .desired_width(56.0),
+            );
+            if r.changed()
+                && let Some(m) = parse_mode(text)
+            {
+                *bits = mode_bits(m);
+                *special = m & 0o7000;
+            }
+            ui.label(widgets::muted(t, tr("e.g. 755 or 644")).size(11.5));
         });
+        let mode = parse_mode(text);
+        if mode.is_none() {
+            ui.label(
+                RichText::new(tr("Enter 3 or 4 digits from 0 to 7."))
+                    .color(t.danger)
+                    .size(12.0),
+            );
+        }
         if *is_dir {
-            ui.label(widgets::muted(t, tr("Applying to subfolders is not supported yet.")).size(11.5));
+            ui.add_space(6.0);
+            ui.checkbox(recursive, tr("Also apply to everything inside"));
+            if *recursive {
+                ui.indent("perm-apply", |ui| {
+                    ui.radio_value(apply, "all", tr("All files and folders"));
+                    ui.radio_value(apply, "files", tr("Only files"));
+                    ui.radio_value(apply, "dirs", tr("Only folders"));
+                });
+                ui.label(widgets::muted(t, tr("Symbolic links are skipped.")).size(11.5));
+            }
         }
         if let Some(e) = error {
             ui.label(RichText::new(e.as_str()).color(t.danger).size(12.0));
@@ -871,17 +907,21 @@ impl App {
         let mut out = Outcome::Keep;
         let mut go = false;
         footer(ui, |ui| {
-            if widgets::primary(ui, t, tr("Apply")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+            let apply_btn = ui
+                .add_enabled_ui(mode.is_some(), |ui| widgets::primary(ui, t, tr("Apply")))
+                .inner;
+            if apply_btn.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 go = true;
             }
             if widgets::secondary(ui, t, tr("Cancel")).clicked() {
                 out = Outcome::Close;
             }
         });
-        if go {
+        if go && let Some(mode) = mode {
+            let deep = *is_dir && *recursive;
             match self.s.execute(
                 "file.chmod",
-                &json!({"side": side, "name": name, "mode": format!("{mode:o}")}),
+                &json!({"side": side, "name": name, "mode": format!("{mode:o}"), "recursive": deep, "apply": apply}),
             ) {
                 Ok(_) => out = Outcome::Close,
                 Err(e) => *error = Some(e.0),
@@ -1095,6 +1135,37 @@ fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     );
 }
 
+/// rwx checkboxes (owner, group, others) from a mode.
+pub(crate) fn mode_bits(mode: u32) -> [bool; 9] {
+    let mut bits = [false; 9];
+    for (i, b) in bits.iter_mut().enumerate() {
+        *b = mode & (1 << (8 - i)) != 0;
+    }
+    bits
+}
+
+fn bits_mode(bits: &[bool; 9]) -> u32 {
+    bits.iter().fold(0, |acc, b| (acc << 1) | u32::from(*b))
+}
+
+/// `755`, or `4755` when setuid, setgid or sticky is set.
+pub(crate) fn mode_text(mode: u32) -> String {
+    if mode & 0o7000 == 0 {
+        format!("{:03o}", mode & 0o777)
+    } else {
+        format!("{:04o}", mode & 0o7777)
+    }
+}
+
+/// Three or four octal digits, nothing else.
+fn parse_mode(text: &str) -> Option<u32> {
+    let t = text.trim();
+    if !(3..=4).contains(&t.len()) || !t.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        return None;
+    }
+    u32::from_str_radix(t, 8).ok()
+}
+
 fn notice(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, text: &str) {
     egui::Frame::new()
         .fill(color.gamma_multiply(0.12))
@@ -1133,4 +1204,23 @@ fn file_card(ui: &mut Ui, t: &Tokens, title: &str, e: &Entry, newer: bool) {
                 }
             });
         });
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+
+    #[test]
+    fn numbers_and_checkboxes_agree() {
+        assert_eq!(parse_mode("755"), Some(0o755));
+        assert_eq!(parse_mode(" 0644 "), Some(0o644));
+        assert_eq!(parse_mode("2775"), Some(0o2775));
+        for bad in ["", "75", "758", "77777", "rwx", "-755"] {
+            assert_eq!(parse_mode(bad), None, "{bad}");
+        }
+        assert_eq!(bits_mode(&mode_bits(0o751)), 0o751);
+        assert_eq!(mode_text(0o644), "644");
+        assert_eq!(mode_text(0o4755), "4755");
+        assert_eq!(mode_text(0o7), "007");
+    }
 }

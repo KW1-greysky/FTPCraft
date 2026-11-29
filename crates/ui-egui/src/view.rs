@@ -15,6 +15,9 @@ use crate::icons::{self, Icon};
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets;
 
+/// Height of the tab bar above the file panes.
+const TAB_H: f32 = 30.0;
+
 impl App {
     pub fn show(&mut self, ui: &mut Ui) {
         let t = Tokens::for_theme(ui.ctx().theme());
@@ -33,8 +36,10 @@ impl App {
         if let Some(text) = self.clipboard.take() {
             ui.ctx().copy_text(text);
         }
+        self.follow_tab_switch();
         self.handle_events();
         self.shortcuts(ui);
+        self.follow_tab_switch();
         self.external_drop(ui);
         if self.custom_frame {
             self.window_frame(ui);
@@ -187,6 +192,23 @@ impl App {
                 }
             }
         });
+        // Tabs: not while a dialog is open (its action belongs to the tab it was opened in).
+        if self.dialog.is_none() && self.palette.is_none() {
+            let ctrl = Modifiers::CTRL;
+            ui.input_mut(|i| {
+                // With Shift first: the plain variant would match it too.
+                for (m, k, id) in [
+                    (ctrl | Modifiers::SHIFT, Key::Tab, "tab.previous"),
+                    (ctrl, Key::Tab, "tab.next"),
+                    (cmd, Key::T, "tab.new"),
+                    (cmd, Key::W, "tab.close"),
+                ] {
+                    if i.consume_shortcut(&KeyboardShortcut::new(m, k)) {
+                        fire.push(id);
+                    }
+                }
+            });
+        }
         // File keys only when nobody types into a text field. (Any other focused widget,
         // e.g. a clicked row, must not block them.)
         let typing = ui.ctx().text_edit_focused();
@@ -259,13 +281,13 @@ impl App {
             }
         });
         if tab {
-            let other = self.s.focus.other();
+            let other = self.s.tab.focus.other();
             if other == Side::Local || self.s.is_online() {
-                self.s.focus = other;
+                self.s.tab.focus = other;
             }
             return;
         }
-        let side = self.s.focus;
+        let side = self.s.tab.focus;
         if side == Side::Remote && !self.s.is_online() {
             return;
         }
@@ -494,7 +516,7 @@ impl App {
                 .max_rect(row)
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        let online = !matches!(self.s.conn, Conn::Off);
+        let online = !matches!(self.s.tab.conn, Conn::Off);
         let tip = format!("{} ({})", tr("Disconnect"), shortcut_text("Cmd+D"));
         if icons::button_ex(&mut right, t, Icon::Close, &tip, false, online).clicked() {
             self.run("site.disconnect");
@@ -604,10 +626,14 @@ impl App {
                     groups.push(s.group.clone());
                 }
             }
-            let active = match &self.s.conn {
-                Conn::Online { site } => Some((site.id, true)),
-                Conn::Connecting { site, .. } => Some((site.id, false)),
-                Conn::Off => None,
+            // Every tab's connection gets a dot (online wins over connecting).
+            let connected = self.s.connected_sites();
+            let state_of = |id: u32| {
+                connected
+                    .iter()
+                    .filter(|(s, _)| *s == id)
+                    .map(|(_, online)| *online)
+                    .max()
             };
             let mut act: Option<(&str, u32)> = None;
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -672,9 +698,7 @@ impl App {
                             FontId::proportional(11.0),
                             t.text_muted,
                         );
-                        if let Some((id, online)) = active
-                            && id == s.id
-                        {
+                        if let Some(online) = state_of(s.id) {
                             let c = if online { t.success } else { t.warning };
                             ui.painter()
                                 .circle_filled(rect.right_center() - vec2(12.0, 0.0), 4.0, c);
@@ -683,11 +707,17 @@ impl App {
                             act = Some(("select", s.id));
                         }
                         if resp.double_clicked() {
-                            act = Some(("connect", s.id));
+                            // Ctrl/Cmd + double click: in a new tab.
+                            let new_tab = ui.input(|i| i.modifiers.command);
+                            act = Some((if new_tab { "connectNewTab" } else { "connect" }, s.id));
+                        }
+                        if resp.middle_clicked() {
+                            act = Some(("connectNewTab", s.id));
                         }
                         resp.context_menu(|ui| {
                             for (key, label) in [
                                 ("connect", tr("Connect")),
+                                ("connectNewTab", tr("Connect in new tab")),
                                 ("edit", tr("Edit…")),
                                 ("duplicate", tr("Duplicate")),
                             ] {
@@ -713,6 +743,9 @@ impl App {
                 Some(("connect", id)) => {
                     self.exec("site.connect", json!({"id": id}));
                 }
+                Some(("connectNewTab", id)) => {
+                    self.exec("tab.new", json!({"site": id}));
+                }
                 Some(("edit", id)) => {
                     self.exec("site.select", json!({"id": id}));
                     self.run("site.edit");
@@ -732,19 +765,141 @@ impl App {
     // ---- panes -----------------------------------------------------------------------------
 
     fn panes(&mut self, ui: &mut Ui, t: &Tokens) {
-        let full = ui.available_rect_before_wrap();
+        let all = ui.available_rect_before_wrap();
+        let bar = Rect::from_min_size(all.min, vec2(all.width(), TAB_H));
+        ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| self.tab_bar(ui, t));
+        let full = Rect::from_min_max(pos2(all.min.x, all.min.y + TAB_H + 6.0), all.max);
         let gap = t.gap;
         let w = (full.width() - gap) / 2.0;
         let left = Rect::from_min_size(full.min, vec2(w, full.height()));
         let right = Rect::from_min_size(pos2(full.min.x + w + gap, full.min.y), vec2(w, full.height()));
         ui.scope_builder(UiBuilder::new().max_rect(left), |ui| self.pane_ui(ui, t, Side::Local));
         ui.scope_builder(UiBuilder::new().max_rect(right), |ui| self.pane_ui(ui, t, Side::Remote));
-        ui.allocate_rect(full, Sense::hover());
+        ui.allocate_rect(all, Sense::hover());
+    }
+
+    /// One tab per connection, plus "+". Click switches, middle click or × closes.
+    /// The state is shown as a dot **and** in the text ("connecting …", "Not connected").
+    fn tab_bar(&mut self, ui: &mut Ui, t: &Tokens) {
+        let tabs = self.s.tabs();
+        let closable = tabs.len() > 1;
+        let mut act: Option<(&str, u32)> = None;
+        // Many tabs scroll sideways (mouse wheel with Shift, or Ctrl+Tab).
+        egui::ScrollArea::horizontal()
+            .id_salt("tab_bar")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for tab in &tabs {
+                        let label = match tab.state {
+                            "connecting" => trf("{name} – connecting …", &[("name", &tab.title)]),
+                            _ => tab.title.clone(),
+                        };
+                        // Long server names are shortened, the state text ("connecting …") is kept.
+                        let name: String = if tab.title.chars().count() > 24 {
+                            format!("{}…", tab.title.chars().take(23).collect::<String>())
+                        } else {
+                            tab.title.clone()
+                        };
+                        let shown = match tab.state {
+                            "connecting" => trf("{name} – connecting …", &[("name", &name)]),
+                            _ => name,
+                        };
+                        let font = FontId::proportional(12.5);
+                        let color = if tab.active { t.text } else { t.text_muted };
+                        let galley = ui.painter().layout_no_wrap(shown, font, color);
+                        let close_w = if closable { 22.0 } else { 0.0 };
+                        let w = (galley.size().x + 30.0 + close_w).max(96.0);
+                        let (rect, resp) = ui.allocate_exact_size(vec2(w, TAB_H), Sense::click());
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, tab.active, &label));
+                        let fill = if tab.active {
+                            t.surface
+                        } else if resp.hovered() {
+                            t.surface_alt
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        let stroke = if tab.active {
+                            Stroke::new(1.0, t.border)
+                        } else {
+                            Stroke::NONE
+                        };
+                        ui.painter()
+                            .rect(rect, t.r_small(), fill, stroke, egui::StrokeKind::Inside);
+                        if tab.active {
+                            let y = rect.bottom() - 1.5;
+                            ui.painter().line_segment(
+                                [pos2(rect.left() + 8.0, y), pos2(rect.right() - 8.0, y)],
+                                Stroke::new(2.0, t.accent),
+                            );
+                        }
+                        let dot = match tab.state {
+                            "online" => t.success,
+                            "connecting" => t.warning,
+                            _ => t.text_muted,
+                        };
+                        ui.painter()
+                            .circle_filled(rect.left_center() + vec2(13.0, 0.0), 3.5, dot);
+                        ui.painter()
+                            .galley(rect.left_center() + vec2(23.0, -galley.size().y / 2.0), galley, color);
+                        if closable {
+                            let cr = Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(18.0, 18.0));
+                            let cresp = ui
+                                .interact(cr, Id::unique(("tab_close", tab.id)), Sense::click())
+                                .on_hover_text(format!("{} ({})", tr("Close tab"), shortcut_text("Cmd+W")));
+                            cresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Close tab")));
+                            if cresp.hovered() {
+                                ui.painter().rect_filled(cr, t.r_small(), t.surface_alt);
+                            }
+                            if cresp.hovered() || tab.active || resp.hovered() {
+                                icons::paint(ui, cr.shrink(4.0), Icon::Close, t.text_muted);
+                            }
+                            if cresp.clicked() {
+                                act = Some(("close", tab.id));
+                            }
+                        }
+                        if resp.clicked() && act.is_none() {
+                            act = Some(("select", tab.id));
+                        }
+                        if resp.middle_clicked() && closable {
+                            act = Some(("close", tab.id));
+                        }
+                        let resp = resp.on_hover_text(label.clone());
+                        resp.context_menu(|ui| {
+                            if ui.button(tr("New tab")).clicked() {
+                                act = Some(("new", 0));
+                                ui.close();
+                            }
+                            if ui.add_enabled(closable, egui::Button::new(tr("Close tab"))).clicked() {
+                                act = Some(("close", tab.id));
+                                ui.close();
+                            }
+                        });
+                    }
+                    let tip = format!("{} ({})", tr("New tab"), shortcut_text("Cmd+T"));
+                    if icons::button(ui, t, Icon::Plus, &tip).clicked() {
+                        act = Some(("new", 0));
+                    }
+                })
+            });
+        match act {
+            Some(("select", id)) => {
+                self.exec("tab.select", json!({"tab": id}));
+            }
+            Some(("close", id)) => {
+                self.exec("tab.close", json!({"tab": id}));
+            }
+            Some(("new", _)) => {
+                self.exec("tab.new", json!({}));
+            }
+            _ => {}
+        }
     }
 
     fn pane_ui(&mut self, ui: &mut Ui, t: &Tokens, side: Side) {
         let rect = ui.max_rect();
-        let focused = self.s.focus == side;
+        let focused = self.s.tab.focus == side;
         let drop_target = self.drag.as_ref().is_some_and(|d| d.from != side)
             && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| rect.contains(p));
         let border = if drop_target {
@@ -758,7 +913,7 @@ impl App {
             .rect(rect, t.r(), t.surface, border, egui::StrokeKind::Inside);
         // Clicking anywhere in a pane focuses it.
         if ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))) {
-            self.s.focus = side;
+            self.s.tab.focus = side;
         }
 
         let inner = rect.shrink(1.0);
@@ -780,7 +935,7 @@ impl App {
                     }
                 }
                 Side::Remote => {
-                    let (name, proto) = match &self.s.conn {
+                    let (name, proto) = match &self.s.tab.conn {
                         Conn::Online { site } => (site.name.clone(), Some(site.protocol)),
                         Conn::Connecting { site, .. } => (trf("{name} – connecting …", &[("name", &site.name)]), None),
                         Conn::Off => (tr("Server").to_string(), None),
@@ -799,7 +954,7 @@ impl App {
                 ui.add_space(6.0);
                 let tip = format!("{} ({})", tr("New folder"), shortcut_text("Cmd+Shift+N"));
                 if icons::button_ex(ui, t, Icon::NewFolder, &tip, false, usable).clicked() {
-                    self.s.focus = side;
+                    self.s.tab.focus = side;
                     self.run("file.mkdir");
                 }
                 let tip = format!("{} (F5)", tr("Refresh"));
@@ -923,7 +1078,7 @@ impl App {
             area = area.vertical_scroll_offset(off);
         }
         let scroll_out = area
-            .id_salt(("rows", side as u8))
+            .id_salt(("rows", side as u8, self.s.active_tab))
             .max_height(list_h)
             .min_scrolled_height(list_h)
             .auto_shrink(false)
@@ -1075,7 +1230,7 @@ impl App {
             self.transfer(side, names);
         }
         if let Some(id) = run_cmd {
-            self.s.focus = side;
+            self.s.tab.focus = side;
             self.run(id);
         }
         if go_up {
@@ -1239,7 +1394,7 @@ impl App {
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Center)));
         let ui = &mut child;
         ui.add_space((rect.height() / 2.0 - 90.0).max(10.0));
-        if let Conn::Connecting { site, .. } = &self.s.conn {
+        if let Conn::Connecting { site, .. } = &self.s.tab.conn {
             ui.add(egui::Spinner::new().size(28.0).color(t.accent));
             ui.add_space(10.0);
             ui.label(RichText::new(trf("Connecting to {host} …", &[("host", &site.host)])).size(15.0));
@@ -1531,11 +1686,20 @@ impl App {
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.spacing_mut().interact_size.y = 18.0;
+                // With several tabs, each line says which server it is about.
+                let tabs = self.s.tab_order.len() > 1;
                 for line in &self.s.log {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         let ts = line.time.with_timezone(&chrono_local()).format("%H:%M:%S").to_string();
                         ui.label(RichText::new(ts).monospace().color(t.text_muted));
+                        if tabs && !line.source.is_empty() {
+                            ui.label(
+                                RichText::new(format!("[{}]", line.source))
+                                    .monospace()
+                                    .color(t.text_muted),
+                            );
+                        }
                         let (prefix, c) = match line.kind {
                             LogKind::Info => ("  ", t.text),
                             LogKind::Command => ("› ", t.accent),
@@ -1552,7 +1716,7 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let (dot, text, lock) = match &self.s.conn {
+            let (dot, text, lock) = match &self.s.tab.conn {
                 Conn::Off => (t.text_muted, tr("Not connected").to_string(), None),
                 Conn::Connecting { site, .. } => {
                     (t.warning, trf("Connecting to {host} …", &[("host", &site.host)]), None)

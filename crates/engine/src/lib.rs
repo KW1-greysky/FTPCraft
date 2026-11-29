@@ -177,6 +177,10 @@ pub struct Transfer {
     pub resume: bool,
     /// Pause/cancel switch shared with the worker thread.
     pub ctl: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
+    /// Tab the transfer was started from (demo transfers land in its file system).
+    pub tab: u32,
+    /// Real transfers: which server connection pool runs it (see [`pool_key`]).
+    pub pool_key: Option<String>,
 }
 
 impl Transfer {
@@ -210,6 +214,8 @@ pub struct LogLine {
     pub time: DateTime<Utc>,
     pub kind: LogKind,
     pub text: String,
+    /// Server name of the tab the line came from (empty when not connected).
+    pub source: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,15 +272,98 @@ impl Default for Settings {
     }
 }
 
-pub struct Session {
-    pub local_fs: Box<dyn Vfs>,
-    pub remote_fs: Option<Box<dyn Vfs>>,
+/// Most tabs open at the same time.
+pub const MAX_TABS: usize = 16;
+
+/// One tab: its own two panes and its own server connection.
+pub struct Tab {
+    pub id: u32,
     pub local: Pane,
     pub remote: Pane,
     pub focus: Side,
+    pub conn: Conn,
+    /// Demo server file system (real servers live in the worker thread).
+    pub remote_fs: Option<Box<dyn Vfs>>,
+    /// Background connection (real servers).
+    pub(crate) worker: Option<Worker>,
+    pub(crate) pending: HashMap<u64, Pending>,
+    pub(crate) connect_ctx: Option<ConnectCtx>,
+    /// Transfer pool of the current connection (set while online with a real server).
+    pub(crate) pool_key: Option<String>,
+}
+
+impl Tab {
+    fn new(id: u32, local: Pane) -> Self {
+        Self {
+            id,
+            local,
+            remote: Pane::new(VPath::root()),
+            focus: Side::Local,
+            conn: Conn::Off,
+            remote_fs: None,
+            worker: None,
+            pending: HashMap::new(),
+            connect_ctx: None,
+            pool_key: None,
+        }
+    }
+
+    /// Server name, or "Not connected".
+    pub fn title(&self) -> String {
+        match &self.conn {
+            Conn::Off => tr("Not connected").to_string(),
+            Conn::Connecting { site, .. } | Conn::Online { site } => site.name.clone(),
+        }
+    }
+
+    pub fn state(&self) -> &'static str {
+        match self.conn {
+            Conn::Off => "off",
+            Conn::Connecting { .. } => "connecting",
+            Conn::Online { .. } => "online",
+        }
+    }
+
+    fn busy(&self) -> bool {
+        matches!(self.conn, Conn::Connecting { .. }) || !self.pending.is_empty()
+    }
+}
+
+/// A tab as shown in the tab bar.
+#[derive(Clone, Debug, Serialize)]
+pub struct TabInfo {
+    pub id: u32,
+    pub title: String,
+    /// `off`, `connecting` or `online`.
+    pub state: &'static str,
+    pub active: bool,
+}
+
+/// Transfers to the same server share one pool, whichever tab started them.
+pub(crate) fn pool_key(site: &Site) -> String {
+    format!(
+        "{}://{}@{}:{}",
+        site.protocol.label().to_ascii_lowercase(),
+        site.user,
+        site.host.to_ascii_lowercase(),
+        site.port
+    )
+}
+
+pub struct Session {
+    pub local_fs: Box<dyn Vfs>,
+    /// The tab commands work on: the active tab, except briefly while a command or a
+    /// background message for another tab is handled (see [`Session::execute`]).
+    pub tab: Tab,
+    /// All other tabs.
+    pub(crate) others: Vec<Tab>,
+    /// Tab ids in display order.
+    pub tab_order: Vec<u32>,
+    /// The tab the user sees.
+    pub active_tab: u32,
+    next_tab: u32,
     pub sites: Vec<Site>,
     pub selected_site: Option<u32>,
-    pub conn: Conn,
     pub transfers: Vec<Transfer>,
     pub next_id: u64,
     pub log: Vec<LogLine>,
@@ -284,10 +373,6 @@ pub struct Session {
     pub now: f64,
     /// Demo mode: fake servers and simulated transfers.
     pub demo: bool,
-    /// Background connection (real servers).
-    pub(crate) worker: Option<Worker>,
-    pub(crate) pending: HashMap<u64, Pending>,
-    pub(crate) connect_ctx: Option<ConnectCtx>,
     /// Things the user should see: dialogs to open, errors, notices. See [`Session::take_events`].
     pub events: Vec<Event>,
     /// Passwords typed this session, by `user@host:port`. Memory only, never logged.
@@ -297,9 +382,9 @@ pub struct Session {
     pub store: Option<store::Store>,
     /// Use the system keychain for passwords (off in tests).
     pub use_keychain: bool,
-    /// Connection settings for transfer workers (same server as browsing).
-    pub(crate) conn_spec: Option<ConnectSpec>,
-    pub(crate) pool: Option<transfer::Pool>,
+    /// Transfer pools by [`pool_key`]. A pool lives while a tab is connected to its server
+    /// or transfers for it are still queued or running (so closing a tab does not stop them).
+    pub(crate) pools: HashMap<String, transfer::Pool>,
     /// FTPCraft's own password vault (if a config folder exists).
     pub vault: Option<vault::Vault>,
     /// Passwords waiting to be saved until the vault is unlocked: (account, password).
@@ -420,13 +505,13 @@ impl Session {
     pub fn with(local_fs: Box<dyn Vfs>, start: VPath, sites: Vec<Site>, demo: bool) -> Self {
         let mut s = Self {
             local_fs,
-            remote_fs: None,
-            local: Pane::new(start),
-            remote: Pane::new(VPath::root()),
-            focus: Side::Local,
+            tab: Tab::new(1, Pane::new(start)),
+            others: Vec::new(),
+            tab_order: vec![1],
+            active_tab: 1,
+            next_tab: 2,
             sites,
             selected_site: None,
-            conn: Conn::Off,
             transfers: Vec::new(),
             next_id: 1,
             log: Vec::new(),
@@ -434,41 +519,238 @@ impl Session {
             queue_paused: false,
             now: 0.0,
             demo,
-            worker: None,
-            pending: HashMap::new(),
-            connect_ctx: None,
             events: Vec::new(),
             secrets: HashMap::new(),
             known_hosts: KnownHosts::in_memory(),
             store: None,
             use_keychain: false,
-            conn_spec: None,
-            pool: None,
+            pools: HashMap::new(),
             vault: None,
             vault_queue: Vec::new(),
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
-            s.local.path = s.local_fs.home();
+            s.tab.local.path = s.local_fs.home();
             let _ = s.reload(Side::Local);
         }
         s
     }
 
     /// Run a registered command. This is the only way panels, CLI and MCP change state.
+    /// `params.tab` (a tab id) runs it in that tab instead of the active one.
     pub fn execute(&mut self, id: &str, params: &Json) -> Result<Json> {
         let Some(spec) = cmd::find(id) else {
             return err(trf("Unknown command: {id}", &[("id", id)]));
         };
-        if let Err(reason) = (spec.enabled)(self) {
-            return err(reason);
+        let target = match params.get("tab") {
+            None | Some(Json::Null) => self.active_tab,
+            Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                Some(n) => n,
+                None => return err(tr("tab must be a tab id")),
+            },
+        };
+        if !self.enter_tab(target) {
+            return err(trf("Unknown tab: {id}", &[("id", &target.to_string())]));
         }
-        (spec.run)(self, params)
+        let first_event = self.events.len();
+        let r = match (spec.enabled)(self) {
+            Err(reason) => err(reason),
+            Ok(()) => (spec.run)(self, params),
+        };
+        self.tag_events(first_event);
+        self.enter_tab(self.active_tab);
+        r
+    }
+
+    // ---- tabs ----------------------------------------------------------------------------------
+
+    /// Make tab `id` the one commands work on. False if there is no such tab.
+    pub(crate) fn enter_tab(&mut self, id: u32) -> bool {
+        if self.tab.id == id {
+            return true;
+        }
+        match self.others.iter_mut().find(|t| t.id == id) {
+            Some(t) => {
+                std::mem::swap(&mut self.tab, t);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Questions that rerun a command (password, host key, vault) get the tab they belong to,
+    /// so answering them works even after the user switched tabs.
+    fn tag_events(&mut self, from: usize) {
+        let id = self.tab.id;
+        for e in self.events.iter_mut().skip(from) {
+            let params = match e {
+                Event::HostKeyUnknown { params, .. } | Event::PasswordRequired { params, .. } => params,
+                Event::VaultLocked {
+                    command: Some(_),
+                    params,
+                } => params,
+                _ => continue,
+            };
+            if params.is_null() {
+                *params = json!({});
+            }
+            if let Some(o) = params.as_object_mut() {
+                o.insert("tab".into(), json!(id));
+            }
+        }
+    }
+
+    /// Run `f` once in the context of every tab (in display order).
+    pub(crate) fn for_each_tab(&mut self, mut f: impl FnMut(&mut Session)) {
+        let back = self.tab.id;
+        for id in self.tab_order.clone() {
+            if self.enter_tab(id) {
+                f(self);
+            }
+        }
+        self.enter_tab(back);
+    }
+
+    fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
+        std::iter::once(&self.tab).chain(self.others.iter())
+    }
+
+    /// Tabs in display order, for the tab bar.
+    pub fn tabs(&self) -> Vec<TabInfo> {
+        self.tab_order
+            .iter()
+            .filter_map(|id| self.all_tabs().find(|t| t.id == *id))
+            .map(|t| TabInfo {
+                id: t.id,
+                title: t.title(),
+                state: t.state(),
+                active: t.id == self.active_tab,
+            })
+            .collect()
+    }
+
+    /// Saved servers some tab is connected to: (site id, online; false = still connecting).
+    pub fn connected_sites(&self) -> Vec<(u32, bool)> {
+        self.all_tabs()
+            .filter_map(|t| match &t.conn {
+                Conn::Online { site } => Some((site.id, true)),
+                Conn::Connecting { site, .. } => Some((site.id, false)),
+                Conn::Off => None,
+            })
+            .filter(|(id, _)| *id != 0)
+            .collect()
+    }
+
+    /// Open a new tab next to the current one (same local folder) and make it the current
+    /// and active tab. Returns its id.
+    pub(crate) fn open_tab(&mut self) -> Result<u32> {
+        if self.tab_order.len() >= MAX_TABS {
+            return err(trf("At most {count} tabs", &[("count", &MAX_TABS.to_string())]));
+        }
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let mut local = self.tab.local.clone();
+        local.back.clear();
+        local.fwd.clear();
+        let pos = self
+            .tab_order
+            .iter()
+            .position(|t| *t == self.tab.id)
+            .map_or(self.tab_order.len(), |p| p + 1);
+        self.tab_order.insert(pos, id);
+        self.others.push(Tab::new(id, local));
+        self.active_tab = id;
+        self.enter_tab(id);
+        Ok(id)
+    }
+
+    /// Close the current tab. Its transfers keep running. The last tab is not closed but
+    /// disconnected.
+    pub(crate) fn close_tab(&mut self) {
+        let id = self.tab.id;
+        if self.tab_order.len() <= 1 || self.others.is_empty() {
+            self.disconnect_tab();
+            return;
+        }
+        // Demo transfers land in this tab's file system, which goes away with it.
+        for t in &mut self.transfers {
+            if t.tab == id
+                && t.payload.is_some()
+                && matches!(t.state, TState::Queued | TState::Running | TState::Paused)
+            {
+                t.state = TState::Failed(tr("The tab was closed").into());
+                t.speed = 0.0;
+            }
+        }
+        if let Conn::Online { site } | Conn::Connecting { site, .. } = &self.tab.conn {
+            let host = site.host.clone();
+            self.log(LogKind::Info, trf("Disconnected from {host}", &[("host", &host)]));
+        }
+        let pos = self.tab_order.iter().position(|t| *t == id).unwrap_or(0);
+        self.tab_order.retain(|t| *t != id);
+        let next = self
+            .tab_order
+            .get(pos.min(self.tab_order.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or(self.active_tab);
+        if self.active_tab == id {
+            self.active_tab = next;
+        }
+        // Take the next tab out of `others` and drop the closed one (and with it the browsing
+        // connection). Transfer pools stay; see `gc_pools`.
+        if let Some(p) = self.others.iter().position(|t| t.id == next) {
+            let closed = std::mem::replace(&mut self.tab, self.others.swap_remove(p));
+            drop(closed);
+        }
+        self.gc_pools();
+    }
+
+    /// Disconnect the current tab (log line, connection dropped, demo transfers back to queued).
+    pub(crate) fn disconnect_tab(&mut self) {
+        if let Conn::Online { site } | Conn::Connecting { site, .. } = &self.tab.conn {
+            let host = site.host.clone();
+            self.log(LogKind::Info, trf("Disconnected from {host}", &[("host", &host)]));
+        }
+        self.drop_connection();
+        let id = self.tab.id;
+        for t in &mut self.transfers {
+            if t.tab == id && t.payload.is_some() && t.state == TState::Running {
+                t.state = TState::Queued;
+            }
+        }
+    }
+
+    /// Drop pools no tab is connected with and no transfer still needs.
+    fn gc_pools(&mut self) {
+        let used: std::collections::HashSet<String> = self
+            .all_tabs()
+            .filter_map(|t| t.pool_key.clone())
+            .chain(
+                self.transfers
+                    .iter()
+                    .filter(|t| matches!(t.state, TState::Queued | TState::Running))
+                    .filter_map(|t| t.pool_key.clone()),
+            )
+            .collect();
+        self.pools.retain(|k, _| used.contains(k));
+    }
+
+    /// Whether a transfer can start now (its server pool or, in the demo, its tab is there).
+    fn can_run(&self, t: &Transfer) -> bool {
+        match &t.pool_key {
+            Some(k) => self.pools.contains_key(k),
+            None => {
+                t.payload.is_some()
+                    && self
+                        .all_tabs()
+                        .any(|x| x.id == t.tab && matches!(x.conn, Conn::Online { .. }))
+            }
+        }
     }
 
     /// Connection, folders and transfer counts, without changing anything.
     pub fn execute_readonly_state(&self) -> Json {
-        let conn = match &self.conn {
+        let conn = match &self.tab.conn {
             Conn::Off => json!({"state": "off"}),
             Conn::Connecting { site, .. } => json!({"state": "connecting", "host": site.host}),
             Conn::Online { site } => {
@@ -477,26 +759,28 @@ impl Session {
         };
         json!({
             "demo": self.demo,
+            "tab": self.tab.id,
+            "tabs": self.tabs(),
             "connection": conn,
-            "local": self.local.path.to_string(),
-            "remote": if self.is_online() { Json::String(self.remote.path.to_string()) } else { Json::Null },
-            "localSelected": self.local.selected,
-            "remoteSelected": self.remote.selected,
+            "local": self.tab.local.path.to_string(),
+            "remote": if self.is_online() { Json::String(self.tab.remote.path.to_string()) } else { Json::Null },
+            "localSelected": self.tab.local.selected,
+            "remoteSelected": self.tab.remote.selected,
             "transfers": self.transfers.iter().map(Transfer::to_json).collect::<Vec<_>>(),
         })
     }
 
     pub fn pane(&self, side: Side) -> &Pane {
         match side {
-            Side::Local => &self.local,
-            Side::Remote => &self.remote,
+            Side::Local => &self.tab.local,
+            Side::Remote => &self.tab.remote,
         }
     }
 
     pub fn pane_mut(&mut self, side: Side) -> &mut Pane {
         match side {
-            Side::Local => &mut self.local,
-            Side::Remote => &mut self.remote,
+            Side::Local => &mut self.tab.local,
+            Side::Remote => &mut self.tab.remote,
         }
     }
 
@@ -504,18 +788,20 @@ impl Session {
         match side {
             Side::Local => Ok(&mut self.local_fs),
             Side::Remote => self
+                .tab
                 .remote_fs
                 .as_mut()
                 .ok_or_else(|| EngineError(tr("Not connected").into())),
         }
     }
 
+    /// The current tab is connected.
     pub fn is_online(&self) -> bool {
-        matches!(self.conn, Conn::Online { .. })
+        matches!(self.tab.conn, Conn::Online { .. })
     }
 
     pub fn online_site(&self) -> Option<&Site> {
-        match &self.conn {
+        match &self.tab.conn {
             Conn::Online { site } => Some(site),
             _ => None,
         }
@@ -525,11 +811,22 @@ impl Session {
         self.sites.iter().find(|s| s.id == id)
     }
 
+    /// Log a line for the current tab's server.
     pub fn log(&mut self, kind: LogKind, text: String) {
+        let source = match &self.tab.conn {
+            Conn::Off => String::new(),
+            Conn::Connecting { site, .. } | Conn::Online { site } => site.name.clone(),
+        };
+        self.log_from(kind, text, source);
+    }
+
+    /// Log a line with an explicit server name.
+    pub fn log_from(&mut self, kind: LogKind, text: String, source: String) {
         self.log.push(LogLine {
             time: Utc::now(),
             kind,
             text,
+            source,
         });
         if self.log.len() > MAX_LOG {
             let cut = self.log.len() - MAX_LOG;
@@ -544,7 +841,7 @@ impl Session {
 
     pub(crate) fn reload_select(&mut self, side: Side, select: Option<String>) -> Result<()> {
         let path = self.pane(side).path.clone();
-        if side == Side::Remote && self.worker.is_some() {
+        if side == Side::Remote && self.tab.worker.is_some() {
             return self.send(Op::List(path), Pending::Reload { side, select });
         }
         let listing = self.fs_mut(side)?.list(&path)?;
@@ -582,7 +879,7 @@ impl Session {
         if side == Side::Remote {
             let p = target.to_string();
             self.log(LogKind::Command, format!("LIST {p}"));
-            if self.worker.is_some() {
+            if self.tab.worker.is_some() {
                 return self.send(
                     Op::List(target.clone()),
                     Pending::Navigate {
@@ -624,7 +921,7 @@ impl Session {
     /// Run a file operation. Local and demo work immediately; a server connection runs it
     /// in the background and reports through [`Session::events`].
     pub(crate) fn fs_op(&mut self, side: Side, op: Op, after: After) -> Result<Json> {
-        if side == Side::Remote && self.worker.is_some() {
+        if side == Side::Remote && self.tab.worker.is_some() {
             self.send(op, Pending::Op { side, after })?;
             return Ok(json!({"status": "pending"}));
         }
@@ -655,6 +952,35 @@ impl Session {
                 }
                 (json!({"deleted": deleted, "failed": errors.len()}), None)
             }
+            OpOut::Changed {
+                changed,
+                failed,
+                skipped,
+                errors,
+            } => {
+                for e in &errors {
+                    self.log(LogKind::Error, e.clone());
+                }
+                let mut message = trf("{count} changed", &[("count", &changed.to_string())]);
+                if skipped > 0 {
+                    message.push_str(" · ");
+                    message.push_str(&trf("{count} links skipped", &[("count", &skipped.to_string())]));
+                }
+                self.events.push(Event::Notice { message });
+                if failed > 0 {
+                    let first = errors.first().cloned().unwrap_or_default();
+                    self.events.push(Event::Error {
+                        message: trf(
+                            "{count} could not be changed, e.g. {error}",
+                            &[("count", &failed.to_string()), ("error", &first)],
+                        ),
+                    });
+                }
+                (
+                    json!({"changed": changed, "failed": failed, "skipped": skipped}),
+                    after.select,
+                )
+            }
             _ => (json!({}), after.select),
         }
     }
@@ -664,13 +990,13 @@ impl Session {
             Pending::Navigate { side, .. } | Pending::Reload { side, .. } => Some(*side),
             Pending::Op { .. } => None,
         };
-        let Some(id) = self.worker.as_mut().and_then(|w| w.send(op)) else {
+        let Some(id) = self.tab.worker.as_mut().and_then(|w| w.send(op)) else {
             return err(tr("The connection was lost"));
         };
         if let Some(side) = loading_side {
             self.pane_mut(side).loading = true;
         }
-        self.pending.insert(id, pending);
+        self.tab.pending.insert(id, pending);
         Ok(())
     }
 
@@ -680,16 +1006,15 @@ impl Session {
     }
 
     /// Something is still running (connecting, server operations, demo transfers).
+    /// Something is still running in any tab, or a transfer is waiting that can start.
     pub fn busy(&self) -> bool {
-        matches!(self.conn, Conn::Connecting { .. })
-            || !self.pending.is_empty()
+        self.all_tabs().any(Tab::busy)
             || self.transfers.iter().any(|t| t.state == TState::Running)
-            || (self.is_online()
-                && !self.queue_paused
+            || (!self.queue_paused
                 && self
                     .transfers
                     .iter()
-                    .any(|t| matches!(t.state, TState::Queued | TState::Running)))
+                    .any(|t| t.state == TState::Queued && self.can_run(t)))
     }
 
     /// Block until nothing is running or `timeout` passed (CLI, tests).
@@ -706,7 +1031,7 @@ impl Session {
     // ---- background messages ---------------------------------------------------------------
 
     fn poll_worker(&mut self) {
-        let Some(w) = &self.worker else { return };
+        let Some(w) = &self.tab.worker else { return };
         for m in w.poll() {
             match m {
                 Msg::Connected {
@@ -717,7 +1042,7 @@ impl Session {
                 Msg::Failed(e) => self.on_connect_failed(e),
                 Msg::Done { id, result } => self.on_done(id, result),
                 Msg::Closed => {
-                    if self.worker.is_some() {
+                    if self.tab.worker.is_some() {
                         let was_online = self.is_online();
                         self.drop_connection();
                         if was_online {
@@ -732,30 +1057,35 @@ impl Session {
         }
     }
 
+    /// Drop the current tab's connection. If no other tab is connected to the same server,
+    /// its running transfers stop and continue from where they are after reconnecting.
     pub(crate) fn drop_connection(&mut self) {
-        // Running transfers stop and continue from where they are after reconnecting.
-        for t in &mut self.transfers {
-            if t.state == TState::Running && t.local_path.is_some() {
-                if let Some(c) = &t.ctl {
-                    c.store(transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
+        if let Some(key) = self.tab.pool_key.take()
+            && !self.others.iter().any(|t| t.pool_key.as_ref() == Some(&key))
+        {
+            for t in &mut self.transfers {
+                if t.state == TState::Running && t.pool_key.as_ref() == Some(&key) {
+                    if let Some(c) = &t.ctl {
+                        c.store(transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    t.state = TState::Queued;
+                    t.resume = true;
+                    t.speed = 0.0;
+                    t.ctl = None;
                 }
-                t.state = TState::Queued;
-                t.resume = true;
-                t.speed = 0.0;
             }
+            self.pools.remove(&key);
         }
-        self.pool = None;
-        self.conn_spec = None;
-        self.worker = None;
-        self.pending.clear();
-        self.remote_fs = None;
-        self.remote = Pane::new(VPath::root());
-        self.conn = Conn::Off;
-        self.connect_ctx = None;
+        self.tab.worker = None;
+        self.tab.pending.clear();
+        self.tab.remote_fs = None;
+        self.tab.remote = Pane::new(VPath::root());
+        self.tab.conn = Conn::Off;
+        self.tab.connect_ctx = None;
     }
 
     fn on_connected(&mut self, home: VPath, key_type: String, fingerprint: String) {
-        let Some(ctx) = self.connect_ctx.take() else { return };
+        let Some(ctx) = self.tab.connect_ctx.take() else { return };
         if ctx.remember {
             match self
                 .known_hosts
@@ -797,16 +1127,20 @@ impl Session {
             spec.known_fingerprint = Some(fingerprint.clone());
         }
         spec.accept_fingerprint = None;
-        // Up to 8 workers; each connects only when it gets its first job.
-        self.pool = Some(transfer::Pool::new(spec.clone(), 8));
-        self.conn_spec = Some(spec);
+        // Up to 8 workers; each connects only when it gets its first job. A second tab on the
+        // same server reuses the pool that is already there.
+        let key = pool_key(&ctx.site);
+        self.pools
+            .entry(key.clone())
+            .or_insert_with(|| transfer::Pool::new(spec, 8));
+        self.tab.pool_key = Some(key);
         self.log(LogKind::Reply, trf("Logged in as {user}", &[("user", &ctx.site.user)]));
         let target = match VPath::parse(&ctx.site.remote_dir) {
             Ok(p) if !ctx.site.remote_dir.trim().is_empty() => p,
             _ => home.clone(),
         };
-        self.remote = Pane::new(target.clone());
-        self.conn = Conn::Online { site: ctx.site };
+        self.tab.remote = Pane::new(target.clone());
+        self.tab.conn = Conn::Online { site: ctx.site };
         let p = target.to_string();
         self.log(LogKind::Command, format!("LIST {p}"));
         let fallback = (target != home).then_some(home);
@@ -823,7 +1157,7 @@ impl Session {
     }
 
     fn on_connect_failed(&mut self, e: ConnectError) {
-        let ctx = self.connect_ctx.take();
+        let ctx = self.tab.connect_ctx.take();
         self.drop_connection();
         let Some(ctx) = ctx else { return };
         let site = &ctx.site;
@@ -890,7 +1224,7 @@ impl Session {
     }
 
     fn on_done(&mut self, id: u64, result: std::result::Result<OpOut, ftpcraft_vfs::VfsError>) {
-        let Some(pending) = self.pending.remove(&id) else {
+        let Some(pending) = self.tab.pending.remove(&id) else {
             return;
         };
         match (pending, result) {
@@ -906,7 +1240,7 @@ impl Session {
             ) => {
                 self.arrive(side, target, hist, l, select);
                 if side == Side::Remote {
-                    let n = self.remote.listing.len().to_string();
+                    let n = self.tab.remote.listing.len().to_string();
                     self.log(
                         LogKind::Reply,
                         trf("Directory listing received: {count} entries", &[("count", &n)]),
@@ -983,24 +1317,28 @@ impl Session {
     /// Returns true while something is in progress (the UI keeps repainting).
     pub fn tick(&mut self, dt: f64) -> bool {
         self.now += dt;
-        self.poll_worker();
-        let mut busy = self.worker.is_some() && self.busy();
-        if let Conn::Connecting { site, since } = &self.conn
-            && self.worker.is_none()
-        {
-            busy = true;
-            if self.now - since > 0.9 {
+        // Every tab, also those in the background: connections finish, listings arrive.
+        self.for_each_tab(|s| {
+            let first_event = s.events.len();
+            s.poll_worker();
+            if let Conn::Connecting { site, since } = &s.tab.conn
+                && s.tab.worker.is_none()
+                && s.now - since > 0.9
+            {
                 let site = site.clone();
-                demo::finish_connect(self, site);
+                demo::finish_connect(s, site);
             }
-        }
-        if self.is_online() && !self.queue_paused && self.worker.is_none() {
+            s.tag_events(first_event);
+        });
+        let mut busy = self.all_tabs().any(Tab::busy);
+        if !self.queue_paused {
             busy |= demo::advance_transfers(self, dt);
         }
-        if self.pool.is_some() {
+        if !self.pools.is_empty() {
             self.run_transfers(dt);
             busy |= self.transfers.iter().any(|t| t.state == TState::Running);
         }
+        self.gc_pools();
         busy
     }
 }
@@ -1008,9 +1346,8 @@ impl Session {
 impl Session {
     /// Start queued real transfers (up to the parallel limit) and apply worker reports.
     fn run_transfers(&mut self, dt: f64) {
-        use std::sync::atomic::{AtomicU8, Ordering};
-        let Some(pool) = &self.pool else { return };
-        if !self.queue_paused && self.is_online() {
+        use std::sync::atomic::AtomicU8;
+        if !self.queue_paused {
             let mut free = self
                 .settings
                 .parallel
@@ -1025,6 +1362,10 @@ impl Session {
                 if t.state != TState::Queued {
                     continue;
                 }
+                // Waits until a tab connects to its server again.
+                let Some(pool) = t.pool_key.as_ref().and_then(|k| self.pools.get(k)) else {
+                    continue;
+                };
                 let ctl = std::sync::Arc::new(AtomicU8::new(transfer::RUN));
                 let job = transfer::Job {
                     id: t.id,
@@ -1043,8 +1384,9 @@ impl Session {
                 }
             }
         }
-        let msgs = pool.poll();
+        let msgs: Vec<transfer::XMsg> = self.pools.values().flat_map(transfer::Pool::poll).collect();
         let mut finished = Vec::new();
+        let mut failed = Vec::new();
         for m in msgs {
             let id = match &m {
                 transfer::XMsg::Total { id, .. }
@@ -1074,7 +1416,13 @@ impl Session {
                     t.speed = 0.0;
                     t.state = TState::Done;
                     t.ctl = None;
-                    finished.push((t.direction, t.name.clone(), t.size, t.to_dir.clone()));
+                    finished.push((
+                        t.direction,
+                        t.name.clone(),
+                        t.size,
+                        t.to_dir.clone(),
+                        t.pool_key.clone(),
+                    ));
                 }
                 transfer::XMsg::Stopped { done, .. } => {
                     t.done = done as f64;
@@ -1090,33 +1438,39 @@ impl Session {
                     t.ctl = None;
                     t.resume = true;
                     t.state = TState::Failed(error.clone());
-                    let line = format!("{}: {error}", t.name);
-                    self.log.push(LogLine {
-                        time: Utc::now(),
-                        kind: LogKind::Error,
-                        text: line,
-                    });
+                    failed.push(format!("{}: {error}", t.name));
                 }
             }
         }
-        let _ = Ordering::Relaxed;
-        for (dir, name, size, to_dir) in finished {
-            let key = if dir == Direction::Upload {
+        for line in failed {
+            self.log(LogKind::Error, line);
+        }
+        for (dir, name, size, to_dir, pool) in finished {
+            let text = if dir == Direction::Upload {
                 "Uploaded: {name} ({size})"
             } else {
                 "Downloaded: {name} ({size})"
             };
             let sz = ftpcraft_i18n::fmt_size(size);
-            self.log(LogKind::Reply, trf(key, &[("name", &name), ("size", &sz)]));
-            let side = if dir == Direction::Upload {
-                Side::Remote
-            } else {
-                Side::Local
-            };
-            if self.pane(side).path == to_dir {
-                let _ = self.reload(side);
-            }
+            self.log(LogKind::Reply, trf(text, &[("name", &name), ("size", &sz)]));
+            self.reload_where(dir, &to_dir, pool.as_deref());
         }
+    }
+
+    /// After a finished transfer: reload every tab that shows the target folder (for uploads
+    /// only tabs connected to the same server).
+    pub(crate) fn reload_where(&mut self, dir: Direction, to_dir: &VPath, pool: Option<&str>) {
+        let side = if dir == Direction::Upload {
+            Side::Remote
+        } else {
+            Side::Local
+        };
+        self.for_each_tab(|s| {
+            let same_server = side == Side::Local || pool.is_none() || s.tab.pool_key.as_deref() == pool;
+            if same_server && s.pane(side).path == *to_dir && (side == Side::Local || s.is_online()) {
+                let _ = s.reload(side);
+            }
+        });
     }
 }
 

@@ -135,8 +135,14 @@ pub fn definitions(p: &crate::Policy) -> Vec<Json> {
             tool(
                 "chmod_remote",
                 "Change permissions",
-                "Set Unix permissions on the server.",
-                json!({"path": s("File or folder"), "mode": s("Octal, e.g. 644 or 755")}),
+                "Set Unix permissions on the server. With recursive=true on a folder, also everything inside it \
+                 (symbolic links are skipped, never followed).",
+                json!({
+                    "path": s("File or folder"),
+                    "mode": s("Octal, e.g. 644 or 755"),
+                    "recursive": b("Also change everything inside the folder"),
+                    "apply": {"type": "string", "enum": ["all", "files", "dirs"], "description": "With recursive: which entries to change (default all)"},
+                }),
                 &["path", "mode"],
                 false,
                 false,
@@ -202,7 +208,7 @@ fn need_online(s: &Session) -> Result<(), String> {
 /// Open a remote folder and fail if we didn't get there.
 fn remote_cd(s: &mut Session, dir: &VPath) -> Result<(), String> {
     exec(s, "pane.open", json!({"side": "remote", "path": dir.to_string()}))?;
-    if s.remote.path == *dir {
+    if s.tab.remote.path == *dir {
         Ok(())
     } else {
         Err(format!("cannot open {dir}"))
@@ -212,7 +218,7 @@ fn remote_cd(s: &mut Session, dir: &VPath) -> Result<(), String> {
 fn local_cd(s: &mut Session, dir: &std::path::Path) -> Result<(), String> {
     let v = LocalFs::from_os(dir).map_err(|e| e.to_string())?;
     exec(s, "pane.open", json!({"side": "local", "path": v.to_string()}))?;
-    if s.local.path == v {
+    if s.tab.local.path == v {
         Ok(())
     } else {
         Err(format!("cannot open {}", dir.display()))
@@ -304,14 +310,14 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
     }
     match name {
         "status" => {
-            let conn = match &s.conn {
+            let conn = match &s.tab.conn {
                 Conn::Off => json!({"state": "disconnected"}),
                 Conn::Connecting { site, .. } => json!({"state": "connecting", "server": site.name}),
                 Conn::Online { site } => json!({"state": "connected", "server": site.name, "protocol": site.protocol, "host": site.host}),
             };
             Ok(json!({
                 "connection": conn,
-                "remote_folder": s.is_online().then(|| s.remote.path.to_string()),
+                "remote_folder": s.is_online().then(|| s.tab.remote.path.to_string()),
                 "remote_root": p.remote_root.to_string(),
                 "read_only": p.read_only,
                 "allow_destructive": p.allow_destructive,
@@ -347,22 +353,22 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             exec(s, "site.connect", params)?;
             need_online(s)?;
             // Start inside the allowed remote area.
-            if !s.remote.path.segments().starts_with(p.remote_root.segments()) {
+            if !s.tab.remote.path.segments().starts_with(p.remote_root.segments()) {
                 remote_cd(s, &p.remote_root)?;
             }
-            Ok(json!({"connected": site.name, "folder": s.remote.path.to_string()}))
+            Ok(json!({"connected": site.name, "folder": s.tab.remote.path.to_string()}))
         }
         "disconnect" => exec(s, "site.disconnect", json!({})).map(|_| json!({"disconnected": true})),
         "list_remote" => {
             need_online(s)?;
             let dir = p.remote(arg(a, "path")?).map_err(|d| d.0)?;
             remote_cd(s, &dir)?;
-            Ok(json!({"path": dir.to_string(), "entries": entries(&s.remote.listing), "truncated": s.remote.truncated}))
+            Ok(json!({"path": dir.to_string(), "entries": entries(&s.tab.remote.listing), "truncated": s.tab.remote.truncated}))
         }
         "list_local" => {
             let dir = p.local_read(&PathBuf::from(arg(a, "path")?)).map_err(|d| d.0)?;
             local_cd(s, &dir)?;
-            Ok(json!({"path": dir, "entries": entries(&s.local.listing)}))
+            Ok(json!({"path": dir, "entries": entries(&s.tab.local.listing)}))
         }
         "download" => {
             need_online(s)?;
@@ -373,7 +379,7 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             }
             let (parent, name) = split(&remote)?;
             remote_cd(s, &parent)?;
-            if !s.remote.listing.iter().any(|e| e.name == name) {
+            if !s.tab.remote.listing.iter().any(|e| e.name == name) {
                 return Err(format!("not found on the server: {remote}"));
             }
             local_cd(s, &local_dir)?;
@@ -406,7 +412,7 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             let (parent, name) = split(&path)?;
             remote_cd(s, &parent)?;
             exec(s, "file.rename", json!({"side": "remote", "from": name, "to": new_name}))?;
-            if !s.remote.listing.iter().any(|e| e.name == new_name) {
+            if !s.tab.remote.listing.iter().any(|e| e.name == new_name) {
                 return Err("rename did not take effect".into());
             }
             Ok(json!({"renamed": path.to_string(), "to": new_name}))
@@ -415,10 +421,22 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             need_online(s)?;
             let path = p.remote(arg(a, "path")?).map_err(|d| d.0)?;
             let mode = arg(a, "mode")?;
+            let recursive = a["recursive"].as_bool() == Some(true);
+            let apply = a["apply"].as_str().unwrap_or("all");
             let (parent, name) = split(&path)?;
             remote_cd(s, &parent)?;
-            exec(s, "file.chmod", json!({"side": "remote", "name": name, "mode": mode}))?;
-            Ok(json!({"path": path.to_string(), "mode": mode}))
+            if recursive && !s.tab.remote.listing.iter().any(|e| e.name == name && e.kind == EntryKind::Dir) {
+                return Err(format!("recursive needs a folder (symbolic links are not followed): {path}"));
+            }
+            exec(
+                s,
+                "file.chmod",
+                json!({"side": "remote", "name": name, "mode": mode, "recursive": recursive, "apply": apply}),
+            )?;
+            if s.busy() {
+                return Err("the permission change is still running on the server; check the result later".into());
+            }
+            Ok(json!({"path": path.to_string(), "mode": mode, "recursive": recursive, "apply": recursive.then_some(apply)}))
         }
         "delete_remote" => {
             need_online(s)?;
@@ -429,7 +447,7 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             }
             let (parent, name) = split(&path)?;
             remote_cd(s, &parent)?;
-            if !s.remote.listing.iter().any(|e| e.name == name) {
+            if !s.tab.remote.listing.iter().any(|e| e.name == name) {
                 return Err(format!("not found on the server: {path}"));
             }
             exec(s, "file.delete", json!({"side": "remote", "names": [name]}))?;
