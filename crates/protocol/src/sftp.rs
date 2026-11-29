@@ -7,8 +7,8 @@ use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
 use ftpcraft_vfs::{CHUNK, Listing, MAX_ENTRIES, Progress, Vfs, VfsError};
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
-use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::{RawSftpSession, SftpSession};
 use russh_sftp::protocol::OpenFlags;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -18,6 +18,10 @@ use crate::{Auth, CONNECT_TIMEOUT, ConnectError, ConnectSpec, OP_TIMEOUT};
 
 /// Most entries removed by one recursive delete.
 const MAX_DELETE: usize = 1_000_000;
+/// Symlinks per listing whose target we check (is it a folder?).
+const MAX_LINK_CHECKS: usize = 1_000;
+/// Symlink target checks in flight at once.
+const LINK_CHECKS_PARALLEL: usize = 32;
 
 type Seen = Arc<Mutex<Option<(String, String)>>>;
 
@@ -54,8 +58,13 @@ impl client::Handler for Client {
 pub struct SftpFs {
     rt: Runtime,
     // Keeps the SSH connection open as long as the file system lives.
-    _handle: client::Handle<Client>,
+    handle: client::Handle<Client>,
     sftp: SftpSession,
+    /// Second SFTP channel on the same connection, for listings: its low-level READDIR lets us
+    /// stop at [`MAX_ENTRIES`] (the high-level `read_dir` collects everything a server sends)
+    /// and ask for symlink targets in parallel. `None` until first used; `Some(None)` if the
+    /// server allows only one channel (then the high-level path is used).
+    lister: Option<Option<Arc<RawSftpSession>>>,
     home: VPath,
     label: String,
     /// Key type and fingerprint of the server, for display and `known_hosts`.
@@ -123,8 +132,9 @@ impl SftpFs {
         match result {
             Ok((handle, sftp, home)) => Ok(Self {
                 rt,
-                _handle: handle,
+                handle,
                 sftp,
+                lister: None,
                 home,
                 label: format!("sftp://{}@{}:{}", spec.user, spec.host, spec.port),
                 host_key: host_key.unwrap_or_default(),
@@ -145,6 +155,120 @@ impl SftpFs {
                 _ => Err(e),
             },
         }
+    }
+
+    /// Whether listings run on their own, limited channel (for tests and diagnostics).
+    pub fn has_listing_channel(&mut self) -> bool {
+        self.lister().is_some()
+    }
+
+    /// [`Vfs::list`] with another entry limit than [`MAX_ENTRIES`] (tests).
+    #[doc(hidden)]
+    pub fn list_max(&mut self, dir: &VPath, max: usize) -> ftpcraft_vfs::Result<Listing> {
+        let path = dir.to_string();
+        let raw = self.lister();
+        let sftp = &self.sftp;
+        self.run(&path, async {
+            let mut truncated = false;
+            let mut items: Vec<(String, FileAttributes)> = Vec::new();
+            match &raw {
+                // Read packet by packet and stop at the limit: a hostile server cannot make us
+                // hold more than `max` entries (+ one packet) in memory.
+                Some(raw) => {
+                    let handle = raw.opendir(path.clone()).await?.handle;
+                    let result = loop {
+                        match raw.readdir(handle.clone()).await {
+                            Ok(name) => {
+                                for f in name.files {
+                                    if items.len() >= max {
+                                        truncated = true;
+                                        break;
+                                    }
+                                    items.push((f.filename.to_string(), f.attrs));
+                                }
+                                if truncated {
+                                    break Ok(());
+                                }
+                            }
+                            Err(SftpError::Status(st)) if st.status_code == StatusCode::Eof => break Ok(()),
+                            Err(e) => break Err(e),
+                        }
+                    };
+                    let _ = raw.close(handle).await;
+                    result?;
+                }
+                // Server allows only one channel: the library collects the whole folder.
+                None => {
+                    for e in sftp.read_dir(path.clone()).await? {
+                        if items.len() >= max {
+                            truncated = true;
+                            break;
+                        }
+                        items.push((e.file_name().to_string(), e.metadata()));
+                    }
+                }
+            }
+            items.retain(|(name, _)| name != "." && name != ".." && validate_name(name).is_ok());
+
+            // Symlinks: is the target a folder (then it opens like one)? Asked in parallel.
+            let base = path.trim_end_matches('/').to_string();
+            let links: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, a))| a.is_symlink())
+                .map(|(i, _)| i)
+                .take(MAX_LINK_CHECKS)
+                .collect();
+            let mut to_dir = vec![false; items.len()];
+            match &raw {
+                Some(raw) => {
+                    for chunk in links.chunks(LINK_CHECKS_PARALLEL) {
+                        let mut set = tokio::task::JoinSet::new();
+                        for &i in chunk {
+                            let raw = raw.clone();
+                            let target = format!("{base}/{}", items[i].0);
+                            set.spawn(async move { (i, raw.stat(target).await.map(|a| a.attrs.is_dir())) });
+                        }
+                        while let Some(Ok((i, r))) = set.join_next().await {
+                            to_dir[i] = r.unwrap_or(false);
+                        }
+                    }
+                }
+                None => {
+                    for &i in &links {
+                        let target = format!("{base}/{}", items[i].0);
+                        to_dir[i] = sftp.metadata(target).await.map(|m| m.is_dir()).unwrap_or(false);
+                    }
+                }
+            }
+            let entries = items
+                .into_iter()
+                .zip(to_dir)
+                .map(|((name, attrs), dir)| entry(name, &attrs, dir))
+                .collect();
+            Ok(Listing { entries, truncated })
+        })
+    }
+
+    /// The listing channel, opened on first use.
+    fn lister(&mut self) -> Option<Arc<RawSftpSession>> {
+        if self.lister.is_none() {
+            let handle = &self.handle;
+            let opened = self.rt.block_on(async {
+                tokio::time::timeout(OP_TIMEOUT, async {
+                    let channel = handle.channel_open_session().await.ok()?;
+                    channel.request_subsystem(true, "sftp").await.ok()?;
+                    let raw = RawSftpSession::new(channel.into_stream());
+                    raw.init().await.ok()?;
+                    Some(Arc::new(raw))
+                })
+                .await
+                .ok()
+                .flatten()
+            });
+            self.lister = Some(opened);
+        }
+        self.lister.clone().flatten()
     }
 
     fn run<T>(&self, what: &str, fut: impl Future<Output = Result<T, SftpError>>) -> ftpcraft_vfs::Result<T> {
@@ -283,32 +407,7 @@ impl Vfs for SftpFs {
     }
 
     fn list(&mut self, dir: &VPath) -> ftpcraft_vfs::Result<Listing> {
-        let path = dir.to_string();
-        let sftp = &self.sftp;
-        self.run(&path, async {
-            let mut out = Listing::default();
-            let mut links = 0;
-            for e in sftp.read_dir(path.clone()).await? {
-                if out.entries.len() >= MAX_ENTRIES {
-                    out.truncated = true;
-                    break;
-                }
-                let name = e.file_name().to_string();
-                if name == "." || name == ".." || validate_name(&name).is_err() {
-                    continue;
-                }
-                let attrs = e.metadata();
-                // Follow symlinks (bounded) so links to folders can be opened.
-                let mut link_to_dir = false;
-                if attrs.is_symlink() && links < 1_000 {
-                    links += 1;
-                    let target = format!("{}/{name}", path.trim_end_matches('/'));
-                    link_to_dir = sftp.metadata(target).await.map(|m| m.is_dir()).unwrap_or(false);
-                }
-                out.entries.push(entry(name, &attrs, link_to_dir));
-            }
-            Ok(out)
-        })
+        self.list_max(dir, MAX_ENTRIES)
     }
 
     fn mkdir(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<()> {

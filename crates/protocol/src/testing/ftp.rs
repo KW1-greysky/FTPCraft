@@ -4,6 +4,8 @@
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ftpcraft_core::VPath;
 
@@ -11,6 +13,14 @@ use super::{PASSWORD, USER};
 
 pub struct FtpTestServer {
     pub port: u16,
+    lists: Arc<AtomicUsize>,
+}
+
+impl FtpTestServer {
+    /// How many directory listings (LIST/MLSD/NLST) the server has sent so far.
+    pub fn lists(&self) -> usize {
+        self.lists.load(Ordering::Relaxed)
+    }
 }
 
 /// Serve `root` on a free port of 127.0.0.1. `mlsd`: announce and answer MLSD instead of LIST only.
@@ -23,9 +33,12 @@ pub fn start_on(root: &Path, port: u16, mlsd: bool) -> Option<FtpTestServer> {
     let listener = TcpListener::bind(("127.0.0.1", port)).ok()?;
     let port = listener.local_addr().ok()?.port();
     let root = root.to_path_buf();
+    let lists = Arc::new(AtomicUsize::new(0));
+    let counter = lists.clone();
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
             let root = root.clone();
+            let lists = counter.clone();
             std::thread::spawn(move || {
                 let _ = Client {
                     root,
@@ -36,12 +49,13 @@ pub fn start_on(root: &Path, port: u16, mlsd: bool) -> Option<FtpTestServer> {
                     mlsd,
                     user: String::new(),
                     logged_in: false,
+                    lists,
                 }
                 .run(conn);
             });
         }
     });
-    Some(FtpTestServer { port })
+    Some(FtpTestServer { port, lists })
 }
 
 struct Client {
@@ -53,6 +67,8 @@ struct Client {
     mlsd: bool,
     user: String,
     logged_in: bool,
+    /// Directory listings served (shared with [`FtpTestServer::lists`]).
+    lists: Arc<AtomicUsize>,
 }
 
 impl Client {
@@ -142,6 +158,7 @@ impl Client {
                     "350 Restarting".to_string()
                 }
                 "LIST" | "MLSD" | "NLST" => {
+                    self.lists.fetch_add(1, Ordering::Relaxed);
                     let target = arg.split_whitespace().rfind(|a| !a.starts_with('-')).unwrap_or("");
                     let target = if target.is_empty() {
                         self.cwd.to_string()
@@ -152,13 +169,23 @@ impl Client {
                         Some((_, p)) if p.is_dir() => {
                             write!(out, "150 Listing\r\n")?;
                             let mut d = self.data()?;
+                            // A client may close the data connection early: answer 426 like a
+                            // real server instead of ending the session.
+                            let mut sent = true;
                             for e in std::fs::read_dir(p)?.flatten() {
-                                if let Some(l) = Self::line(&e, cmd == "MLSD") {
-                                    write!(d, "{l}\r\n")?;
+                                if let Some(l) = Self::line(&e, cmd == "MLSD")
+                                    && write!(d, "{l}\r\n").is_err()
+                                {
+                                    sent = false;
+                                    break;
                                 }
                             }
                             drop(d);
-                            "226 Done".to_string()
+                            if sent {
+                                "226 Done".to_string()
+                            } else {
+                                "426 Connection closed; transfer aborted".to_string()
+                            }
                         }
                         _ => "550 No such directory".to_string(),
                     }
@@ -212,6 +239,29 @@ impl Client {
                 "RNTO" => match (self.rename_from.take(), self.path(arg)) {
                     (Some(a), Some((_, b))) if std::fs::rename(&a, &b).is_ok() => "250 Renamed".to_string(),
                     _ => "550 Cannot rename".to_string(),
+                },
+                // RFC 3659 §7: facts of one path on the control connection.
+                "MLST" if self.mlsd => match self.path(arg) {
+                    Some((v, p)) => match (
+                        std::fs::metadata(&p),
+                        p.parent().and_then(|d| std::fs::read_dir(d).ok()),
+                    ) {
+                        (Ok(_), Some(mut entries)) => {
+                            let name = p.file_name().map(|n| n.to_os_string());
+                            match entries.find_map(|e| e.ok().filter(|e| Some(e.file_name()) == name)) {
+                                Some(e) => match Self::line(&e, true) {
+                                    Some(l) => {
+                                        let facts = l.split_once(' ').map(|(f, _)| f).unwrap_or("");
+                                        format!("250-Listing {v}\r\n {facts} {v}\r\n250 End")
+                                    }
+                                    None => "550 No such file".to_string(),
+                                },
+                                None => "550 No such file".to_string(),
+                            }
+                        }
+                        _ => "550 No such file".to_string(),
+                    },
+                    None => "550 No such file".to_string(),
                 },
                 "SIZE" => match self.path(arg).and_then(|(_, p)| std::fs::metadata(p).ok()) {
                     Some(m) => format!("213 {}", m.len()),
