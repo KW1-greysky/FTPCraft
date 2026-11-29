@@ -58,3 +58,13 @@ strip = true
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+
+# Keep target/ small (owner has little disk space): no debug info for dependencies,
+# only line tables for our own crates (enough for backtraces), no incremental cache in tests.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
+[profile.test]
+debug = "line-tables-only"
+incremental = false

@@ -187,16 +187,22 @@ impl App {
                 }
             }
         });
-        let typing = ui.ctx().egui_wants_keyboard_input();
+        // File keys only when nobody types into a text field. (Any other focused widget,
+        // e.g. a clicked row, must not block them.)
+        let typing = ui.ctx().text_edit_focused();
         if !typing && self.dialog.is_none() && self.palette.is_none() {
             ui.input_mut(|i| {
                 for (m, k, id) in [
                     (Modifiers::NONE, Key::F5, "pane.refresh"),
                     (Modifiers::NONE, Key::F2, "file.rename"),
+                    (Modifiers::NONE, Key::F7, "file.mkdir"),
                     (Modifiers::NONE, Key::Delete, "file.delete"),
+                    (Modifiers::SHIFT, Key::Delete, "file.delete"),
                     (Modifiers::NONE, Key::Backspace, "pane.up"),
+                    (Modifiers::ALT, Key::ArrowUp, "pane.up"),
                     (Modifiers::ALT, Key::ArrowLeft, "pane.back"),
                     (Modifiers::ALT, Key::ArrowRight, "pane.forward"),
+                    (Modifiers::COMMAND, Key::C, "file.copyPath"),
                 ] {
                     if i.consume_key(m, k) {
                         fire.push(id);
@@ -212,24 +218,63 @@ impl App {
         }
     }
 
-    /// Arrow keys move the selection in the focused pane, Enter opens or transfers.
+    /// Arrow/Home/End/Page keys move the cursor (Shift extends the selection), Enter opens
+    /// or transfers, Tab switches panes, Esc clears, letters jump to a matching name.
     fn keyboard_selection(&mut self, ui: &mut Ui) {
-        let (down, up, enter, all) = ui.input_mut(|i| {
-            (
-                i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::Enter),
-                i.consume_key(Modifiers::COMMAND, Key::A),
-            )
+        const PAGE: isize = 15;
+        #[derive(PartialEq)]
+        enum Move {
+            By(isize),
+            Home,
+            End,
+        }
+        let mut mv: Option<(Move, bool)> = None;
+        let (mut enter, mut all, mut tab, mut esc) = (false, false, false, false);
+        let mut typed = String::new();
+        ui.input_mut(|i| {
+            for (key, m) in [
+                (Key::ArrowDown, Move::By(1)),
+                (Key::ArrowUp, Move::By(-1)),
+                (Key::PageDown, Move::By(PAGE)),
+                (Key::PageUp, Move::By(-PAGE)),
+                (Key::Home, Move::Home),
+                (Key::End, Move::End),
+            ] {
+                if i.consume_key(Modifiers::SHIFT, key) {
+                    mv = Some((m, true));
+                } else if i.consume_key(Modifiers::NONE, key) {
+                    mv = Some((m, false));
+                }
+            }
+            enter = i.consume_key(Modifiers::NONE, Key::Enter);
+            all = i.consume_key(Modifiers::COMMAND, Key::A);
+            tab = i.consume_key(Modifiers::NONE, Key::Tab);
+            esc = i.consume_key(Modifiers::NONE, Key::Escape);
+            if !i.modifiers.command && !i.modifiers.alt {
+                for e in &i.events {
+                    if let egui::Event::Text(t) = e {
+                        typed.push_str(t);
+                    }
+                }
+            }
         });
-        if !(down || up || enter || all) {
+        if tab {
+            let other = self.s.focus.other();
+            if other == Side::Local || self.s.is_online() {
+                self.s.focus = other;
+            }
             return;
         }
         let side = self.s.focus;
         if side == Side::Remote && !self.s.is_online() {
             return;
         }
+        let si = side as usize;
         let entries = self.s.visible(side);
+        if esc {
+            self.exec("pane.select", json!({"side": side, "names": []}));
+            return;
+        }
         if all {
             let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
             self.exec("pane.select", json!({"side": side, "names": names}));
@@ -246,18 +291,58 @@ impl App {
             }
             return;
         }
+        if entries.is_empty() {
+            return;
+        }
+        // The cursor is the last row moved to; fall back to the selection anchor.
         let pane = self.s.pane(side);
-        let cur = pane
-            .anchor
+        let cur_name = self.cursor[si]
+            .clone()
+            .filter(|c| entries.iter().any(|e| &e.name == c))
+            .or(pane.anchor.clone());
+        let cur = cur_name
             .as_ref()
             .and_then(|a| entries.iter().position(|e| &e.name == a));
-        let next = match (cur, down) {
-            (None, _) => 0,
-            (Some(i), true) => (i + 1).min(entries.len().saturating_sub(1)),
-            (Some(i), false) => i.saturating_sub(1),
+
+        if !typed.trim().is_empty() {
+            // Type-ahead: keep collecting letters for a second.
+            if self.s.now - self.type_ahead.1 > 1.0 {
+                self.type_ahead.0.clear();
+            }
+            self.type_ahead.0.push_str(&typed.to_lowercase());
+            self.type_ahead.1 = self.s.now;
+            let prefix = self.type_ahead.0.clone();
+            if let Some(i) = entries.iter().position(|e| e.name.to_lowercase().starts_with(&prefix)) {
+                self.move_cursor(side, &entries, i, false);
+            }
+            return;
+        }
+        let Some((m, extend)) = mv else { return };
+        let last = entries.len() as isize - 1;
+        let target = match (m, cur) {
+            (Move::Home, _) => 0,
+            (Move::End, _) => last,
+            (Move::By(_), None) => 0,
+            (Move::By(d), Some(i)) => (i as isize + d).clamp(0, last),
         };
-        if let Some(e) = entries.get(next) {
-            self.exec("pane.select", json!({"side": side, "names": [e.name]}));
+        self.move_cursor(side, &entries, target as usize, extend);
+    }
+
+    /// Put the cursor on row `i`; select it alone, or the range from the anchor with Shift.
+    fn move_cursor(&mut self, side: Side, entries: &[Entry], i: usize, extend: bool) {
+        let Some(e) = entries.get(i) else { return };
+        let name = e.name.clone();
+        self.cursor[side as usize] = Some(name.clone());
+        self.scroll_to = Some((side, i));
+        let pane = self.s.pane(side);
+        if extend {
+            let anchor = pane.anchor.clone().unwrap_or_else(|| name.clone());
+            let a = entries.iter().position(|x| x.name == anchor).unwrap_or(i);
+            let (lo, hi) = (a.min(i), a.max(i));
+            let names: Vec<&str> = entries[lo..=hi].iter().map(|x| x.name.as_str()).collect();
+            self.exec("pane.select", json!({"side": side, "names": names, "anchor": anchor}));
+        } else {
+            self.exec("pane.select", json!({"side": side, "names": [name], "anchor": name}));
         }
     }
 
@@ -818,7 +903,26 @@ impl App {
         let mut go_up = false;
         let parent_row = usize::from(!self.s.pane(side).path.is_root());
         let row_h = t.row_height;
-        egui::ScrollArea::vertical()
+        // Keyboard moves: scroll just enough to show the cursor row.
+        let si = side as usize;
+        let mut forced: Option<f32> = None;
+        if let Some((sside, idx)) = self.scroll_to
+            && sside == side
+        {
+            let off = self.scroll_off[si];
+            let top = (idx + parent_row) as f32 * row_h;
+            if top < off {
+                forced = Some(top);
+            } else if top + row_h > off + list_h {
+                forced = Some(top + row_h - list_h);
+            }
+            self.scroll_to = None;
+        }
+        let mut area = egui::ScrollArea::vertical();
+        if let Some(off) = forced {
+            area = area.vertical_scroll_offset(off);
+        }
+        let scroll_out = area
             .id_salt(("rows", side as u8))
             .max_height(list_h)
             .min_scrolled_height(list_h)
@@ -950,6 +1054,7 @@ impl App {
                 }
             });
 
+        self.scroll_off[si] = scroll_out.state.clamped_offset().y;
         if let Some((idx, m, right)) = click {
             self.click_row(side, &entries, idx, m, right);
         }
@@ -1051,6 +1156,7 @@ impl App {
             sel.insert(name);
         }
         let names: Vec<String> = sel.into_iter().collect();
+        self.cursor[side as usize] = Some(n.name.clone());
         self.exec("pane.select", json!({"side": side, "names": names, "anchor": anchor}));
     }
 
@@ -1653,7 +1759,13 @@ impl App {
                 self.exec("site.connect", json!({"id": sid}));
             }
         }
-        if !close {
+        if close {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        } else {
             self.palette = Some(pal);
         }
     }

@@ -19,3 +19,6 @@ serde_json.workspace = true
 chrono.workspace = true
 getrandom.workspace = true
 ftpcraft-protocol.workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", default-features = false }

@@ -244,6 +244,14 @@ pub struct App {
     pub custom_frame: bool,
     /// Measured width of the quick-connect card, used to centre it.
     pub qc_width: f32,
+    /// Keyboard cursor per pane (local, remote): the row arrow keys move from.
+    pub cursor: [Option<String>; 2],
+    /// Type-ahead: letters typed so far and when the last one came.
+    pub type_ahead: (String, f64),
+    /// Row to scroll into view after a keyboard move.
+    pub scroll_to: Option<(Side, usize)>,
+    /// Last scroll offset of each file list (to scroll only when needed).
+    pub scroll_off: [f32; 2],
     /// Text to put on the clipboard this frame.
     pub clipboard: Option<String>,
     /// Last saved GUI preferences, to save only on change.
@@ -275,6 +283,10 @@ impl App {
             quit_requested: false,
             custom_frame: true,
             qc_width: 0.0,
+            cursor: [None, None],
+            type_ahead: (String::new(), 0.0),
+            scroll_to: None,
+            scroll_off: [0.0, 0.0],
             clipboard: None,
             saved_prefs: Json::Null,
         }
