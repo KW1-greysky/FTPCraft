@@ -391,6 +391,19 @@ pub static TABLE: &[(&str, &str)] = &[
         "Already on the server, skipped: {names}",
         "Schon auf dem Server, übersprungen: {names}",
     ),
+    // Tabs
+    ("New tab", "Neuer Tab"),
+    ("Close tab", "Tab schließen"),
+    ("Next tab", "Nächster Tab"),
+    ("Previous tab", "Vorheriger Tab"),
+    ("Switch to tab", "Zu Tab wechseln"),
+    ("List tabs", "Tabs auflisten"),
+    ("Connect in new tab", "In neuem Tab verbinden"),
+    ("Only one tab is open", "Es ist nur ein Tab offen"),
+    ("At most {count} tabs", "Höchstens {count} Tabs"),
+    ("The tab was closed", "Der Tab wurde geschlossen"),
+    ("Unknown tab: {id}", "Unbekannter Tab: {id}"),
+    ("tab must be a tab id", "tab muss eine Tab-Nummer sein"),
     // Recursive permissions
     ("Also apply to everything inside", "Auch auf alles darin anwenden"),
     ("All files and folders", "Alle Dateien und Ordner"),
@@ -398,7 +411,10 @@ pub static TABLE: &[(&str, &str)] = &[
     ("Only folders", "Nur Ordner"),
     ("Symbolic links are skipped.", "Symbolische Links werden übersprungen."),
     ("e.g. 755 or 644", "z. B. 755 oder 644"),
-    ("Enter 3 or 4 digits from 0 to 7.", "3 oder 4 Ziffern von 0 bis 7 eingeben."),
+    (
+        "Enter 3 or 4 digits from 0 to 7.",
+        "3 oder 4 Ziffern von 0 bis 7 eingeben.",
+    ),
     ("{count} changed", "{count} geändert"),
     ("{count} links skipped", "{count} Links übersprungen"),
     (

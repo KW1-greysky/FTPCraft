@@ -223,9 +223,13 @@ pub fn command_meta(id: &str) -> Option<(&'static str, Option<&'static str>)> {
 /// Shortcut text for the running platform and language.
 pub fn shortcut_text(s: &str) -> String {
     if cfg!(target_os = "macos") {
-        s.replace("Cmd+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥")
+        s.replace("Cmd+", "⌘")
+            .replace("Ctrl+", "⌃")
+            .replace("Shift+", "⇧")
+            .replace("Alt+", "⌥")
     } else if ftpcraft_i18n::lang() == Lang::De {
         s.replace("Cmd", "Strg")
+            .replace("Ctrl", "Strg")
             .replace("Shift", "Umschalt")
             .replace("Del", "Entf")
             .replace("Backspace", "Rücktaste")
@@ -264,6 +268,8 @@ pub struct App {
     pub clipboard: Option<String>,
     /// Last saved GUI preferences, to save only on change.
     pub saved_prefs: Json,
+    /// Tab shown in the last frame; on a switch the per-pane UI state starts fresh.
+    pub seen_tab: u32,
 }
 
 impl App {
@@ -297,6 +303,28 @@ impl App {
             scroll_off: [0.0, 0.0],
             clipboard: None,
             saved_prefs: Json::Null,
+            seen_tab: 0,
+        }
+    }
+
+    /// Keyboard cursor, type-ahead and scroll positions belong to the panes of one tab.
+    pub fn follow_tab_switch(&mut self) {
+        if self.s.active_tab != self.seen_tab {
+            self.seen_tab = self.s.active_tab;
+            self.cursor = [None, None];
+            self.type_ahead.0.clear();
+            self.scroll_to = None;
+            self.scroll_off = [0.0, 0.0];
+            self.drag = None;
+        }
+    }
+
+    /// A question from a background tab: show that tab, so it is clear what is asked.
+    fn show_tab_of(&mut self, params: &Json) {
+        if let Some(id) = params.get("tab").and_then(Json::as_u64)
+            && id != u64::from(self.s.active_tab)
+        {
+            self.exec("tab.select", json!({"tab": id}));
         }
     }
 
@@ -406,6 +434,7 @@ impl App {
                     key_type,
                     fingerprint,
                 } => {
+                    self.show_tab_of(&params);
                     self.dialog = Some(Dialog::HostKey {
                         retry: (command, params),
                         host,
@@ -422,6 +451,7 @@ impl App {
                     failed,
                     passphrase,
                 } => {
+                    self.show_tab_of(&params);
                     self.dialog = Some(Dialog::Password {
                         retry: (command, params),
                         host,
@@ -433,6 +463,9 @@ impl App {
                     });
                 }
                 Event::VaultLocked { command, params } => {
+                    if command.is_some() {
+                        self.show_tab_of(&params);
+                    }
                     if !matches!(self.dialog, Some(Dialog::VaultUnlock { .. })) {
                         self.dialog = Some(Dialog::VaultUnlock {
                             retry: command.map(|c| (c, params)),
@@ -458,7 +491,7 @@ impl App {
 
     /// Run any command by id: UI command, dialog-opening engine command, or plain engine command.
     pub fn run(&mut self, id: &str) {
-        let side = self.s.focus;
+        let side = self.s.tab.focus;
         let selection: Vec<String> = self.s.pane(side).selected.iter().cloned().collect();
         match id {
             "app.palette" => self.palette = Some(Palette::default()),
@@ -560,15 +593,15 @@ impl App {
 
     /// Whether a menu entry / palette item can run right now.
     pub fn enabled(&self, id: &str) -> bool {
-        let side = self.s.focus;
+        let side = self.s.tab.focus;
         let pane_ok = side == Side::Local || self.s.is_online();
         let has_sel = !self.s.pane(side).selected.is_empty();
         match id {
             "site.edit" => self.s.selected_site.is_some(),
             "file.rename" | "file.delete" | "file.chmod" | "file.copyPath" => pane_ok && has_sel,
             "file.mkdir" | "pane.refresh" | "pane.up" => pane_ok,
-            "transfer.upload" => self.s.is_online() && !self.s.local.selected.is_empty(),
-            "transfer.download" => self.s.is_online() && !self.s.remote.selected.is_empty(),
+            "transfer.upload" => self.s.is_online() && !self.s.tab.local.selected.is_empty(),
+            "transfer.download" => self.s.is_online() && !self.s.tab.remote.selected.is_empty(),
             "queue.pauseAll" => !self.s.queue_paused,
             "queue.resumeAll" => self.s.queue_paused,
             _ if UI_COMMANDS.iter().any(|c| c.id == id) => true,
@@ -598,7 +631,7 @@ impl App {
             o.insert("dialog".into(), json!(dialog));
             o.insert("palette".into(), json!(self.palette.is_some()));
             o.insert("notice".into(), json!(self.notice.as_ref().map(|n| n.0.clone())));
-            o.insert("focus".into(), json!(self.s.focus));
+            o.insert("focus".into(), json!(self.s.tab.focus));
             o.insert("ui".into(), self.prefs());
         }
         state
@@ -628,7 +661,7 @@ impl App {
             "site" => self.run("site.edit"),
             "settings" => self.dialog = Some(Dialog::Settings),
             "delete" => {
-                self.s.focus = Side::Local;
+                self.s.tab.focus = Side::Local;
                 self.run("file.delete");
             }
             "permissions" => {
@@ -637,6 +670,15 @@ impl App {
                 if let Some(Dialog::Permissions { recursive, .. }) = &mut self.dialog {
                     *recursive = true;
                 }
+            }
+            "tabs" => {
+                // Three tabs: online, online elsewhere, still connecting; the log names the server.
+                self.exec("tab.new", json!({"site": 3}));
+                self.exec("tab.new", json!({"site": 4}));
+                self.s.tick(1.0);
+                self.exec("tab.new", json!({"site": 5}));
+                self.exec("tab.select", json!({"tab": 1}));
+                self.tab = BottomTab::Log;
             }
             "log" => self.tab = BottomTab::Log,
             "vault" => {

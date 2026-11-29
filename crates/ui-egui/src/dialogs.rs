@@ -883,7 +883,11 @@ impl App {
         });
         let mode = parse_mode(text);
         if mode.is_none() {
-            ui.label(RichText::new(tr("Enter 3 or 4 digits from 0 to 7.")).color(t.danger).size(12.0));
+            ui.label(
+                RichText::new(tr("Enter 3 or 4 digits from 0 to 7."))
+                    .color(t.danger)
+                    .size(12.0),
+            );
         }
         if *is_dir {
             ui.add_space(6.0);
@@ -903,7 +907,9 @@ impl App {
         let mut out = Outcome::Keep;
         let mut go = false;
         footer(ui, |ui| {
-            let apply_btn = ui.add_enabled_ui(mode.is_some(), |ui| widgets::primary(ui, t, tr("Apply"))).inner;
+            let apply_btn = ui
+                .add_enabled_ui(mode.is_some(), |ui| widgets::primary(ui, t, tr("Apply")))
+                .inner;
             if apply_btn.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 go = true;
             }

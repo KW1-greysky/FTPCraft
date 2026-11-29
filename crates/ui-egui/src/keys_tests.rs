@@ -26,7 +26,7 @@ fn steps(h: &mut Harness<'static, App>, n: usize) {
 
 fn select(h: &mut Harness<'static, App>, side: Side, names: &[&str]) {
     let app = h.state_mut();
-    app.s.focus = side;
+    app.s.tab.focus = side;
     app.exec(
         "pane.select",
         json!({"side": side, "names": names, "anchor": names.first()}),
@@ -53,7 +53,40 @@ fn delete_key_opens_the_delete_dialog_even_when_a_row_has_focus() {
     h.key_press(Key::Enter);
     steps(&mut h, 2);
     assert!(h.state().dialog.is_none());
-    assert!(!h.state().s.local.listing.iter().any(|e| e.name == "robots.txt"));
+    assert!(!h.state().s.tab.local.listing.iter().any(|e| e.name == "robots.txt"));
+}
+
+#[test]
+fn tab_keys_open_switch_and_close_tabs() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    let first = h.state().s.active_tab;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.tabs().len(), 2);
+    let second = h.state().s.active_tab;
+    assert_ne!(first, second);
+    assert!(!h.state().s.is_online(), "new tab starts disconnected");
+
+    h.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.active_tab, first);
+    assert!(h.state().s.is_online());
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.active_tab, second);
+
+    // Not while a dialog is open: its action belongs to the tab it was opened in.
+    h.state_mut().run("app.settings");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::W);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.tabs().len(), 2);
+    h.state_mut().dialog = None;
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::W);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.tabs().len(), 1);
+    assert_eq!(h.state().s.active_tab, first);
 }
 
 #[test]
@@ -83,10 +116,10 @@ fn enter_opens_folders_and_backspace_goes_back_up() {
     select(&mut h, Side::Local, &["assets"]);
     h.key_press(Key::Enter);
     steps(&mut h, 1);
-    assert!(h.state().s.local.path.to_string().ends_with("/assets"));
+    assert!(h.state().s.tab.local.path.to_string().ends_with("/assets"));
     h.key_press(Key::Backspace);
     steps(&mut h, 1);
-    assert!(h.state().s.local.path.to_string().ends_with("/kundenportal"));
+    assert!(h.state().s.tab.local.path.to_string().ends_with("/kundenportal"));
     assert_eq!(
         selected(&h, Side::Local),
         ["assets"],
@@ -98,10 +131,10 @@ fn enter_opens_folders_and_backspace_goes_back_up() {
 fn tab_switches_panes_and_letters_jump_to_names() {
     let mut h = harness();
     steps(&mut h, 2);
-    h.state_mut().s.focus = Side::Local;
+    h.state_mut().s.tab.focus = Side::Local;
     h.key_press(Key::Tab);
     steps(&mut h, 1);
-    assert_eq!(h.state().s.focus, Side::Remote);
+    assert_eq!(h.state().s.tab.focus, Side::Remote);
     h.event(egui::Event::Text("fav".into()));
     steps(&mut h, 1);
     assert_eq!(selected(&h, Side::Remote), ["favicon.ico"]);

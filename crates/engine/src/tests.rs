@@ -21,7 +21,7 @@ fn upload_without_clash_lands_on_server() {
     for _ in 0..50 {
         s.tick(0.1);
     }
-    assert!(s.remote.listing.iter().any(|e| e.name == "robots.txt"));
+    assert!(s.tab.remote.listing.iter().any(|e| e.name == "robots.txt"));
     assert!(s.transfers.iter().all(|t| t.state == TState::Done));
 }
 
@@ -57,7 +57,7 @@ fn unknown_sftp_host_asks_before_connecting() {
     let mut s = demo::session();
     let r = s.execute("site.connect", &json!({"id": 2}));
     assert_eq!(status(&r), Some("hostKeyUnknown"));
-    assert!(matches!(s.conn, Conn::Off));
+    assert!(matches!(s.tab.conn, Conn::Off));
     let r = s.execute("site.connect", &json!({"id": 2, "trust": "remember"}));
     assert_eq!(status(&r), Some("connecting"));
     assert!(s.site(2).is_some_and(|x| x.host_key_known));
@@ -66,12 +66,12 @@ fn unknown_sftp_host_asks_before_connecting() {
 #[test]
 fn failed_navigation_keeps_the_old_folder() {
     let mut s = demo::session();
-    let before = s.local.path.clone();
+    let before = s.tab.local.path.clone();
     assert!(
         s.execute("pane.open", &json!({"side": "local", "path": "/does/not/exist"}))
             .is_err()
     );
-    assert_eq!(s.local.path, before);
+    assert_eq!(s.tab.local.path, before);
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn up_selects_the_folder_we_came_from() {
     let mut s = demo::session();
     let _ = s.execute("pane.enter", &json!({"side": "local", "name": "assets"}));
     let _ = s.execute("pane.up", &json!({"side": "local"}));
-    assert!(s.local.selected.contains("assets"));
+    assert!(s.tab.local.selected.contains("assets"));
 }
 
 #[test]
@@ -105,6 +105,119 @@ fn command_ids_are_unique() {
 }
 
 // ---- real SFTP against the in-process test server ----------------------------------------
+
+mod tabs {
+    use serde_json::json;
+
+    use super::super::*;
+
+    fn connect(s: &mut Session, site: u32) {
+        let _ = s.execute("site.connect", &json!({"id": site, "trust": "once"}));
+        for _ in 0..20 {
+            s.tick(0.1);
+        }
+    }
+
+    #[test]
+    fn tabs_have_their_own_connection_and_folders() {
+        let mut s = demo::session();
+        connect(&mut s, 1);
+        let first = s.active_tab;
+        let _ = s.execute("pane.enter", &json!({"side": "remote", "name": "assets"}));
+        let r = s.execute("tab.new", &json!({}));
+        let second = r.ok().and_then(|v| v["tab"].as_u64()).unwrap_or(0) as u32;
+        assert_ne!(first, second);
+        assert_eq!(s.active_tab, second);
+        assert!(!s.is_online(), "a new tab starts disconnected");
+        connect(&mut s, 3);
+        assert_eq!(s.online_site().map(|x| x.id), Some(3));
+        assert_eq!(s.tab.remote.path.to_string(), "/var/www/html");
+
+        let _ = s.execute("tab.select", &json!({"tab": first}));
+        assert_eq!(s.online_site().map(|x| x.id), Some(1));
+        assert_eq!(s.tab.remote.path.to_string(), "/var/www/html/assets");
+        let titles: Vec<String> = s.tabs().into_iter().map(|t| t.title).collect();
+        assert_eq!(titles, vec!["Kundenportal Live", "Bäckerei Webspace"]);
+
+        // A command for a background tab runs there and leaves the active tab alone.
+        let _ = s.execute(
+            "pane.enter",
+            &json!({"tab": second, "side": "remote", "name": "images"}),
+        );
+        assert_eq!(s.tab.remote.path.to_string(), "/var/www/html/assets");
+        let _ = s.execute("tab.next", &json!({}));
+        assert_eq!(s.active_tab, second);
+        assert_eq!(s.tab.remote.path.to_string(), "/var/www/html/images");
+
+        // Closing activates the neighbour; the last tab only disconnects.
+        let _ = s.execute("tab.close", &json!({}));
+        assert_eq!(s.tabs().len(), 1);
+        assert_eq!(s.active_tab, first);
+        let _ = s.execute("tab.close", &json!({}));
+        assert_eq!(s.tabs().len(), 1);
+        assert!(!s.is_online());
+        assert!(s.execute("tab.select", &json!({"tab": 99})).is_err());
+    }
+
+    #[test]
+    fn questions_remember_their_tab() {
+        let mut s = demo::session();
+        let _ = s.execute("tab.new", &json!({}));
+        let asking = s.active_tab;
+        let _ = s.execute("site.connect", &json!({"id": 2}));
+        let events = s.take_events();
+        let found = events.iter().find_map(|e| match e {
+            Event::HostKeyUnknown {
+                command,
+                params,
+                fingerprint,
+                ..
+            } => Some((command.clone(), params.clone(), fingerprint.clone())),
+            _ => None,
+        });
+        assert!(found.is_some(), "expected host key question: {events:?}");
+        let Some((command, params, fingerprint)) = found else {
+            return;
+        };
+        assert_eq!(params["tab"], json!(asking));
+        // The user switches tabs before answering: the answer still goes to the asking tab.
+        let _ = s.execute("tab.previous", &json!({}));
+        let mut retry = params.clone();
+        if let Some(o) = retry.as_object_mut() {
+            o.insert("trust".into(), json!("once"));
+            o.insert("fingerprint".into(), json!(fingerprint));
+        }
+        let _ = s.execute(&command, &retry);
+        for _ in 0..20 {
+            s.tick(0.1);
+        }
+        assert!(!s.is_online(), "the active tab was not asked");
+        let _ = s.execute("tab.select", &json!({"tab": asking}));
+        assert_eq!(s.online_site().map(|x| x.id), Some(2));
+    }
+
+    #[test]
+    fn demo_transfers_of_a_closed_tab_fail_honestly() {
+        let mut s = demo::session();
+        let _ = s.execute("tab.new", &json!({}));
+        connect(&mut s, 1);
+        let _ = s.execute("queue.pauseAll", &json!({}));
+        let _ = s.execute("transfer.upload", &json!({"names": ["robots.txt"]}));
+        assert_eq!(s.transfers.len(), 1);
+        let _ = s.execute("tab.close", &json!({}));
+        assert!(matches!(s.transfers.first().map(|t| &t.state), Some(TState::Failed(_))));
+    }
+
+    #[test]
+    fn tab_limit() {
+        let mut s = demo::session();
+        for _ in 1..MAX_TABS {
+            assert!(s.execute("tab.new", &json!({})).is_ok());
+        }
+        assert!(s.execute("tab.new", &json!({})).is_err());
+        assert_eq!(s.tabs().len(), MAX_TABS);
+    }
+}
 
 mod chmod_tree {
     use ftpcraft_core::{EntryKind, VPath};
@@ -142,7 +255,18 @@ mod chmod_tree {
     fn only_files_leaves_folders_alone() {
         let mut fs = tree();
         let r = chmod_tree(&mut fs, &VPath::root(), "site", 0o600, ChmodScope::Files);
-        assert!(matches!(r, Ok(OpOut::Changed { changed: 2, failed: 0, skipped: 1, .. })), "{r:?}");
+        assert!(
+            matches!(
+                r,
+                Ok(OpOut::Changed {
+                    changed: 2,
+                    failed: 0,
+                    skipped: 1,
+                    ..
+                })
+            ),
+            "{r:?}"
+        );
         assert_eq!(modes(&mut fs, "/"), vec![("site".into(), Some(0o755))]);
         assert_eq!(
             modes(&mut fs, "/site"),
@@ -177,7 +301,14 @@ mod chmod_tree {
         let mut fs = MemoryFs::new("t", VPath::root(), vec![node]);
         let r = chmod_tree(&mut fs, &VPath::root(), "d", 0o700, ChmodScope::All);
         assert!(
-            matches!(r, Ok(OpOut::Changed { changed: CHMOD_MAX_DEPTH, failed: 1, .. })),
+            matches!(
+                r,
+                Ok(OpOut::Changed {
+                    changed: CHMOD_MAX_DEPTH,
+                    failed: 1,
+                    ..
+                })
+            ),
             "{r:?}"
         );
     }
@@ -245,7 +376,7 @@ mod sftp {
         };
         assert_eq!(fingerprint, &srv.fingerprint);
         assert!(params.get("password").is_none(), "secrets must not travel in events");
-        assert!(matches!(s.conn, Conn::Off));
+        assert!(matches!(s.tab.conn, Conn::Off));
 
         // Trusting exactly that key connects (the password was kept for the session).
         let mut retry = params.clone();
@@ -256,7 +387,7 @@ mod sftp {
         let _ = s.execute("site.quickConnect", &retry);
         wait(&mut s);
         assert!(s.is_online(), "events: {:?}", s.take_events());
-        assert!(s.remote.listing.iter().any(|e| e.name == "hello.txt"));
+        assert!(s.tab.remote.listing.iter().any(|e| e.name == "hello.txt"));
     }
 
     #[test]
@@ -269,7 +400,7 @@ mod sftp {
             .trust("127.0.0.1", srv.port, &srv.key_type, &srv.fingerprint);
         let _ = s.execute("site.quickConnect", &quick(srv.port, json!({"password": "wrong"})));
         wait(&mut s);
-        assert!(matches!(s.conn, Conn::Off));
+        assert!(matches!(s.tab.conn, Conn::Off));
         assert!(
             s.take_events()
                 .iter()
@@ -295,7 +426,7 @@ mod sftp {
 
         let _ = s.execute("pane.enter", &json!({"side": "remote", "name": "site"}));
         wait(&mut s);
-        assert_eq!(s.remote.path.to_string(), "/site");
+        assert_eq!(s.tab.remote.path.to_string(), "/site");
 
         let r = s.execute("file.mkdir", &json!({"side": "remote", "name": "new"}));
         assert_eq!(
@@ -303,21 +434,21 @@ mod sftp {
             Some("pending")
         );
         wait(&mut s);
-        assert!(s.remote.listing.iter().any(|e| e.name == "new"));
-        assert!(s.remote.selected.contains("new"));
+        assert!(s.tab.remote.listing.iter().any(|e| e.name == "new"));
+        assert!(s.tab.remote.selected.contains("new"));
 
         let _ = s.execute("file.delete", &json!({"side": "remote", "names": ["old"]}));
         wait(&mut s);
-        assert!(!s.remote.listing.iter().any(|e| e.name == "old"));
+        assert!(!s.tab.remote.listing.iter().any(|e| e.name == "old"));
         assert!(!dir.path().join("site/old").exists());
 
         let _ = s.execute("pane.up", &json!({"side": "remote"}));
         wait(&mut s);
-        assert!(s.remote.path.is_root() && s.remote.selected.contains("site"));
+        assert!(s.tab.remote.path.is_root() && s.tab.remote.selected.contains("site"));
 
         let _ = s.execute("pane.open", &json!({"side": "remote", "path": "/missing"}));
         wait(&mut s);
-        assert!(s.remote.path.is_root(), "failed navigation must keep the folder");
+        assert!(s.tab.remote.path.is_root(), "failed navigation must keep the folder");
         assert!(s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
     }
 
@@ -325,7 +456,11 @@ mod sftp {
     #[test]
     fn recursive_chmod_on_the_server() {
         use std::os::unix::fs::PermissionsExt;
-        let mode = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.permissions().mode() & 0o777).unwrap_or(0);
+        let mode = |p: &std::path::Path| {
+            std::fs::metadata(p)
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0)
+        };
         let Ok(dir) = tempfile::tempdir() else { return };
         let root = dir.path();
         let _ = std::fs::create_dir_all(root.join("site/css"));
@@ -402,6 +537,88 @@ mod sftp {
     }
 
     #[test]
+    fn transfers_survive_closing_their_tab() {
+        let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
+            return;
+        };
+        let _ = std::fs::write(local.path().join("a.bin"), vec![1u8; 200_000]);
+        let Some(srv) = testing::start(remote.path()) else {
+            return;
+        };
+        let mut s = real_local(local.path());
+        let _ = s
+            .known_hosts
+            .trust("127.0.0.1", srv.port, &srv.key_type, &srv.fingerprint);
+        let _ = s.execute("tab.new", &json!({}));
+        let _ = s.execute(
+            "site.quickConnect",
+            &quick(srv.port, json!({"password": testing::PASSWORD})),
+        );
+        wait(&mut s);
+        assert!(s.is_online());
+
+        // Queue held, upload queued, tab closed: the transfer must still go to that server.
+        let _ = s.execute("queue.pauseAll", &json!({}));
+        let r = s.execute("transfer.upload", &json!({"names": ["a.bin"]}));
+        assert!(r.is_ok(), "{r:?}");
+        let _ = s.execute("tab.close", &json!({}));
+        assert!(!s.is_online(), "the remaining tab was never connected");
+        let _ = s.execute("queue.resumeAll", &json!({}));
+        wait(&mut s);
+        assert!(
+            s.transfers.iter().all(|t| t.state == TState::Done),
+            "{:?}",
+            s.transfers.iter().map(|t| &t.state).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            std::fs::metadata(remote.path().join("a.bin")).map(|m| m.len()).ok(),
+            Some(200_000)
+        );
+        assert!(s.pools.is_empty(), "the pool goes away when nothing needs it");
+    }
+
+    #[test]
+    fn queued_transfers_never_go_to_another_server() {
+        let (Ok(local), Ok(a), Ok(b)) = (tempfile::tempdir(), tempfile::tempdir(), tempfile::tempdir()) else {
+            return;
+        };
+        let _ = std::fs::write(local.path().join("a.bin"), vec![1u8; 1000]);
+        let (Some(srv_a), Some(srv_b)) = (testing::start(a.path()), testing::start(b.path())) else {
+            return;
+        };
+        let mut s = online_at(local.path(), &srv_a);
+        assert!(s.is_online());
+        let _ = s.execute("queue.pauseAll", &json!({}));
+        let _ = s.execute("transfer.upload", &json!({"names": ["a.bin"]}));
+        let _ = s.execute("site.disconnect", &json!({}));
+
+        // Same tab, other server: the queued upload must wait for server A.
+        let _ = s
+            .known_hosts
+            .trust("127.0.0.1", srv_b.port, &srv_b.key_type, &srv_b.fingerprint);
+        let _ = s.execute(
+            "site.quickConnect",
+            &quick(srv_b.port, json!({"password": testing::PASSWORD})),
+        );
+        wait(&mut s);
+        assert!(s.is_online());
+        let _ = s.execute("queue.resumeAll", &json!({}));
+        wait(&mut s);
+        assert!(!b.path().join("a.bin").exists(), "uploaded to the wrong server");
+        assert_eq!(s.transfers.first().map(|t| &t.state), Some(&TState::Queued));
+
+        // Back on server A it runs.
+        let _ = s.execute("site.disconnect", &json!({}));
+        let _ = s.execute(
+            "site.quickConnect",
+            &quick(srv_a.port, json!({"password": testing::PASSWORD})),
+        );
+        wait(&mut s);
+        assert_eq!(s.transfers.first().map(|t| &t.state), Some(&TState::Done));
+        assert!(a.path().join("a.bin").exists());
+    }
+
+    #[test]
     fn upload_and_download_a_folder() {
         let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
             return;
@@ -430,7 +647,7 @@ mod sftp {
             Some(300_000)
         );
         assert!(
-            s.remote.listing.iter().any(|e| e.name == "site"),
+            s.tab.remote.listing.iter().any(|e| e.name == "site"),
             "target pane refreshed"
         );
 
@@ -501,7 +718,7 @@ mod sftp {
         );
         wait(&mut s);
         assert!(s.is_online(), "events: {:?}", s.take_events());
-        assert!(s.remote.listing.iter().any(|e| e.name == "server.txt"));
+        assert!(s.tab.remote.listing.iter().any(|e| e.name == "server.txt"));
         assert!(
             s.log.iter().any(|l| l.kind == LogKind::Error && l.text.contains("FTP")),
             "plain FTP warns"

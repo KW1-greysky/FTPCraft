@@ -11,6 +11,8 @@ Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte un
   - Host-Keys und selbst signierte Zertifikate werden beim ersten Mal per Fingerprint bestätigt und danach festgehalten. Ein geänderter Schlüssel wird immer abgelehnt.
   - Passwörter liegen im Schlüsselbund des Systems, nie in Dateien.
 - **Übertragungen:** Dateien und ganze Ordner, mehrere gleichzeitig. Mit Fortschritt, Pausieren und Fortsetzen ab der Abbruchstelle. Konfliktdialog, Drag & Drop, auch aus dem Datei-Explorer.
+- **Tabs:** mehrere Verbindungen gleichzeitig, jede mit eigenem lokalen und Server-Fenster. Die Warteschlange ist gemeinsam; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
+- **Rechte** setzen, auch rekursiv (alle, nur Dateien, nur Ordner), per Kästchen oder Zahlenwert.
 - **Server-Manager** mit Gruppen, Schnellverbindung, Command-Palette (Strg/⌘+K), Deutsch und Englisch.
 - **Für Agenten:**
   - `ftpcraft-cli mcp` ist ein MCP-Server mit festen Grenzen (siehe [docs/MCP.md](docs/MCP.md)).
@@ -31,6 +33,8 @@ Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte un
 | Strg+A / Strg+C | alles auswählen / Pfad kopieren |
 | Buchstaben tippen | zur passenden Datei springen |
 | Strg+K | Command-Palette |
+| Strg+T / Strg+W | neuer Tab / Tab schließen |
+| Strg+Tab / Strg+Umschalt+Tab | nächster / vorheriger Tab |
 
 ## Starten
 

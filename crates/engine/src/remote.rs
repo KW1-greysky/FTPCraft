@@ -57,7 +57,10 @@ const CHMOD_MAX_ERRORS: usize = 20;
 pub enum OpOut {
     Listing(Listing),
     Done,
-    Removed { deleted: usize, errors: Vec<String> },
+    Removed {
+        deleted: usize,
+        errors: Vec<String>,
+    },
     Changed {
         changed: usize,
         failed: usize,
@@ -178,7 +181,10 @@ pub fn chmod_tree(fs: &mut dyn Vfs, dir: &VPath, name: &str, mode: u32, scope: C
             }
         };
         if listing.truncated {
-            t.error(format!("{folder}: {}", ftpcraft_i18n::tr("too many entries, only part was changed")));
+            t.error(format!(
+                "{folder}: {}",
+                ftpcraft_i18n::tr("too many entries, only part was changed")
+            ));
         }
         for e in listing.entries {
             if e.name == "." || e.name == ".." {
@@ -201,7 +207,11 @@ pub fn chmod_tree(fs: &mut dyn Vfs, dir: &VPath, name: &str, mode: u32, scope: C
                 }
                 EntryKind::Dir => {
                     if depth >= CHMOD_MAX_DEPTH {
-                        t.error(format!("{folder}/{}: {}", e.name, ftpcraft_i18n::tr("folders nested too deeply")));
+                        t.error(format!(
+                            "{folder}/{}: {}",
+                            e.name,
+                            ftpcraft_i18n::tr("folders nested too deeply")
+                        ));
                         continue;
                     }
                     let sub = match folder.join(&e.name) {

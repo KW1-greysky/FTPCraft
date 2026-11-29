@@ -75,7 +75,7 @@ fn online(s: &Session) -> std::result::Result<(), String> {
 }
 
 fn connected_or_connecting(s: &Session) -> std::result::Result<(), String> {
-    if matches!(s.conn, Conn::Off) {
+    if matches!(s.tab.conn, Conn::Off) {
         Err(tr("Not connected").into())
     } else {
         Ok(())
@@ -86,7 +86,7 @@ fn connected_or_connecting(s: &Session) -> std::result::Result<(), String> {
 
 fn side(s: &Session, p: &Json) -> Result<Side> {
     match p.get("side") {
-        None | Some(Json::Null) => Ok(s.focus),
+        None | Some(Json::Null) => Ok(s.tab.focus),
         Some(v) => serde_json::from_value(v.clone())
             .map_err(|_| crate::EngineError(tr("side must be \"local\" or \"remote\"").into())),
     }
@@ -165,10 +165,11 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
     } else if site.protocol != Protocol::Sftp && matches!(site.auth, AuthKind::KeyFile | AuthKind::Agent) {
         return err(tr("FTP and FTPS only support password login."));
     }
-    if !matches!(s.conn, Conn::Off) {
+    if !matches!(s.tab.conn, Conn::Off) {
         disconnect(s, &Json::Null)?;
     }
-    s.log(
+    // The tab is not "connecting" yet (a password may still be missing); name the server anyway.
+    s.log_from(
         LogKind::Info,
         trf(
             "Connecting to {host}:{port} ({protocol}) …",
@@ -178,9 +179,10 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
                 ("protocol", site.protocol.label()),
             ],
         ),
+        site.name.clone(),
     );
     if s.demo {
-        s.conn = Conn::Connecting { site, since: s.now };
+        s.tab.conn = Conn::Connecting { site, since: s.now };
         return Ok(json!({"status": "connecting"}));
     }
 
@@ -250,8 +252,8 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         accept_fingerprint: accept,
     };
     let worker = Worker::spawn(spec.clone()).map_err(|e| EngineError(e.to_string()))?;
-    s.worker = Some(worker);
-    s.connect_ctx = Some(ConnectCtx {
+    s.tab.worker = Some(worker);
+    s.tab.connect_ctx = Some(ConnectCtx {
         site: site.clone(),
         command: command.into(),
         params: retry,
@@ -260,7 +262,7 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         save_password: p.get("savePassword").and_then(Json::as_bool) == Some(true) && site.auth == AuthKind::Password,
         spec,
     });
-    s.conn = Conn::Connecting { site, since: s.now };
+    s.tab.conn = Conn::Connecting { site, since: s.now };
     Ok(json!({"status": "connecting"}))
 }
 
@@ -300,21 +302,86 @@ fn site_quick_connect(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 fn disconnect(s: &mut Session, _: &Json) -> Result<Json> {
-    if let Conn::Online { site } | Conn::Connecting { site, .. } = &s.conn {
-        let host = site.host.clone();
-        s.log(LogKind::Info, trf("Disconnected from {host}", &[("host", &host)]));
-    }
-    s.drop_connection();
-    for t in &mut s.transfers {
-        if t.state == TState::Running {
-            t.state = TState::Queued;
-        }
-    }
+    s.disconnect_tab();
     Ok(json!({}))
 }
 
+// ---- tabs ----------------------------------------------------------------------------------
+
+fn tab_new(s: &mut Session, p: &Json) -> Result<Json> {
+    let id = s.open_tab()?;
+    // Optionally connect right away (e.g. middle click in the server list).
+    if let Some(site_id) = p.get("site").and_then(Json::as_u64) {
+        let Some(site) = u32::try_from(site_id).ok().and_then(|i| s.site(i).cloned()) else {
+            return err(tr("Unknown server"));
+        };
+        let mut params = p.clone();
+        if let Some(o) = params.as_object_mut() {
+            o.remove("site");
+            o.insert("id".into(), json!(site.id));
+        }
+        let r = connect_site(s, site, &params, "site.connect")?;
+        return Ok(json!({"tab": id, "connect": r}));
+    }
+    Ok(json!({"tab": id}))
+}
+
+fn tab_close(s: &mut Session, _: &Json) -> Result<Json> {
+    let id = s.tab.id;
+    s.close_tab();
+    Ok(json!({"closed": id, "active": s.active_tab}))
+}
+
+fn tab_select(s: &mut Session, _: &Json) -> Result<Json> {
+    // `execute` already switched to the tab given in `params.tab`.
+    activate(s, s.tab.id);
+    Ok(json!({"active": s.active_tab}))
+}
+
+/// Make `id` the active tab; the server list selection follows its connection.
+fn activate(s: &mut Session, id: u32) {
+    if !s.enter_tab(id) {
+        return;
+    }
+    s.active_tab = id;
+    if let Conn::Online { site } | Conn::Connecting { site, .. } = &s.tab.conn
+        && site.id != 0
+    {
+        s.selected_site = Some(site.id);
+    }
+}
+
+fn tab_step(s: &mut Session, delta: isize) -> Result<Json> {
+    let n = s.tab_order.len() as isize;
+    let pos = s.tab_order.iter().position(|t| *t == s.active_tab).unwrap_or(0) as isize;
+    if let Some(id) = s.tab_order.get((pos + delta).rem_euclid(n.max(1)) as usize).copied() {
+        activate(s, id);
+    }
+    Ok(json!({"active": s.active_tab}))
+}
+
+fn tab_next(s: &mut Session, _: &Json) -> Result<Json> {
+    tab_step(s, 1)
+}
+
+fn tab_prev(s: &mut Session, _: &Json) -> Result<Json> {
+    tab_step(s, -1)
+}
+
+fn tab_list(s: &mut Session, _: &Json) -> Result<Json> {
+    Ok(serde_json::to_value(s.tabs()).unwrap_or(Json::Null))
+}
+
+fn several_tabs(s: &Session) -> std::result::Result<(), String> {
+    if s.tab_order.len() > 1 {
+        Ok(())
+    } else {
+        Err(tr("Only one tab is open").into())
+    }
+}
+
 fn reconnect(s: &mut Session, _: &Json) -> Result<Json> {
-    let site = match &s.conn {
+    let site = match &s.tab.conn {
         Conn::Online { site } | Conn::Connecting { site, .. } => Some(site.clone()),
         Conn::Off => s.selected_site.and_then(|id| s.site(id).cloned()),
     };
@@ -524,12 +591,12 @@ fn pane_select(s: &mut Session, p: &Json) -> Result<Json> {
         Some(a) => Some(a.to_string()),
         None => pane.selected.iter().next().cloned(),
     };
-    s.focus = side;
+    s.tab.focus = side;
     Ok(json!({"selected": s.pane(side).selected}))
 }
 
 fn pane_focus(s: &mut Session, p: &Json) -> Result<Json> {
-    s.focus = side(s, p)?;
+    s.tab.focus = side(s, p)?;
     Ok(json!({}))
 }
 
@@ -739,6 +806,8 @@ fn push_transfer(
         remote_path,
         resume: false,
         ctl: None,
+        tab: s.tab.id,
+        pool_key: s.tab.pool_key.clone(),
     });
 }
 
@@ -754,7 +823,7 @@ fn transfer_upload_paths(s: &mut Session, p: &Json) -> Result<Json> {
         .and_then(Json::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default();
-    let dst = s.remote.path.clone();
+    let dst = s.tab.remote.path.clone();
     let mut queued = 0;
     let mut skipped = Vec::new();
     for path in paths.iter().take(10_000) {
@@ -1091,7 +1160,7 @@ fn log_clear(s: &mut Session, _: &Json) -> Result<Json> {
 }
 
 fn session_state(s: &mut Session, _: &Json) -> Result<Json> {
-    let conn = match &s.conn {
+    let conn = match &s.tab.conn {
         Conn::Off => json!({"state": "off"}),
         Conn::Connecting { site, .. } => json!({"state": "connecting", "host": site.host}),
         Conn::Online { site } => {
@@ -1100,9 +1169,11 @@ fn session_state(s: &mut Session, _: &Json) -> Result<Json> {
     };
     Ok(json!({
         "demo": s.demo,
+        "tab": s.tab.id,
+        "tabs": s.tabs(),
         "connection": conn,
-        "local": s.local.path.to_string(),
-        "remote": if s.is_online() { Json::String(s.remote.path.to_string()) } else { Json::Null },
+        "local": s.tab.local.path.to_string(),
+        "remote": if s.is_online() { Json::String(s.tab.remote.path.to_string()) } else { Json::Null },
         "transfers": s.transfers.len(),
     }))
 }
@@ -1158,6 +1229,44 @@ pub static COMMANDS: &[CommandSpec] = &[
         always,
         reconnect
     ),
+    spec!(
+        "tab.new",
+        "New tab",
+        Some("Cmd+T"),
+        "{site?: id to connect}",
+        true,
+        always,
+        tab_new
+    ),
+    spec!(
+        "tab.close",
+        "Close tab",
+        Some("Cmd+W"),
+        "{tab?}",
+        true,
+        always,
+        tab_close
+    ),
+    spec!("tab.select", "Switch to tab", None, "{tab}", false, always, tab_select),
+    spec!(
+        "tab.next",
+        "Next tab",
+        Some("Ctrl+Tab"),
+        "{}",
+        true,
+        several_tabs,
+        tab_next
+    ),
+    spec!(
+        "tab.previous",
+        "Previous tab",
+        Some("Ctrl+Shift+Tab"),
+        "{}",
+        true,
+        several_tabs,
+        tab_prev
+    ),
+    spec!("tab.list", "List tabs", None, "{}", false, always, tab_list),
     spec!("site.save", "Save server", None, "{site}", false, always, site_save),
     spec!("site.delete", "Delete server", None, "{id}", false, always, site_delete),
     spec!(
