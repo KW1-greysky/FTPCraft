@@ -9,7 +9,7 @@
 //! ```
 //! Each command waits for background work (server connections) before answering; events
 //! such as "password required" or "unknown host key" are part of the reply.
-//! The MCP server (`ftpcraft-cli mcp`) follows in milestone M6.
+//! ftpcraft-cli mcp …                       MCP server for AI agents (see --help)
 
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
@@ -18,7 +18,17 @@ use ftpcraft_engine::{COMMANDS, Session, demo};
 use ftpcraft_i18n::{Lang, tr};
 use serde_json::{Value as Json, json};
 
-const USAGE: &str = "usage: ftpcraft-cli [--demo] [--lang de|en] <commands | exec COMMAND [PARAMS] | ls [PATH] | run>";
+const USAGE: &str =
+    "usage: ftpcraft-cli [--demo] [--lang de|en] <commands | exec COMMAND [PARAMS] | ls [PATH] | run | mcp OPTIONS>
+
+mcp options (MCP server on stdin/stdout for AI agents):
+  --automation-read-root DIR    local folder the agent may read (required, repeatable)
+  --automation-write-root DIR   local folder the agent may write to (required, repeatable)
+  --allow-site ID|NAME          saved server the agent may use (repeatable)
+  --remote-root PATH            keep the agent below this server folder (default /)
+  --read-only                   no uploads or changes on the server
+  --allow-destructive           allow deleting and overwriting
+  --password-env VAR            take the server password from this environment variable";
 /// Longest line accepted on stdin by `run`.
 const MAX_LINE: usize = 1 << 20;
 /// Longest wait for background work after a command.
@@ -81,7 +91,53 @@ fn main() -> ExitCode {
             report(session.execute("pane.list", &json!({"side": "local"})))
         }
         Some("run") => run_lines(&mut session),
+        Some("mcp") => mcp(session, &rest[1..]),
         _ => usage(),
+    }
+}
+
+/// `ftpcraft-cli mcp …`: refuses to start without both automation roots.
+fn mcp(session: Session, args: &[String]) -> ExitCode {
+    let mut read = Vec::new();
+    let mut write = Vec::new();
+    let mut policy = ftpcraft_mcp::Policy::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().unwrap_or_default();
+        match a.as_str() {
+            "--automation-read-root" => read.push(std::path::PathBuf::from(value())),
+            "--automation-write-root" => write.push(std::path::PathBuf::from(value())),
+            "--allow-site" => policy.allowed_sites.push(value()),
+            "--remote-root" => match ftpcraft_core::VPath::parse(&value()) {
+                Ok(p) => policy.remote_root = p,
+                Err(e) => {
+                    eprintln!("--remote-root: {e}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--read-only" => policy.read_only = true,
+            "--allow-destructive" => policy.allow_destructive = true,
+            "--password-env" => policy.password_env = Some(value()),
+            other => {
+                eprintln!("unknown mcp option: {other}\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let policy = match policy.with_roots(&read, &write) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("ftpcraft-cli mcp: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut server = ftpcraft_mcp::Server::new(session, policy);
+    match server.serve(std::io::stdin().lock(), std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
     }
 }
 
