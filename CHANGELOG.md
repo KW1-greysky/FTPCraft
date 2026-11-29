@@ -2,6 +2,22 @@
 
 ## Unveröffentlicht (nach 0.1.0)
 
+- **Sicherheit:**
+  - Dateinamen vom Server können unter Windows den Zielordner nicht mehr verlassen (`..\`, `C:\`, Gerätenamen). Solche Namen werden beim Download übersprungen und gemeldet.
+  - Namen mit Steuerzeichen werden abgelehnt.
+  - Serverliste, Einstellungen und `known_hosts` sind nur noch für den eigenen Benutzer lesbar.
+  - Listings werden beim Einlesen begrenzt, auf 200 000 Einträge, und bei FTP zusätzlich auf eine Zeilenlänge von 64 KiB. Ein feindlicher Server kann den Speicher nicht mehr füllen.
+  - `chrono` (nicht mehr gepflegt) wurde durch `jiff` ersetzt.
+  - `cargo audit` läuft jetzt in der CI.
+- **Geschwindigkeit:**
+  - Große Ordner: 100 000 Dateien kosten 0,2 ms pro Frame statt rund 80 ms.
+  - Protokoll: 0,15 ms pro Frame statt 19 ms.
+  - Während etwas läuft, zeichnet die App höchstens etwa 20-mal pro Sekunde neu.
+  - SFTP prüft Symlink-Ziele parallel.
+  - FTP: `stat` über MLST bzw. mit Zwischenspeicher; ein Ordner-Upload mit Fortsetzen lädt nicht mehr für jede Datei das Listing neu.
+- **Barrierefreiheit:** Die Protokoll-Auswahl der Schnellverbindung hat einen Namen für Screenreader.
+- **MCP:** Zeitstempel enden jetzt auf `Z` statt `+00:00`. Beides ist gültiges RFC 3339.
+
 - **Rechte rekursiv als Job:** läuft in der Warteschlange mit Zähler, Pausieren und Abbrechen.
   - Auf dem Server über eine eigene Verbindung, lokal in einem Hintergrund-Thread. Fenster und Navigation bleiben bedienbar.
   - Ergebnis in „Erledigt“: Anzahl geändert; bei Teilfehlern Warnsymbol und Anzahl.

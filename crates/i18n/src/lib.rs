@@ -18,7 +18,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use chrono::{DateTime, Local, Utc};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -116,12 +117,17 @@ pub fn fmt_size(bytes: u64) -> String {
 }
 
 /// Local time, `28.11.2026 09:41` / `2026-11-28 09:41`.
-pub fn fmt_datetime(t: &DateTime<Utc>) -> String {
-    let local = t.with_timezone(&Local);
+pub fn fmt_datetime(t: &Timestamp) -> String {
+    let local = TimeZone::system().to_datetime(*t);
     match lang() {
-        Lang::De => local.format("%d.%m.%Y %H:%M").to_string(),
-        Lang::En => local.format("%Y-%m-%d %H:%M").to_string(),
+        Lang::De => local.strftime("%d.%m.%Y %H:%M").to_string(),
+        Lang::En => local.strftime("%Y-%m-%d %H:%M").to_string(),
     }
+}
+
+/// Local time of day, `09:41:07` (log lines).
+pub fn fmt_time(t: &Timestamp) -> String {
+    TimeZone::system().to_datetime(*t).strftime("%H:%M:%S").to_string()
 }
 
 /// `12 s` / `3 min 4 s`.

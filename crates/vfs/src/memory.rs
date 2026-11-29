@@ -1,6 +1,5 @@
 //! In-memory file system for the demo mode and tests.
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
 
 use crate::{Listing, Result, Vfs, VfsError};
@@ -12,7 +11,7 @@ pub struct MemNode {
 }
 
 impl MemNode {
-    pub fn dir(name: &str, modified: Option<DateTime<Utc>>, children: Vec<MemNode>) -> Self {
+    pub fn dir(name: &str, modified: Option<jiff::Timestamp>, children: Vec<MemNode>) -> Self {
         Self {
             entry: Entry {
                 name: name.into(),
@@ -27,7 +26,7 @@ impl MemNode {
         }
     }
 
-    pub fn file(name: &str, size: u64, modified: Option<DateTime<Utc>>) -> Self {
+    pub fn file(name: &str, size: u64, modified: Option<jiff::Timestamp>) -> Self {
         Self {
             entry: Entry {
                 name: name.into(),
@@ -129,7 +128,8 @@ impl Vfs for MemoryFs {
         if d.children.iter().any(|c| c.entry.name == name) {
             return Err(VfsError::AlreadyExists(name.into()));
         }
-        d.children.push(MemNode::dir(name, Some(Utc::now()), Vec::new()));
+        d.children
+            .push(MemNode::dir(name, Some(jiff::Timestamp::now()), Vec::new()));
         Ok(())
     }
 
@@ -167,6 +167,40 @@ impl Vfs for MemoryFs {
             .ok_or_else(|| VfsError::NotFound(name.into()))?;
         n.entry.mode = Some(mode & 0o7777);
         Ok(())
+    }
+
+    fn stat(&mut self, path: &VPath) -> Result<Entry> {
+        let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
+            return Ok(self.root.entry.clone());
+        };
+        self.node(&parent)
+            .and_then(|d| d.children.iter().find(|c| c.entry.name == name))
+            .map(|c| c.entry.clone())
+            .ok_or_else(|| VfsError::NotFound(path.to_string()))
+    }
+
+    /// Files have a size but no content here: downloads deliver that many zero bytes.
+    fn download(
+        &mut self,
+        from: &VPath,
+        offset: u64,
+        dst: &mut dyn std::io::Write,
+        progress: crate::Progress<'_>,
+    ) -> Result<u64> {
+        let size = self.stat(from)?.size;
+        let mut left = size.saturating_sub(offset);
+        let zeros = vec![0u8; crate::CHUNK];
+        let mut done = 0u64;
+        while left > 0 {
+            let n = left.min(crate::CHUNK as u64) as usize;
+            dst.write_all(&zeros[..n]).map_err(|e| VfsError::Io(e.to_string()))?;
+            done += n as u64;
+            left -= n as u64;
+            if !progress(done) {
+                return Err(VfsError::Aborted);
+            }
+        }
+        Ok(done)
     }
 
     fn as_memory_mut(&mut self) -> Option<&mut MemoryFs> {

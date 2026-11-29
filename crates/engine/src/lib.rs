@@ -21,7 +21,6 @@ pub mod vault;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, Site, VPath};
 use ftpcraft_i18n::{tr, trf};
 use ftpcraft_protocol::{ConnectError, ConnectSpec, KnownHosts};
@@ -111,6 +110,17 @@ pub struct Pane {
     pub truncated: bool,
     /// A listing is on its way from the server.
     pub loading: bool,
+    /// Bumped whenever `listing` changes (keys the view cache).
+    generation: u64,
+    /// Filtered and sorted rows, rebuilt only when something they depend on changed:
+    /// the UI asks every frame, and sorting 100 000 names each time took ~40 ms.
+    view: std::cell::RefCell<ViewCache>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ViewCache {
+    key: Option<(u64, String, SortCol, bool, bool)>,
+    rows: std::sync::Arc<Vec<Entry>>,
 }
 
 impl Pane {
@@ -127,6 +137,8 @@ impl Pane {
             listing: Vec::new(),
             truncated: false,
             loading: false,
+            generation: 0,
+            view: std::cell::RefCell::new(ViewCache::default()),
         }
     }
 }
@@ -227,7 +239,7 @@ pub enum LogKind {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LogLine {
-    pub time: DateTime<Utc>,
+    pub time: jiff::Timestamp,
     pub kind: LogKind,
     pub text: String,
     /// Server name of the tab the line came from (empty when not connected).
@@ -489,6 +501,30 @@ pub(crate) struct ConnectCtx {
     pub remember: bool,
     pub save_password: bool,
     pub spec: ConnectSpec,
+}
+
+/// Hidden files and filter applied, folders first, then by the sort column. Lower-case names
+/// are computed once per entry, not twice per comparison.
+fn sorted_view(pane: &Pane, show_hidden: bool) -> Vec<Entry> {
+    let filter = pane.filter.to_lowercase();
+    let mut rows: Vec<(String, &Entry)> = pane
+        .listing
+        .iter()
+        .filter(|e| show_hidden || !e.is_hidden())
+        .map(|e| (e.name.to_lowercase(), e))
+        .filter(|(lower, _)| filter.is_empty() || lower.contains(&filter))
+        .collect();
+    rows.sort_by(|(la, a), (lb, b)| {
+        let ord = match pane.sort {
+            SortCol::Name => la.cmp(lb),
+            SortCol::Size => a.size.cmp(&b.size),
+            SortCol::Modified => a.modified.cmp(&b.modified),
+            SortCol::Mode => a.mode.cmp(&b.mode),
+        };
+        let ord = if pane.asc { ord } else { ord.reverse() };
+        b.is_dir().cmp(&a.is_dir()).then(ord)
+    });
+    rows.into_iter().map(|(_, e)| e.clone()).collect()
 }
 
 /// Longest log we keep in memory.
@@ -839,7 +875,7 @@ impl Session {
     /// Log a line with an explicit server name.
     pub fn log_from(&mut self, kind: LogKind, text: String, source: String) {
         self.log.push(LogLine {
-            time: Utc::now(),
+            time: jiff::Timestamp::now(),
             kind,
             text,
             source,
@@ -868,6 +904,7 @@ impl Session {
     fn set_listing(&mut self, side: Side, listing: Listing, select: Option<String>) {
         let pane = self.pane_mut(side);
         pane.listing = listing.entries;
+        pane.generation += 1;
         pane.truncated = listing.truncated;
         pane.loading = false;
         let names: BTreeSet<&String> = pane.listing.iter().map(|e| &e.name).collect();
@@ -1309,27 +1346,29 @@ impl Session {
     }
 
     /// Visible entries of a pane: hidden files and filter applied, folders first, sorted.
-    pub fn visible(&self, side: Side) -> Vec<Entry> {
+    /// Cached: rebuilt only after the listing, filter, sort order or hidden-files setting changed.
+    pub fn visible(&self, side: Side) -> std::sync::Arc<Vec<Entry>> {
         let pane = self.pane(side);
-        let filter = pane.filter.to_lowercase();
-        let mut v: Vec<Entry> = pane
-            .listing
-            .iter()
-            .filter(|e| self.settings.show_hidden || !e.is_hidden())
-            .filter(|e| filter.is_empty() || e.name.to_lowercase().contains(&filter))
-            .cloned()
-            .collect();
-        v.sort_by(|a, b| {
-            let ord = match pane.sort {
-                SortCol::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-                SortCol::Size => a.size.cmp(&b.size),
-                SortCol::Modified => a.modified.cmp(&b.modified),
-                SortCol::Mode => a.mode.cmp(&b.mode),
+        let key = (
+            pane.generation,
+            pane.filter.clone(),
+            pane.sort,
+            pane.asc,
+            self.settings.show_hidden,
+        );
+        if let Ok(cache) = pane.view.try_borrow()
+            && cache.key.as_ref() == Some(&key)
+        {
+            return cache.rows.clone();
+        }
+        let rows = std::sync::Arc::new(sorted_view(pane, self.settings.show_hidden));
+        if let Ok(mut cache) = pane.view.try_borrow_mut() {
+            *cache = ViewCache {
+                key: Some(key),
+                rows: rows.clone(),
             };
-            let ord = if pane.asc { ord } else { ord.reverse() };
-            b.is_dir().cmp(&a.is_dir()).then(ord)
-        });
-        v
+        }
+        rows
     }
 
     // ---- simulation (demo) ---------------------------------------------------------------

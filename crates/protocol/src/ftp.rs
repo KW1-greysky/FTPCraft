@@ -5,7 +5,6 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, EntryKind, Protocol, VPath, validate_name};
 use ftpcraft_vfs::{CHUNK, Listing, MAX_ENTRIES, Progress, Vfs, VfsError};
 use suppaftp::list::{File, ListParser, PosixPexQuery};
@@ -17,6 +16,8 @@ use crate::{Auth, CONNECT_TIMEOUT, ConnectError, ConnectSpec, OP_TIMEOUT};
 
 /// Most entries removed by one recursive delete.
 const MAX_DELETE: usize = 1_000_000;
+/// Longest line of a directory listing we accept (real ones are far below 1 KiB).
+const MAX_LIST_LINE: u64 = 64 * 1024;
 
 pub struct FtpFs {
     ftp: RustlsFtpStream,
@@ -25,7 +26,14 @@ pub struct FtpFs {
     mlsd: bool,
     /// (kind, fingerprint) of the TLS certificate; empty for plain FTP.
     pub server_identity: (String, String),
+    /// Last folder listed by `find` (servers without MLST): a folder upload with resume asks
+    /// for every file, and listing the folder each time made that quadratic. Dropped after
+    /// [`FIND_CACHE_TTL`] and on every change we make.
+    find_cache: Option<(VPath, std::time::Instant, Vec<Entry>)>,
 }
+
+/// How long `find` may reuse a folder listing.
+const FIND_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn tcp(addr: SocketAddr) -> std::io::Result<TcpStream> {
     let s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)?;
@@ -79,7 +87,7 @@ fn entry(f: &File) -> Entry {
         name: f.name().to_string(),
         kind,
         size: if kind == EntryKind::File { f.size() as u64 } else { 0 },
-        modified: Some(DateTime::<Utc>::from(f.modified())),
+        modified: jiff::Timestamp::try_from(f.modified()).ok(),
         mode: mode_of(f),
         link_to_dir: false,
         hidden: false,
@@ -173,41 +181,53 @@ impl FtpFs {
             label: format!("{scheme}://{}@{}:{}", spec.user, spec.host, spec.port),
             mlsd,
             server_identity,
+            find_cache: None,
         })
     }
 
-    fn find(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<Option<Entry>> {
-        Ok(self.list(dir)?.entries.into_iter().find(|e| e.name == name))
-    }
-}
-
-impl Vfs for FtpFs {
-    fn label(&self) -> &str {
-        &self.label
-    }
-
-    fn home(&self) -> VPath {
-        self.home.clone()
-    }
-
-    fn list(&mut self, dir: &VPath) -> ftpcraft_vfs::Result<Listing> {
+    /// `LIST`/`MLSD` read line by line from the data connection, so a hostile server cannot
+    /// make us hold more than `max` entries (the library's `list` collects everything first).
+    /// Overlong lines end the listing as well. When cut short, the transfer is aborted.
+    #[doc(hidden)]
+    pub fn list_max(&mut self, dir: &VPath, max: usize) -> ftpcraft_vfs::Result<Listing> {
+        use std::io::{BufRead, Read};
         let p = dir.to_string();
-        let lines = if self.mlsd {
-            self.ftp.mlsd(Some(&p))
+        let cmd = if self.mlsd {
+            format!("MLSD {p}")
         } else {
-            self.ftp.list(Some(&p))
-        }
-        .map_err(|e| map_ftp(e, &p))?;
+            format!("LIST {p}")
+        };
+        let (_, stream) = self
+            .ftp
+            .custom_data_command(cmd, &[Status::AboutToSend, Status::AlreadyOpen])
+            .map_err(|e| map_ftp(e, &p))?;
+        let mut reader = std::io::BufReader::new(stream);
         let mut out = Listing::default();
-        for line in lines {
-            if out.entries.len() >= MAX_ENTRIES {
+        let mut line = Vec::new();
+        let read = loop {
+            line.clear();
+            match (&mut reader).take(MAX_LIST_LINE).read_until(b'\n', &mut line) {
+                Ok(0) => break Ok(()),
+                Ok(_) => {}
+                Err(e) => break Err(VfsError::Io(format!("{p}: {e}"))),
+            }
+            if !line.ends_with(b"\n") && line.len() as u64 >= MAX_LIST_LINE {
                 out.truncated = true;
-                break;
+                break Ok(());
+            }
+            let text = String::from_utf8_lossy(&line);
+            let text = text.trim_end_matches(['\r', '\n']);
+            if text.is_empty() {
+                continue;
+            }
+            if out.entries.len() >= max {
+                out.truncated = true;
+                break Ok(());
             }
             let parsed = if self.mlsd {
-                ListParser::parse_mlsd(&line)
+                ListParser::parse_mlsd(text)
             } else {
-                File::from_str(&line)
+                File::from_str(text)
             };
             let Ok(f) = parsed else { continue };
             let name = f.name().to_string();
@@ -215,80 +235,31 @@ impl Vfs for FtpFs {
                 continue;
             }
             out.entries.push(entry(&f));
-        }
-        Ok(out)
-    }
-
-    fn mkdir(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<()> {
-        let p = dir.join(name)?.to_string();
-        if self.find(dir, name)?.is_some() {
-            return Err(VfsError::AlreadyExists(p));
-        }
-        self.ftp.mkdir(&p).map_err(|e| map_ftp(e, &p))
-    }
-
-    fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> ftpcraft_vfs::Result<()> {
-        let a = dir.join(from)?.to_string();
-        let b = dir.join(to)?.to_string();
-        // Never overwrite silently.
-        if self.find(dir, to)?.is_some() {
-            return Err(VfsError::AlreadyExists(b));
-        }
-        self.ftp.rename(&a, &b).map_err(|e| map_ftp(e, &a))
-    }
-
-    fn remove(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<()> {
-        let Some(top) = self.find(dir, name)? else {
-            return Err(VfsError::NotFound(dir.join(name)?.to_string()));
         };
-        // Iterative post-order walk: no recursion to blow up on hostile trees.
-        let mut stack = vec![(dir.join(name)?, top.kind == EntryKind::Dir, false)];
-        let mut count = 0usize;
-        while let Some((path, is_dir, expanded)) = stack.pop() {
-            count += 1;
-            if count > MAX_DELETE {
-                return Err(VfsError::Io("too many entries".into()));
-            }
-            let p = path.to_string();
-            if is_dir && !expanded {
-                stack.push((path.clone(), true, true));
-                for e in self.list(&path)?.entries {
-                    stack.push((path.join(&e.name)?, e.kind == EntryKind::Dir, false));
-                }
-            } else if is_dir {
-                self.ftp.rmdir(&p).map_err(|e| map_ftp(e, &p))?;
-            } else {
-                self.ftp.rm(&p).map_err(|e| map_ftp(e, &p))?;
-            }
+        // Close the data connection and read exactly one completion reply: 226 if the server
+        // had already sent everything, 426 if we cut it off. (ABOR is not used here: after a
+        // complete listing the server answers it with a second reply, and the control
+        // connection would be one reply out of step from then on.)
+        let finished = reader.into_inner().finish();
+        if !out.truncated && read.is_ok() {
+            finished.map_err(|e| map_ftp(e, &p))?;
         }
-        Ok(())
+        read.map(|()| out)
     }
 
-    fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> ftpcraft_vfs::Result<()> {
-        let p = dir.join(name)?.to_string();
-        self.ftp
-            .site(format!("CHMOD {:o} {p}", mode & 0o7777))
-            .map(|_| ())
-            .map_err(|e| map_ftp(e, &p))
+    fn find(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<Option<Entry>> {
+        let fresh = matches!(&self.find_cache, Some((d, at, _)) if d == dir && at.elapsed() < FIND_CACHE_TTL);
+        if !fresh {
+            let entries = self.list(dir)?.entries;
+            self.find_cache = Some((dir.clone(), std::time::Instant::now(), entries));
+        }
+        Ok(self
+            .find_cache
+            .as_ref()
+            .and_then(|(_, _, entries)| entries.iter().find(|e| e.name == name).cloned()))
     }
 
-    fn stat(&mut self, path: &VPath) -> ftpcraft_vfs::Result<Entry> {
-        let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
-            return Ok(Entry {
-                name: "/".into(),
-                kind: EntryKind::Dir,
-                size: 0,
-                modified: None,
-                mode: None,
-                link_to_dir: false,
-                hidden: false,
-            });
-        };
-        self.find(&parent, name)?
-            .ok_or_else(|| VfsError::NotFound(path.to_string()))
-    }
-
-    fn upload(
+    fn upload_stream(
         &mut self,
         to: &VPath,
         offset: u64,
@@ -321,6 +292,176 @@ impl Vfs for FtpFs {
         std::io::Write::flush(&mut stream).map_err(io)?;
         stream.finish().map_err(|e| map_ftp(e, &p))?;
         Ok(total)
+    }
+
+    /// Does `dir/name` exist? `MLST` when the server has it, else the (cached) folder listing.
+    fn lookup(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<Option<Entry>> {
+        match self.mlst(&dir.join(name)?, name) {
+            Some(Ok(e)) => Ok(Some(e)),
+            Some(Err(VfsError::NotFound(_))) => Ok(None),
+            Some(Err(e)) => Err(e),
+            None => self.find(dir, name),
+        }
+    }
+
+    /// After we changed something on the server. A finished upload with a known size updates
+    /// the cached entry (so resumed folder uploads stay linear); anything else drops the cache,
+    /// so a later `stat` never sees an old size (resuming from a wrong offset would corrupt
+    /// the file).
+    fn changed(&mut self, path: Option<(&VPath, u64)>) {
+        let Some((path, size)) = path else {
+            self.find_cache = None;
+            return;
+        };
+        let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
+            self.find_cache = None;
+            return;
+        };
+        match &mut self.find_cache {
+            Some((d, _, entries)) if *d == parent => match entries.iter_mut().find(|e| e.name == name) {
+                Some(e) => e.size = size,
+                None => entries.push(Entry {
+                    name: name.to_string(),
+                    kind: EntryKind::File,
+                    size,
+                    modified: Some(jiff::Timestamp::now()),
+                    mode: None,
+                    link_to_dir: false,
+                    hidden: false,
+                }),
+            },
+            _ => {}
+        }
+    }
+
+    /// One path via `MLST` (RFC 3659), if the server has it: no folder listing needed.
+    /// `None` = not available or not understood (then the caller lists the folder).
+    fn mlst(&mut self, path: &VPath, name: &str) -> Option<ftpcraft_vfs::Result<Entry>> {
+        if !self.mlsd {
+            return None;
+        }
+        let p = path.to_string();
+        match self.ftp.mlst(Some(&p)) {
+            Ok(line) => {
+                let f = ListParser::parse_mlst(&line).ok()?;
+                let mut e = entry(&f);
+                e.name = name.to_string();
+                Some(Ok(e))
+            }
+            Err(FtpError::UnexpectedResponse(r)) if r.status == Status::FileUnavailable => {
+                Some(Err(VfsError::NotFound(p)))
+            }
+            Err(_) => None,
+        }
+    }
+}
+
+impl Vfs for FtpFs {
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    fn home(&self) -> VPath {
+        self.home.clone()
+    }
+
+    fn list(&mut self, dir: &VPath) -> ftpcraft_vfs::Result<Listing> {
+        self.list_max(dir, MAX_ENTRIES)
+    }
+
+    fn mkdir(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<()> {
+        let p = dir.join(name)?.to_string();
+        if self.lookup(dir, name)?.is_some() {
+            return Err(VfsError::AlreadyExists(p));
+        }
+        let r = self.ftp.mkdir(&p).map(|_| ()).map_err(|e| map_ftp(e, &p));
+        self.changed(None);
+        r
+    }
+
+    fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> ftpcraft_vfs::Result<()> {
+        let a = dir.join(from)?.to_string();
+        let b = dir.join(to)?.to_string();
+        // Never overwrite silently.
+        if self.lookup(dir, to)?.is_some() {
+            return Err(VfsError::AlreadyExists(b));
+        }
+        let r = self.ftp.rename(&a, &b).map_err(|e| map_ftp(e, &a));
+        self.changed(None);
+        r
+    }
+
+    fn remove(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<()> {
+        self.changed(None);
+        let Some(top) = self.lookup(dir, name)? else {
+            return Err(VfsError::NotFound(dir.join(name)?.to_string()));
+        };
+        // Iterative post-order walk: no recursion to blow up on hostile trees.
+        let mut stack = vec![(dir.join(name)?, top.kind == EntryKind::Dir, false)];
+        let mut count = 0usize;
+        while let Some((path, is_dir, expanded)) = stack.pop() {
+            count += 1;
+            if count > MAX_DELETE {
+                return Err(VfsError::Io("too many entries".into()));
+            }
+            let p = path.to_string();
+            if is_dir && !expanded {
+                stack.push((path.clone(), true, true));
+                for e in self.list(&path)?.entries {
+                    stack.push((path.join(&e.name)?, e.kind == EntryKind::Dir, false));
+                }
+            } else if is_dir {
+                self.ftp.rmdir(&p).map_err(|e| map_ftp(e, &p))?;
+            } else {
+                self.ftp.rm(&p).map_err(|e| map_ftp(e, &p))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> ftpcraft_vfs::Result<()> {
+        let p = dir.join(name)?.to_string();
+        self.changed(None);
+        self.ftp
+            .site(format!("CHMOD {:o} {p}", mode & 0o7777))
+            .map(|_| ())
+            .map_err(|e| map_ftp(e, &p))
+    }
+
+    fn stat(&mut self, path: &VPath) -> ftpcraft_vfs::Result<Entry> {
+        let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
+            return Ok(Entry {
+                name: "/".into(),
+                kind: EntryKind::Dir,
+                size: 0,
+                modified: None,
+                mode: None,
+                link_to_dir: false,
+                hidden: false,
+            });
+        };
+        if let Some(r) = self.mlst(path, name) {
+            return r;
+        }
+        self.find(&parent, name)?
+            .ok_or_else(|| VfsError::NotFound(path.to_string()))
+    }
+
+    fn upload(
+        &mut self,
+        to: &VPath,
+        offset: u64,
+        src: &mut dyn std::io::Read,
+        progress: Progress<'_>,
+    ) -> ftpcraft_vfs::Result<u64> {
+        let r = self.upload_stream(to, offset, src, progress);
+        match &r {
+            // The new size is exactly known.
+            Ok(n) => self.changed(Some((to, offset + n))),
+            // Unknown how much arrived: the next stat must ask the server.
+            Err(_) => self.changed(None),
+        }
+        r
     }
 
     fn download(

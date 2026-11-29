@@ -97,6 +97,48 @@ fn every_palette_command_runs_without_params() {
 }
 
 #[test]
+fn visible_rows_are_cached_until_something_changes() {
+    let mut s = demo::session();
+    let a = s.visible(Side::Local);
+    assert!(
+        std::sync::Arc::ptr_eq(&a, &s.visible(Side::Local)),
+        "no change: same rows"
+    );
+    let names = |s: &Session| -> Vec<String> { s.visible(Side::Local).iter().map(|e| e.name.clone()).collect() };
+    assert_eq!(names(&s).first().map(String::as_str), Some("assets"), "folders first");
+
+    let _ = s.execute("pane.filter", &json!({"side": "local", "text": "HTML"}));
+    assert_eq!(names(&s), ["index.html", "kontakt.html"], "filter ignores case");
+    let _ = s.execute("pane.filter", &json!({"side": "local", "text": ""}));
+
+    let _ = s.execute(
+        "pane.sort",
+        &json!({"side": "local", "column": "size", "ascending": false}),
+    );
+    let v = names(&s);
+    assert_eq!(
+        v.get(2).map(String::as_str),
+        Some("index.html"),
+        "largest file after folders: {v:?}"
+    );
+
+    assert!(!names(&s).contains(&".htaccess".to_string()));
+    let _ = s.execute("view.toggleHidden", &json!({}));
+    assert!(
+        names(&s).contains(&".htaccess".to_string()),
+        "hidden setting is part of the key"
+    );
+
+    let before = s.visible(Side::Local);
+    let _ = s.execute("file.mkdir", &json!({"side": "local", "name": "zzz-new"}));
+    assert!(
+        !std::sync::Arc::ptr_eq(&before, &s.visible(Side::Local)),
+        "new listing, new rows"
+    );
+    assert!(names(&s).contains(&"zzz-new".to_string()));
+}
+
+#[test]
 fn command_ids_are_unique() {
     let mut seen = std::collections::HashSet::new();
     for c in COMMANDS {

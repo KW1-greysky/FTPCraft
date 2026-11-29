@@ -28,6 +28,8 @@ Weitere Regeln:
 `status`, `list_servers`, `connect`, `disconnect`, `list_remote`, `list_local`, `download`,
 `upload`, `make_remote_dir`, `rename_remote`, `chmod_remote`, `delete_remote`.
 
+Zeitstempel (`modified`) sind RFC 3339 in UTC, z. B. `2026-11-27T17:12:00Z`.
+
 `chmod_remote` ändert mit `recursive: true` einen Ordner samt Inhalt. `apply` (`all`, `files`, `dirs`) legt fest, was
 geändert wird. Symbolische Links werden übersprungen und nie verfolgt. Höchstens 64 Ebenen und 100 000 Einträge.
 Der Lauf ist ein Job auf einer eigenen Verbindung. Das Werkzeug wartet darauf (höchstens 6 Stunden) und meldet dann

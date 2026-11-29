@@ -19,7 +19,7 @@ Zuerst lesen: `docs/UEBERGABE.md` (aktueller Stand, Arbeitsweise), dann `docs/KO
 - Schichten: core/i18n (L0) → vfs/protocol (L1) → engine (L2) → ui-egui/mcp (L3) → apps. Unterhalb von ui-egui keine egui-Abhängigkeit.
 - Farben, Radien und Größen kommen nur aus den Theme-Tokens (`crates/ui-egui/src/theme.rs`).
 - Bedienbar per Tastatur; Kontrast für Text mindestens 4.5:1. Farbe nie als einziges Signal verwenden (z. B. Schloss **und** Text für Verschlüsselung).
-- Zeit und Datum über `chrono` (sobald echte Daten kommen).
+- Zeit und Datum über `jiff` (`jiff::Timestamp`; Anzeige über `fmt_datetime`/`fmt_time` in `ftpcraft-i18n`). Nicht `chrono`, das ist nicht mehr gepflegt.
 - Passwörter und Secrets nie loggen oder an Agenten ausgeben, immer schwärzen.
 
 ## Lizenzen und Clean Room
@@ -35,4 +35,5 @@ cargo test --workspace
 script/screenshots.sh   # bei UI-Änderungen; Bilder in docs/screenshots/ ansehen
 script/i18n-keys.py --missing   # muss leer sein
 script/licenses.py              # muss "all licences allowed" melden
+cargo audit                     # muss ohne Fehler durchlaufen; Ausnahmen nur mit Begründung in .cargo/audit.toml
 ```
