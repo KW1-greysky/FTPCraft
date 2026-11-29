@@ -412,6 +412,7 @@ pub fn scene(s: &mut Session, name: &str) {
             ctl: None,
             tab: s.tab.id,
             pool_key: None,
+            chmod: None,
         });
     };
     add(s, "images", 0.42, TState::Running);

@@ -153,6 +153,19 @@ impl Tally {
 /// it, otherwise afterwards, so that its contents can still be listed. Depth and the number of
 /// entries are limited ([`CHMOD_MAX_DEPTH`], [`CHMOD_MAX_ENTRIES`]); server listings are hostile.
 pub fn chmod_tree(fs: &mut dyn Vfs, dir: &VPath, name: &str, mode: u32, scope: ChmodScope) -> Result<OpOut, VfsError> {
+    chmod_tree_with(fs, dir, name, mode, scope, &mut |_| true)
+}
+
+/// [`chmod_tree`] with progress: `progress` gets the number of entries looked at so far and
+/// returns false to stop ([`VfsError::Aborted`]; what was changed until then stays changed).
+pub fn chmod_tree_with(
+    fs: &mut dyn Vfs,
+    dir: &VPath,
+    name: &str,
+    mode: u32,
+    scope: ChmodScope,
+    progress: &mut dyn FnMut(usize) -> bool,
+) -> Result<OpOut, VfsError> {
     let enterable = mode & 0o500 == 0o500;
     let mut t = Tally::default();
     let mut stack = Vec::new();
@@ -189,6 +202,9 @@ pub fn chmod_tree(fs: &mut dyn Vfs, dir: &VPath, name: &str, mode: u32, scope: C
         for e in listing.entries {
             if e.name == "." || e.name == ".." {
                 continue;
+            }
+            if !progress(seen) {
+                return Err(VfsError::Aborted);
             }
             seen += 1;
             if seen > CHMOD_MAX_ENTRIES {

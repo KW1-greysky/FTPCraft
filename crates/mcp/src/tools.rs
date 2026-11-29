@@ -428,15 +428,40 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             if recursive && !s.tab.remote.listing.iter().any(|e| e.name == name && e.kind == EntryKind::Dir) {
                 return Err(format!("recursive needs a folder (symbolic links are not followed): {path}"));
             }
-            exec(
-                s,
-                "file.chmod",
-                json!({"side": "remote", "name": name, "mode": mode, "recursive": recursive, "apply": apply}),
-            )?;
-            if s.busy() {
-                return Err("the permission change is still running on the server; check the result later".into());
+            let params = json!({"side": "remote", "name": name, "mode": mode, "recursive": recursive, "apply": apply});
+            if !recursive {
+                exec(s, "file.chmod", params)?;
+                return Ok(json!({"path": path.to_string(), "mode": mode, "recursive": false}));
             }
-            Ok(json!({"path": path.to_string(), "mode": mode, "recursive": recursive, "apply": recursive.then_some(apply)}))
+            // Recursive: a queue job on its own connection; wait for exactly that job.
+            let r = s.execute("file.chmod", &params).map_err(|e| e.0)?;
+            let id = r["id"].as_u64().ok_or("the permission job was not queued")?;
+            let start = Instant::now();
+            loop {
+                s.tick(0.05);
+                let Some(t) = s.transfers.iter().find(|t| t.id == id) else {
+                    return Err("the permission job was removed".into());
+                };
+                match (&t.state, &t.chmod) {
+                    (TState::Done, Some(c)) if c.failed > 0 => {
+                        return Err(format!(
+                            "{} changed, {} could not be changed (see the FTPCraft log)",
+                            c.changed, c.failed
+                        ));
+                    }
+                    (TState::Done, Some(c)) => {
+                        return Ok(json!({
+                            "path": path.to_string(), "mode": mode, "recursive": true, "apply": apply,
+                            "changed": c.changed, "skipped_links": c.skipped,
+                        }));
+                    }
+                    (TState::Failed(e), _) => return Err(e.clone()),
+                    _ if start.elapsed() > TRANSFER_WAIT => {
+                        return Err("the permission change is still running; check the result later".into());
+                    }
+                    _ => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
         }
         "delete_remote" => {
             need_online(s)?;

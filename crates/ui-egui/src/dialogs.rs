@@ -6,7 +6,7 @@ use ftpcraft_engine::{ConflictChoice, Side};
 use ftpcraft_i18n::{Lang, fmt_datetime, fmt_size, tr, trf};
 use serde_json::json;
 
-use crate::app::{App, Dialog};
+use crate::app::{App, BottomTab, Dialog};
 use crate::icons::{self, Icon};
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets;
@@ -923,7 +923,14 @@ impl App {
                 "file.chmod",
                 &json!({"side": side, "name": name, "mode": format!("{mode:o}"), "recursive": deep, "apply": apply}),
             ) {
-                Ok(_) => out = Outcome::Close,
+                Ok(v) => {
+                    // Recursive changes run as a job: show it in the queue.
+                    if v["status"] == "queued" {
+                        self.tab = BottomTab::Queue;
+                        self.queue_open = true;
+                    }
+                    out = Outcome::Close;
+                }
                 Err(e) => *error = Some(e.0),
             }
         }

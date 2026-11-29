@@ -293,6 +293,22 @@ mod chmod_tree {
     }
 
     #[test]
+    fn stopping_midway_reports_aborted() {
+        let files: Vec<MemNode> = (0..50).map(|i| MemNode::file(&format!("f{i}"), 1, None)).collect();
+        let mut fs = MemoryFs::new("t", VPath::root(), vec![MemNode::dir("d", None, files)]);
+        let r = crate::remote::chmod_tree_with(&mut fs, &VPath::root(), "d", 0o600, ChmodScope::Files, &mut |seen| {
+            seen < 10
+        });
+        assert!(matches!(r, Err(ftpcraft_vfs::VfsError::Aborted)), "{r:?}");
+        let Ok(d) = VPath::parse("/d") else { return };
+        let changed = fs
+            .list(&d)
+            .map(|l| l.entries.iter().filter(|e| e.mode == Some(0o600)).count())
+            .unwrap_or(0);
+        assert_eq!(changed, 10, "what was done before the stop stays done");
+    }
+
+    #[test]
     fn deep_trees_stop_at_the_limit() {
         let mut node = MemNode::dir("d", None, vec![]);
         for _ in 0..CHMOD_MAX_DEPTH + 5 {
@@ -488,6 +504,9 @@ mod sftp {
         assert_eq!(mode(&root.join("site/index.html")), 0o600);
         assert_eq!(mode(&root.join("site/css/a.css")), 0o600);
         assert_eq!(mode(&root.join("site/css")), 0o755);
+        // It ran as a queue job on the transfer connection, not on the browsing one.
+        let job = s.transfers.first().and_then(|t| t.chmod.clone());
+        assert_eq!(job.map(|j| (j.side, j.changed)), Some((Side::Remote, 2)));
 
         // Everything, with a mode that would lock us out of the folders if they were changed
         // first: folders are changed after their contents, so nothing is missed.
@@ -534,6 +553,69 @@ mod sftp {
         );
         wait(&mut s);
         s
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_recursive_chmod_is_a_queue_job() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| {
+            std::fs::metadata(p)
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0)
+        };
+        let Ok(dir) = tempfile::tempdir() else { return };
+        let root = dir.path();
+        let _ = std::fs::create_dir_all(root.join("site/css"));
+        for f in ["site/a.html", "site/css/b.css"] {
+            let _ = std::fs::write(root.join(f), b"x");
+        }
+        let mut s = real_local(root);
+
+        // Held queue: the job waits and nothing is changed yet.
+        let _ = s.execute("queue.pauseAll", &json!({}));
+        let r = s.execute(
+            "file.chmod",
+            &json!({"side": "local", "name": "site", "mode": "600", "recursive": true, "apply": "files"}),
+        );
+        assert_eq!(
+            r.as_ref().ok().and_then(|v| v["status"].as_str()),
+            Some("queued"),
+            "{r:?}"
+        );
+        assert_eq!(s.transfers.len(), 1);
+        s.tick(0.1);
+        assert_eq!(s.transfers.first().map(|t| &t.state), Some(&TState::Queued));
+        assert_eq!(mode(&root.join("site/a.html")), 0o644);
+
+        let _ = s.execute("queue.resumeAll", &json!({}));
+        wait(&mut s);
+        let job = s.transfers.first().and_then(|t| t.chmod.clone());
+        assert_eq!(s.transfers.first().map(|t| &t.state), Some(&TState::Done));
+        assert_eq!(job.map(|j| (j.changed, j.failed)), Some((2, 0)));
+        assert_eq!(mode(&root.join("site/a.html")), 0o600);
+        assert_eq!(mode(&root.join("site/css/b.css")), 0o600);
+        assert_eq!(mode(&root.join("site/css")), 0o755);
+        assert!(
+            s.take_events().iter().any(|e| matches!(e, Event::Notice { .. })),
+            "the user hears how it went"
+        );
+        assert!(s.pools.is_empty(), "the local worker goes away when idle");
+
+        // Files cannot be changed recursively.
+        let r = s.execute(
+            "file.chmod",
+            &json!({"side": "local", "name": "site", "mode": "600", "recursive": true, "tab": s.active_tab}),
+        );
+        assert!(r.is_ok());
+        let _ = s.execute("pane.enter", &json!({"side": "local", "name": "site"}));
+        assert!(
+            s.execute(
+                "file.chmod",
+                &json!({"side": "local", "name": "a.html", "mode": "600", "recursive": true})
+            )
+            .is_err()
+        );
     }
 
     #[test]

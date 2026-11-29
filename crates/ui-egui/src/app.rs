@@ -2,7 +2,7 @@
 //! [`App::exec`] (engine commands); this file adds UI-only commands, menus and dialogs.
 
 use ftpcraft_core::{Protocol, Site};
-use ftpcraft_engine::{ConflictChoice, Event, Session, Side};
+use ftpcraft_engine::{ConflictChoice, Event, Session, Side, TState};
 use ftpcraft_i18n::{Lang, tr};
 use serde_json::{Value as Json, json};
 
@@ -670,6 +670,55 @@ impl App {
                 if let Some(Dialog::Permissions { recursive, .. }) = &mut self.dialog {
                     *recursive = true;
                 }
+            }
+            "jobs" | "jobsdone" => {
+                // Permission jobs in the queue (the demo itself runs them instantly).
+                use ftpcraft_engine::remote::ChmodScope;
+                let job = |id, path: &str, scope, done: f64, state, changed, failed| {
+                    let path = ftpcraft_core::VPath::parse(path).unwrap_or_default();
+                    ftpcraft_engine::Transfer {
+                        id,
+                        direction: ftpcraft_engine::Direction::Upload,
+                        name: path.name().unwrap_or_default().to_string(),
+                        is_dir: true,
+                        from: path.to_string(),
+                        to: match scope {
+                            ChmodScope::Files => format!("644 ({})", tr("files only")),
+                            _ => format!("755 ({})", tr("folders only")),
+                        },
+                        to_dir: path.parent().unwrap_or_default(),
+                        size: 0,
+                        done,
+                        speed: 0.0,
+                        state,
+                        payload: None,
+                        local_path: None,
+                        remote_path: None,
+                        resume: false,
+                        ctl: None,
+                        tab: self.s.tab.id,
+                        pool_key: None,
+                        chmod: Some(ftpcraft_engine::ChmodJob {
+                            side: Side::Remote,
+                            path,
+                            mode: if scope == ChmodScope::Files { 0o644 } else { 0o755 },
+                            scope,
+                            changed,
+                            failed,
+                            skipped: 0,
+                        }),
+                    }
+                };
+                self.s.transfers.clear();
+                self.s.transfers.push(job(901, "/var/www/html/assets", ChmodScope::Files, 1_284.0, TState::Running, 0, 0));
+                self.s.transfers.push(job(902, "/var/www/html/images", ChmodScope::Dirs, 0.0, TState::Queued, 0, 0));
+                self.s.transfers.push(job(903, "/var/www/html/cgi-bin", ChmodScope::Files, 41.0, TState::Done, 39, 2));
+                self.s.queue_paused = false;
+                self.tab = if scene == "jobsdone" {
+                    BottomTab::Done
+                } else {
+                    BottomTab::Queue
+                };
             }
             "tabs" => {
                 // Three tabs: online, online elsewhere, still connecting; the log names the server.
