@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ftpcraft_core::{EntryKind, VPath, validate_name};
+use ftpcraft_core::{EntryKind, VPath, validate_local_name, validate_name};
 use ftpcraft_protocol::ConnectSpec;
 use ftpcraft_vfs::{Vfs, VfsError};
 
@@ -248,13 +248,17 @@ struct FileTask {
     size: u64,
 }
 
-/// Everything to create and copy: (folders to create, files).
-/// Folders to create (local, remote) and files to copy.
-type Plan = (Vec<FileTask>, Vec<(PathBuf, VPath)>);
+/// Files to copy, folders (local, remote) to create, and server names that cannot be written
+/// here (skipped, reported at the end).
+type Plan = (Vec<FileTask>, Vec<(PathBuf, VPath)>, Vec<String>);
+
+/// Most skipped names listed in the message (the rest are only counted).
+const MAX_SKIPPED_SHOWN: usize = 5;
 
 fn plan(fs: &mut dyn Vfs, job: &Job) -> Result<Plan, VfsError> {
     let mut files = Vec::new();
     let mut dirs = Vec::new();
+    let mut skipped = Vec::new();
     if !job.is_dir {
         let size = match job.direction {
             Direction::Upload => fs::metadata(&job.local).map_err(|e| VfsError::Io(e.to_string()))?.len(),
@@ -265,7 +269,7 @@ fn plan(fs: &mut dyn Vfs, job: &Job) -> Result<Plan, VfsError> {
             remote: job.remote.clone(),
             size,
         });
-        return Ok((files, dirs));
+        return Ok((files, dirs, skipped));
     }
     let mut stack = vec![(job.local.clone(), job.remote.clone())];
     while let Some((local, remote)) = stack.pop() {
@@ -297,7 +301,13 @@ fn plan(fs: &mut dyn Vfs, job: &Job) -> Result<Plan, VfsError> {
             }
             Direction::Download => {
                 for e in fs.list(&remote)?.entries {
-                    let r = remote.join(&e.name)?;
+                    // Names come from the server: never let one become path syntax here
+                    // (`..\x` on Windows) or abort the whole folder.
+                    let Ok(r) = remote.join(&e.name) else { continue };
+                    if validate_local_name(&e.name).is_err() {
+                        skipped.push(format!("{r}"));
+                        continue;
+                    }
                     let l = local.join(&e.name);
                     match e.kind {
                         EntryKind::Dir => stack.push((l, r)),
@@ -313,7 +323,7 @@ fn plan(fs: &mut dyn Vfs, job: &Job) -> Result<Plan, VfsError> {
             }
         }
     }
-    Ok((files, dirs))
+    Ok((files, dirs, skipped))
 }
 
 fn local_size(p: &Path) -> Option<u64> {
@@ -321,7 +331,7 @@ fn local_size(p: &Path) -> Option<u64> {
 }
 
 fn run(fs: &mut dyn Vfs, job: &Job, out: &Sender<XMsg>) -> Result<(), (VfsError, u64)> {
-    let (files, dirs) = plan(fs, job).map_err(|e| (e, 0))?;
+    let (files, dirs, skipped) = plan(fs, job).map_err(|e| (e, 0))?;
     let total: u64 = files.iter().map(|f| f.size).sum();
     let _ = out.send(XMsg::Total { id: job.id, total });
 
@@ -403,5 +413,55 @@ fn run(fs: &mut dyn Vfs, job: &Job, out: &Sender<XMsg>) -> Result<(), (VfsError,
         }
         let _ = out.send(XMsg::Progress { id, done: base });
     }
+    // Everything else is done; say honestly what was left out (as a failure, not as success).
+    if !skipped.is_empty() {
+        let mut names: Vec<&str> = skipped.iter().take(MAX_SKIPPED_SHOWN).map(String::as_str).collect();
+        if skipped.len() > MAX_SKIPPED_SHOWN {
+            names.push("…");
+        }
+        let msg = ftpcraft_i18n::trf(
+            "{count} names are not allowed on this system and were skipped: {names}",
+            &[("count", &skipped.len().to_string()), ("names", &names.join(", "))],
+        );
+        return Err((VfsError::Io(msg), base));
+    }
     Ok(())
+}
+
+/// Hostile server names in a folder download (runs in Windows CI; elsewhere `\` is a normal
+/// character and nothing is skipped).
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use ftpcraft_vfs::{MemNode, MemoryFs};
+
+    use super::*;
+
+    #[test]
+    fn server_names_cannot_leave_the_download_folder() {
+        let Ok(tmp) = tempfile::tempdir() else { return };
+        let target = tmp.path().join("site");
+        let evil = vec![
+            MemNode::file("ok.txt", 2, None),
+            MemNode::file(r"..\escaped.txt", 2, None),
+            MemNode::file(r"C:\Windows\x.dll", 2, None),
+            MemNode::file("nul.txt", 2, None),
+        ];
+        let mut server = MemoryFs::new("evil", VPath::root(), vec![MemNode::dir("site", None, evil)]);
+        let Ok(remote) = VPath::parse("/site") else { return };
+        let job = Job {
+            id: 1,
+            direction: Direction::Download,
+            local: target.clone(),
+            remote,
+            is_dir: true,
+            resume: false,
+            ctl: Arc::new(AtomicU8::new(RUN)),
+            chmod: None,
+        };
+        let (tx, _rx) = channel();
+        let r = run(&mut server, &job, &tx);
+        assert!(matches!(&r, Err((VfsError::Io(m), _)) if m.contains('3')), "{r:?}");
+        assert!(target.join("ok.txt").exists(), "the harmless file still arrives");
+        assert!(!tmp.path().join("escaped.txt").exists());
+    }
 }

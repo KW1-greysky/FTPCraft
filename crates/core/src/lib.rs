@@ -103,10 +103,48 @@ pub fn validate_name(name: &str) -> Result<(), CoreError> {
     if name.len() > MAX_NAME_LEN {
         return Err(CoreError::NameTooLong);
     }
-    if name.contains(['/', '\0']) {
+    // Control characters (CR/LF, ESC, …) never belong in a name: they could forge log lines or,
+    // in text protocols, start a second command.
+    if name.contains('/') || name.chars().any(char::is_control) {
         return Err(CoreError::InvalidName(name.to_string()));
     }
     Ok(())
+}
+
+/// A name that may be written to the local disk of this system. Server names are hostile:
+/// on Windows `\` and `:` are path syntax (`..\..\x`, `C:\x`, alternate data streams), so a
+/// name that is harmless on the server could escape the target folder.
+pub fn validate_local_name(name: &str) -> Result<(), CoreError> {
+    validate_name(name)?;
+    if local_name_ok(name, cfg!(windows)) {
+        Ok(())
+    } else {
+        Err(CoreError::NotAllowedLocally(name.to_string()))
+    }
+}
+
+/// The rules behind [`validate_local_name`], for either platform (testable everywhere).
+pub fn local_name_ok(name: &str, windows: bool) -> bool {
+    if !windows {
+        return true;
+    }
+    if name.contains(['\\', ':', '<', '>', '"', '|', '?', '*']) {
+        return false;
+    }
+    // Windows drops trailing dots and spaces, which can make two names the same file.
+    if name.ends_with(['.', ' ']) {
+        return false;
+    }
+    // Device names, also with an extension (`nul.txt` is the NUL device).
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.chars().count() == 4
+            && stem
+                .chars()
+                .nth(3)
+                .is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c)));
+    !device
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +298,8 @@ impl Site {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoreError {
     InvalidName(String),
+    /// Fine on the server, but not as a file name on this system (see [`validate_local_name`]).
+    NotAllowedLocally(String),
     NameTooLong,
     PathTooDeep,
 }
@@ -268,6 +308,7 @@ impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidName(n) => write!(f, "invalid name: {n:?}"),
+            Self::NotAllowedLocally(n) => write!(f, "name not allowed on this system: {n:?}"),
             Self::NameTooLong => f.write_str("name too long"),
             Self::PathTooDeep => f.write_str("path too deep"),
         }
@@ -289,11 +330,48 @@ mod tests {
     #[test]
     fn hostile_names_are_rejected() {
         let root = VPath::root();
-        for bad in ["", ".", "..", "a/b", "a\0b"] {
+        for bad in ["", ".", "..", "a/b", "a\0b", "a\r\nDELE b", "esc\u{1b}[2J", "tab\t"] {
             assert!(root.join(bad).is_err(), "{bad:?} accepted");
         }
         assert!(root.join(&"x".repeat(MAX_NAME_LEN + 1)).is_err());
         assert!(VPath::parse(&"/a".repeat(MAX_DEPTH + 1)).is_err());
+    }
+
+    #[test]
+    fn server_names_cannot_escape_on_windows() {
+        for bad in [
+            r"..\..\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\x.exe",
+            r"C:\Windows\x.dll",
+            "C:x",
+            "file.txt:hidden",
+            "a<b",
+            "what?",
+            "star*",
+            "pipe|",
+            "quote\"",
+            "trailing.",
+            "trailing ",
+            "CON",
+            "nul.txt",
+            "Com1",
+            "lpt9.log",
+            "COM¹",
+        ] {
+            assert!(!local_name_ok(bad, true), "{bad:?} allowed on Windows");
+        }
+        for good in [
+            "index.html",
+            "a b.txt",
+            ".htaccess",
+            "CONTRACT.pdf",
+            "com10",
+            "console.log",
+            "Ünïcødé",
+        ] {
+            assert!(local_name_ok(good, true), "{good:?} refused on Windows");
+        }
+        // Elsewhere these characters are ordinary.
+        assert!(local_name_ok(r"a\b:c", false));
     }
 
     #[test]

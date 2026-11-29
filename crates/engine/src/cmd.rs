@@ -574,7 +574,7 @@ fn pane_list(s: &mut Session, p: &Json) -> Result<Json> {
     need_side(s, side)?;
     Ok(json!({
         "path": s.pane(side).path.to_string(),
-        "entries": s.visible(side),
+        "entries": s.visible(side).as_slice(),
         "truncated": s.pane(side).truncated,
     }))
 }
@@ -828,8 +828,9 @@ fn enqueue(s: &mut Session, from: Side, name: &str, as_name: &str) -> Result<()>
         // A link to a file is transferred as that file; links to folders as folders.
     }
     let (local, remote) = match direction {
-        Direction::Upload => (LocalFs::to_os(&src.join(name)?), dst.join(as_name)?),
-        Direction::Download => (LocalFs::to_os(&dst.join(as_name)?), src.join(name)?),
+        Direction::Upload => (LocalFs::os_checked(&src.join(name)?)?, dst.join(as_name)?),
+        // The local name comes from the server: it must be a plain name on this system.
+        Direction::Download => (LocalFs::os_checked(&dst.join(as_name)?)?, src.join(name)?),
     };
     push_transfer(
         s,

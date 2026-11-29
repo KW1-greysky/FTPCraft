@@ -35,14 +35,10 @@ fn read(path: &Path) -> Option<String> {
     }
 }
 
-/// Write via a temp file so a crash never leaves half a file.
+/// Write via a temp file so a crash never leaves half a file. Readable by the user only:
+/// server list and settings name hosts, users and key files.
 fn write(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(tmp, path)
+    ftpcraft_protocol::write_private(path, text.as_bytes())
 }
 
 impl Store {
@@ -128,6 +124,29 @@ mod tests {
         };
         assert!(store.save_settings(&s).is_ok());
         assert_eq!(store.load_settings().map(|x| x.parallel), Some(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_files_are_private_even_if_they_were_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(dir) = tempfile::tempdir() else { return };
+        let cfg = dir.path().join("cfg");
+        let _ = std::fs::create_dir_all(&cfg);
+        // An older version wrote world-readable files.
+        let _ = std::fs::write(cfg.join("sites.json"), "[]");
+        let _ = std::fs::set_permissions(cfg.join("sites.json"), std::fs::Permissions::from_mode(0o644));
+        let store = Store::new(cfg.clone());
+        assert!(store.save_sites(&[Site::new(1)]).is_ok());
+        assert!(store.save_settings(&Settings::default()).is_ok());
+        for f in ["sites.json", "settings.json"] {
+            let mode = std::fs::metadata(cfg.join(f)).map(|m| m.permissions().mode() & 0o777);
+            assert_eq!(mode.ok(), Some(0o600), "{f}");
+        }
+        let fresh = dir.path().join("new/sub");
+        assert!(Store::new(fresh.clone()).save_sites(&[]).is_ok());
+        let mode = std::fs::metadata(&fresh).map(|m| m.permissions().mode() & 0o777);
+        assert_eq!(mode.ok(), Some(0o700), "a new config folder is private");
     }
 
     #[test]

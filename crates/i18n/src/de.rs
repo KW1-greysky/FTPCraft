@@ -391,6 +391,10 @@ pub static TABLE: &[(&str, &str)] = &[
         "Already on the server, skipped: {names}",
         "Schon auf dem Server, übersprungen: {names}",
     ),
+    (
+        "{count} names are not allowed on this system and were skipped: {names}",
+        "{count} Namen sind auf diesem System nicht erlaubt und wurden übersprungen: {names}",
+    ),
     // Tabs
     ("New tab", "Neuer Tab"),
     ("Close tab", "Tab schließen"),

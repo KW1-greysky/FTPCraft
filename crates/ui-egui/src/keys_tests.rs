@@ -56,6 +56,22 @@ fn delete_key_opens_the_delete_dialog_even_when_a_row_has_focus() {
     assert!(!h.state().s.tab.local.listing.iter().any(|e| e.name == "robots.txt"));
 }
 
+/// egui_kittest checks that every widget has an accessible name when the UI settles
+/// (it panics otherwise). Found the unnamed protocol box in the quick-connect bar.
+#[test]
+fn every_widget_has_an_accessible_name() {
+    for scene in ["empty", "main"] {
+        let mut app = App::new(ftpcraft_engine::demo::session(), ThemeMode::Dark, Lang::En);
+        app.apply_scene(scene);
+        app.s.transfers.clear();
+        app.custom_frame = false;
+        let mut h = Harness::builder()
+            .with_size((1440.0, 900.0))
+            .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        assert!(h.try_run().is_ok(), "{scene}: the UI should settle");
+    }
+}
+
 #[test]
 fn tab_keys_open_switch_and_close_tabs() {
     let mut h = harness();

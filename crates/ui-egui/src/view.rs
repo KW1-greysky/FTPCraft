@@ -22,8 +22,11 @@ impl App {
     pub fn show(&mut self, ui: &mut Ui) {
         let t = Tokens::for_theme(ui.ctx().theme());
         let dt = f64::from(ui.input(|i| i.stable_dt).min(0.1));
+        // While something runs, ~20 frames per second are enough for progress and incoming
+        // results; input still repaints at once. (Unthrottled, a busy app redrew at the display
+        // rate the whole time.)
         if self.s.tick(dt) {
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
         if let Some((_, until)) = &self.notice
             && self.s.now > *until
@@ -544,7 +547,7 @@ impl App {
             .show(&mut center, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(widgets::muted(t, tr("Quick connect")));
-                    egui::ComboBox::from_id_salt("qc_proto")
+                    let proto = egui::ComboBox::from_id_salt("qc_proto")
                         .width(70.0)
                         .selected_text(self.quick.protocol.label())
                         .show_ui(ui, |ui| {
@@ -552,6 +555,13 @@ impl App {
                                 ui.selectable_value(&mut self.quick.protocol, p, p.label());
                             }
                         });
+                    // Screen readers: say what this box is, not only its value.
+                    let value = self.quick.protocol.label();
+                    proto.response.widget_info(|| {
+                        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("Protocol"));
+                        info.current_text_value = Some(value.to_string());
+                        info
+                    });
                     let port_hint = self.quick.protocol.default_port().to_string();
                     let enter = |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(Key::Enter));
                     let r1 = ui.add(
@@ -1714,17 +1724,20 @@ impl App {
     }
 
     fn log_view(&mut self, ui: &mut Ui, t: &Tokens) {
+        // Only the visible lines are laid out (the log keeps up to 5 000; all of them cost
+        // ~19 ms per frame).
+        const ROW_H: f32 = 18.0;
+        // With several tabs, each line says which server it is about.
+        let tabs = self.s.tab_order.len() > 1;
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .stick_to_bottom(true)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.spacing_mut().interact_size.y = 18.0;
-                // With several tabs, each line says which server it is about.
-                let tabs = self.s.tab_order.len() > 1;
-                for line in &self.s.log {
+            .show_rows(ui, ROW_H, self.s.log.len(), |ui, range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().interact_size.y = ROW_H;
+                for line in self.s.log.iter().skip(range.start).take(range.len()) {
                     ui.horizontal(|ui| {
+                        ui.set_height(ROW_H);
                         ui.add_space(10.0);
                         let ts = fmt_time(&line.time);
                         ui.label(RichText::new(ts).monospace().color(t.text_muted));

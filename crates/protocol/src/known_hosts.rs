@@ -53,17 +53,12 @@ impl KnownHosts {
         self.entries
             .insert(key(host, port), (key_type.to_string(), fingerprint.to_string()));
         let Some(path) = &self.path else { return Ok(()) };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         let mut text = String::from("# FTPCraft known hosts: host:port key-type fingerprint\n");
         for (h, (t, fp)) in &self.entries {
             text.push_str(&format!("{h} {t} {fp}\n"));
         }
-        // Write to a temp file first so a crash never leaves a half-written list.
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(tmp, path)
+        // Atomic (no half-written list after a crash) and readable by the user only.
+        crate::write_private(path, text.as_bytes())
     }
 }
 

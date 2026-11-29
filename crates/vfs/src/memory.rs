@@ -169,6 +169,40 @@ impl Vfs for MemoryFs {
         Ok(())
     }
 
+    fn stat(&mut self, path: &VPath) -> Result<Entry> {
+        let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
+            return Ok(self.root.entry.clone());
+        };
+        self.node(&parent)
+            .and_then(|d| d.children.iter().find(|c| c.entry.name == name))
+            .map(|c| c.entry.clone())
+            .ok_or_else(|| VfsError::NotFound(path.to_string()))
+    }
+
+    /// Files have a size but no content here: downloads deliver that many zero bytes.
+    fn download(
+        &mut self,
+        from: &VPath,
+        offset: u64,
+        dst: &mut dyn std::io::Write,
+        progress: crate::Progress<'_>,
+    ) -> Result<u64> {
+        let size = self.stat(from)?.size;
+        let mut left = size.saturating_sub(offset);
+        let zeros = vec![0u8; crate::CHUNK];
+        let mut done = 0u64;
+        while left > 0 {
+            let n = left.min(crate::CHUNK as u64) as usize;
+            dst.write_all(&zeros[..n]).map_err(|e| VfsError::Io(e.to_string()))?;
+            done += n as u64;
+            left -= n as u64;
+            if !progress(done) {
+                return Err(VfsError::Aborted);
+            }
+        }
+        Ok(done)
+    }
+
     fn as_memory_mut(&mut self) -> Option<&mut MemoryFs> {
         Some(self)
     }

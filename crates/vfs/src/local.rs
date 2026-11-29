@@ -4,7 +4,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
+use ftpcraft_core::{Entry, EntryKind, VPath, validate_local_name, validate_name};
 
 use crate::{Listing, MAX_ENTRIES, Result, Vfs, VfsError};
 
@@ -31,6 +31,25 @@ impl LocalFs {
             p.extend(path.segments());
             p
         }
+    }
+
+    /// [`LocalFs::to_os`], but refuses segments that are path syntax on this system (on
+    /// Windows e.g. `..\x` or `C:\x` coming from a server name), so a path can never point
+    /// outside where its segments say. Every disk access goes through this.
+    pub fn os_checked(path: &VPath) -> Result<PathBuf> {
+        let mut segs = path.segments().iter();
+        if cfg!(windows)
+            && let Some(drive) = segs.next()
+        {
+            let b = drive.as_bytes();
+            if !(b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':') {
+                return Err(VfsError::Invalid(format!("not a drive: {drive}")));
+            }
+        }
+        for s in segs {
+            validate_local_name(s)?;
+        }
+        Ok(Self::to_os(path))
     }
 
     pub fn from_os(path: &std::path::Path) -> Result<VPath> {
@@ -106,7 +125,7 @@ impl Vfs for LocalFs {
                 truncated: false,
             });
         }
-        let os = Self::to_os(dir);
+        let os = Self::os_checked(dir)?;
         let what = dir.to_string();
         let rd = fs::read_dir(&os).map_err(|e| map_err(e, &what))?;
         let mut out = Listing::default();
@@ -147,13 +166,13 @@ impl Vfs for LocalFs {
 
     fn mkdir(&mut self, dir: &VPath, name: &str) -> Result<()> {
         let p = dir.join(name)?;
-        fs::create_dir(Self::to_os(&p)).map_err(|e| map_err(e, &p.to_string()))
+        fs::create_dir(Self::os_checked(&p)?).map_err(|e| map_err(e, &p.to_string()))
     }
 
     fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> Result<()> {
         let a = dir.join(from)?;
         let b = dir.join(to)?;
-        let (oa, ob) = (Self::to_os(&a), Self::to_os(&b));
+        let (oa, ob) = (Self::os_checked(&a)?, Self::os_checked(&b)?);
         // Never overwrite silently.
         if fs::symlink_metadata(&ob).is_ok() {
             return Err(VfsError::AlreadyExists(b.to_string()));
@@ -163,7 +182,7 @@ impl Vfs for LocalFs {
 
     fn remove(&mut self, dir: &VPath, name: &str) -> Result<()> {
         let p = dir.join(name)?;
-        let os = Self::to_os(&p);
+        let os = Self::os_checked(&p)?;
         let meta = fs::symlink_metadata(&os).map_err(|e| map_err(e, &p.to_string()))?;
         // A symlink is removed itself, never the folder it points to.
         let r = if meta.file_type().is_dir() {
@@ -178,7 +197,7 @@ impl Vfs for LocalFs {
     fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let p = dir.join(name)?;
-        fs::set_permissions(Self::to_os(&p), fs::Permissions::from_mode(mode & 0o7777))
+        fs::set_permissions(Self::os_checked(&p)?, fs::Permissions::from_mode(mode & 0o7777))
             .map_err(|e| map_err(e, &p.to_string()))
     }
 
@@ -217,6 +236,20 @@ mod tests {
     fn windows_verbatim_prefix_is_dropped() {
         let p = LocalFs::from_os(std::path::Path::new(r"\\?\C:\Users\me")).unwrap_or_default();
         assert_eq!(p.segments(), ["C:", "Users", "me"]);
+    }
+
+    /// A server name like `..\x` must not leave the folder on Windows (runs in Windows CI).
+    #[cfg(windows)]
+    #[test]
+    fn backslash_names_cannot_leave_the_folder_on_windows() {
+        let Some((guard, dir)) = tmp() else { return };
+        let _ = std::fs::create_dir_all(guard.path().join("inner"));
+        let Ok(inner) = dir.join("inner") else { return };
+        let mut fs = LocalFs::new();
+        assert!(fs.mkdir(&inner, r"..\escaped").is_err());
+        assert!(fs.mkdir(&inner, r"C:\escaped").is_err());
+        assert!(!guard.path().join("escaped").exists());
+        assert!(LocalFs::os_checked(&inner.join("nul.txt").unwrap_or_default()).is_err());
     }
 
     #[test]
