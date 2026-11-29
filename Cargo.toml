@@ -15,6 +15,7 @@ ftpcraft-vfs = { path = "crates/vfs" }       # L1
 ftpcraft-protocol = { path = "crates/protocol" } # L1
 ftpcraft-engine = { path = "crates/engine" } # L2
 ftpcraft-ui-egui = { path = "crates/ui-egui" } # L3
+ftpcraft-mcp = { path = "crates/mcp" } # L3
 # external
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 serde = { version = "1", features = ["derive"] }

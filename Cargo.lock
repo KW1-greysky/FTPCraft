@@ -1599,6 +1599,7 @@ dependencies = [
  "ftpcraft-core",
  "ftpcraft-engine",
  "ftpcraft-i18n",
+ "ftpcraft-mcp",
  "serde_json",
 ]
 
@@ -1630,6 +1631,18 @@ name = "ftpcraft-i18n"
 version = "0.1.0"
 dependencies = [
  "chrono",
+]
+
+[[package]]
+name = "ftpcraft-mcp"
+version = "0.1.0"
+dependencies = [
+ "ftpcraft-core",
+ "ftpcraft-engine",
+ "ftpcraft-protocol",
+ "ftpcraft-vfs",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
