@@ -21,7 +21,6 @@ pub mod vault;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, Site, VPath};
 use ftpcraft_i18n::{tr, trf};
 use ftpcraft_protocol::{ConnectError, ConnectSpec, KnownHosts};
@@ -227,7 +226,7 @@ pub enum LogKind {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LogLine {
-    pub time: DateTime<Utc>,
+    pub time: jiff::Timestamp,
     pub kind: LogKind,
     pub text: String,
     /// Server name of the tab the line came from (empty when not connected).
@@ -839,7 +838,7 @@ impl Session {
     /// Log a line with an explicit server name.
     pub fn log_from(&mut self, kind: LogKind, text: String, source: String) {
         self.log.push(LogLine {
-            time: Utc::now(),
+            time: jiff::Timestamp::now(),
             kind,
             text,
             source,

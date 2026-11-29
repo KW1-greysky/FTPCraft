@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 ftpcraft-core.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

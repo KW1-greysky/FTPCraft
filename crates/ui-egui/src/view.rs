@@ -7,7 +7,7 @@ use egui::{
 };
 use ftpcraft_core::{Entry, EntryKind, Protocol, mode_string};
 use ftpcraft_engine::{Conn, Direction, LogKind, Side, SortCol, TState};
-use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, tr, trf};
+use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, fmt_time, tr, trf};
 use serde_json::json;
 
 use crate::app::{App, BottomTab, Drag, MENUS, command_meta, shortcut_text};
@@ -1726,7 +1726,7 @@ impl App {
                 for line in &self.s.log {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
-                        let ts = line.time.with_timezone(&chrono_local()).format("%H:%M:%S").to_string();
+                        let ts = fmt_time(&line.time);
                         ui.label(RichText::new(ts).monospace().color(t.text_muted));
                         if tabs && !line.source.is_empty() {
                             ui.label(
@@ -2006,10 +2006,6 @@ struct PaletteItem {
 
 fn segs_empty(p: &ftpcraft_core::VPath) -> bool {
     p.segments().is_empty()
-}
-
-fn chrono_local() -> chrono::Local {
-    chrono::Local
 }
 
 /// Minimise, maximise/restore and close, drawn in our own style.

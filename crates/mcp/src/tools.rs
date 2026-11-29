@@ -241,7 +241,7 @@ fn entries(listing: &[ftpcraft_core::Entry]) -> Json {
                     "name": e.name,
                     "type": match e.kind { EntryKind::Dir => "folder", EntryKind::File => "file", EntryKind::Symlink => "link" },
                     "size": e.size,
-                    "modified": e.modified.map(|t| t.to_rfc3339()),
+                    "modified": e.modified.map(|t| t.to_string()),
                     "mode": e.mode.map(|m| format!("{m:o}")),
                 })
             })

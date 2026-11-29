@@ -25,3 +25,12 @@ jobs:
       - name: Licences and translations
         if: runner.os == 'Linux'
         run: python3 script/licenses.py && test -z "$(python3 script/i18n-keys.py --missing)"
+
+  # Known vulnerabilities and unmaintained crates (exceptions with reasons in .cargo/audit.toml).
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit

@@ -3,7 +3,6 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use chrono::DateTime;
 use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
 use ftpcraft_vfs::{CHUNK, Listing, MAX_ENTRIES, Progress, Vfs, VfsError};
 use russh::client;
@@ -93,7 +92,9 @@ fn entry(name: String, attrs: &FileAttributes, link_to_dir: bool) -> Entry {
         } else {
             0
         },
-        modified: attrs.mtime.and_then(|t| DateTime::from_timestamp(i64::from(t), 0)),
+        modified: attrs
+            .mtime
+            .and_then(|t| jiff::Timestamp::from_second(i64::from(t)).ok()),
         mode: attrs.permissions.map(|p| p & 0o7777),
         link_to_dir,
         hidden: false,

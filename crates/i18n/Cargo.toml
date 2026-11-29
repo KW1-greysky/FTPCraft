@@ -9,4 +9,4 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-chrono.workspace = true
+jiff.workspace = true

@@ -5,7 +5,6 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::VPath;
 
 use super::{PASSWORD, USER};
@@ -76,20 +75,20 @@ impl Client {
     fn line(e: &std::fs::DirEntry, mlsd: bool) -> Option<String> {
         let meta = e.metadata().ok()?;
         let name = e.file_name().to_string_lossy().to_string();
-        let t: DateTime<Utc> = meta.modified().ok()?.into();
+        let t = jiff::Timestamp::try_from(meta.modified().ok()?).ok()?;
         if mlsd {
             let kind = if meta.is_dir() { "dir" } else { "file" };
             return Some(format!(
                 "type={kind};size={};modify={}; {name}",
                 meta.len(),
-                t.format("%Y%m%d%H%M%S")
+                t.strftime("%Y%m%d%H%M%S")
             ));
         }
         let kind = if meta.is_dir() { 'd' } else { '-' };
         Some(format!(
             "{kind}rw-r--r-- 1 test test {} {} {name}",
             meta.len(),
-            t.format("%b %d %H:%M")
+            t.strftime("%b %d %H:%M")
         ))
     }
 

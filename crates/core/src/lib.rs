@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Longest path segment we accept from a server or the user.
@@ -124,7 +124,7 @@ pub struct Entry {
     pub kind: EntryKind,
     /// Bytes; for folders the size is unknown and reported as 0.
     pub size: u64,
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
     /// Unix permission bits (`0o755`), if the file system has them.
     pub mode: Option<u32>,
     /// For symlinks: whether the target is a folder (so it can be opened like one).

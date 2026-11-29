@@ -747,7 +747,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -1633,7 +1632,7 @@ dependencies = [
 name = "ftpcraft-core"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "jiff",
  "serde",
 ]
 
@@ -1643,12 +1642,12 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
- "chrono",
  "ftpcraft-core",
  "ftpcraft-i18n",
  "ftpcraft-protocol",
  "ftpcraft-vfs",
  "getrandom 0.3.4",
+ "jiff",
  "keyring",
  "serde",
  "serde_json",
@@ -1660,7 +1659,7 @@ dependencies = [
 name = "ftpcraft-i18n"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "jiff",
 ]
 
 [[package]]
@@ -1679,10 +1678,10 @@ dependencies = [
 name = "ftpcraft-protocol"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "ftpcraft-core",
  "ftpcraft-protocol",
  "ftpcraft-vfs",
+ "jiff",
  "russh",
  "russh-sftp",
  "rustls",
@@ -1697,7 +1696,6 @@ dependencies = [
 name = "ftpcraft-ui-egui"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "eframe",
  "egui",
  "egui_kittest",
@@ -1707,6 +1705,7 @@ dependencies = [
  "ftpcraft-protocol",
  "getrandom 0.3.4",
  "image",
+ "jiff",
  "serde_json",
 ]
 
@@ -1714,8 +1713,8 @@ dependencies = [
 name = "ftpcraft-vfs"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "ftpcraft-core",
+ "jiff",
  "tempfile",
 ]
 
@@ -2305,12 +2304,14 @@ checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb-platform",
  "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "wasm-bindgen",
+ "windows-link",
 ]
 
 [[package]]
@@ -2332,6 +2333,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb",
 ]
 
 [[package]]

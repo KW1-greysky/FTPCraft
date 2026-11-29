@@ -1,19 +1,19 @@
 //! Demo mode: fake servers, a fake local disk and simulated transfers. Used by
 //! `ftpcraft --demo`, screenshots and tests. Real connections replace this from M3 on.
 
-use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use ftpcraft_core::{AuthKind, Protocol, Site, VPath};
 use ftpcraft_i18n::{tr, trf};
 use ftpcraft_vfs::{MemNode as N, MemoryFs, Vfs};
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 
 use crate::{Conn, Direction, LogKind, Session, Side, TState};
 
-fn t(s: &str) -> Option<DateTime<Utc>> {
-    let naive = NaiveDateTime::parse_from_str(s, "%d.%m.%Y %H:%M").ok()?;
-    Local
-        .from_local_datetime(&naive)
-        .single()
-        .map(|d| d.with_timezone(&Utc))
+/// Demo dates are given in local time, so the screenshots show them as written.
+fn t(s: &str) -> Option<Timestamp> {
+    let civil = DateTime::strptime("%d.%m.%Y %H:%M", s).ok()?;
+    TimeZone::system().to_timestamp(civil).ok()
 }
 
 fn p(s: &str) -> VPath {

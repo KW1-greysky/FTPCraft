@@ -4,7 +4,6 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
 
 use crate::{Listing, MAX_ENTRIES, Result, Vfs, VfsError};
@@ -137,7 +136,7 @@ impl Vfs for LocalFs {
                 name,
                 kind,
                 size: if ft.is_file() { meta.len() } else { 0 },
-                modified: meta.modified().ok().map(DateTime::<Utc>::from),
+                modified: meta.modified().ok().and_then(|t| jiff::Timestamp::try_from(t).ok()),
                 mode: mode_of(&meta),
                 link_to_dir,
                 hidden: hidden_attr(&meta),

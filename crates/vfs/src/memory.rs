@@ -1,6 +1,5 @@
 //! In-memory file system for the demo mode and tests.
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, EntryKind, VPath, validate_name};
 
 use crate::{Listing, Result, Vfs, VfsError};
@@ -12,7 +11,7 @@ pub struct MemNode {
 }
 
 impl MemNode {
-    pub fn dir(name: &str, modified: Option<DateTime<Utc>>, children: Vec<MemNode>) -> Self {
+    pub fn dir(name: &str, modified: Option<jiff::Timestamp>, children: Vec<MemNode>) -> Self {
         Self {
             entry: Entry {
                 name: name.into(),
@@ -27,7 +26,7 @@ impl MemNode {
         }
     }
 
-    pub fn file(name: &str, size: u64, modified: Option<DateTime<Utc>>) -> Self {
+    pub fn file(name: &str, size: u64, modified: Option<jiff::Timestamp>) -> Self {
         Self {
             entry: Entry {
                 name: name.into(),
@@ -129,7 +128,8 @@ impl Vfs for MemoryFs {
         if d.children.iter().any(|c| c.entry.name == name) {
             return Err(VfsError::AlreadyExists(name.into()));
         }
-        d.children.push(MemNode::dir(name, Some(Utc::now()), Vec::new()));
+        d.children
+            .push(MemNode::dir(name, Some(jiff::Timestamp::now()), Vec::new()));
         Ok(())
     }
 

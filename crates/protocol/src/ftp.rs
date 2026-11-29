@@ -5,7 +5,6 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
 use ftpcraft_core::{Entry, EntryKind, Protocol, VPath, validate_name};
 use ftpcraft_vfs::{CHUNK, Listing, MAX_ENTRIES, Progress, Vfs, VfsError};
 use suppaftp::list::{File, ListParser, PosixPexQuery};
@@ -79,7 +78,7 @@ fn entry(f: &File) -> Entry {
         name: f.name().to_string(),
         kind,
         size: if kind == EntryKind::File { f.size() as u64 } else { 0 },
-        modified: Some(DateTime::<Utc>::from(f.modified())),
+        modified: jiff::Timestamp::try_from(f.modified()).ok(),
         mode: mode_of(f),
         link_to_dir: false,
         hidden: false,
