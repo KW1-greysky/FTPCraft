@@ -1086,7 +1086,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let mut go = None;
                 // Windows paths start with the drive (C:), not with "/".
-                let drive_root = cfg!(windows) && side == Side::Local;
+                let drive_root = cfg!(windows) && side == Side::Local && !self.s.demo;
                 let root_label = if drive_root { tr("Drives") } else { "/" };
                 if ui
                     .add(egui::Button::new(RichText::new(root_label).color(t.text_muted)).frame(false))

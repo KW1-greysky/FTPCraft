@@ -189,11 +189,22 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         s.secrets.insert(secret_key.clone(), pw.to_string());
     }
     let mut secret = s.secrets.get(&secret_key).cloned();
-    // Saved in the keychain? (Never for "ask every time".)
-    if secret.is_none() && site.auth == AuthKind::Password && s.use_keychain {
-        secret = crate::store::keychain::get(&secret_key);
-        if let Some(pw) = &secret {
-            s.secrets.insert(secret_key.clone(), pw.clone());
+    // Saved in the keychain or vault? (Never for "ask every time".)
+    if secret.is_none() && site.auth == AuthKind::Password {
+        match s.saved_password(&secret_key) {
+            Ok(found) => {
+                secret = found;
+                if let Some(pw) = &secret {
+                    s.secrets.insert(secret_key.clone(), pw.clone());
+                }
+            }
+            Err(()) => {
+                s.events.push(Event::VaultLocked {
+                    command: Some(command.into()),
+                    params: retry,
+                });
+                return Ok(json!({"status": "vaultLocked"}));
+            }
         }
     }
     let anonymous = site.protocol != Protocol::Sftp && site.user.eq_ignore_ascii_case("anonymous");
@@ -331,17 +342,8 @@ fn site_save(s: &mut Session, p: &Json) -> Result<Json> {
     let key = secret_key(&site);
     if let Some(pw) = p.get("password").and_then(Json::as_str).filter(|p| !p.is_empty()) {
         s.secrets.insert(key.clone(), pw.to_string());
-        if p.get("savePassword").and_then(Json::as_bool) == Some(true)
-            && site.auth == AuthKind::Password
-            && s.use_keychain
-            && let Err(e) = crate::store::keychain::set(&key, pw)
-        {
-            s.events.push(Event::Notice {
-                message: trf(
-                    "Keychain not available ({detail}); the password is kept for this session only.",
-                    &[("detail", &e)],
-                ),
-            });
+        if p.get("savePassword").and_then(Json::as_bool) == Some(true) && site.auth == AuthKind::Password {
+            s.save_password(&key, pw);
         }
     }
     persist_sites(s);
@@ -351,10 +353,8 @@ fn site_save(s: &mut Session, p: &Json) -> Result<Json> {
 fn site_delete(s: &mut Session, p: &Json) -> Result<Json> {
     let id = req_u64(p, "id")? as u32;
     let before = s.sites.len();
-    if let Some(site) = s.site(id).cloned()
-        && s.use_keychain
-    {
-        crate::store::keychain::delete(&secret_key(&site));
+    if let Some(site) = s.site(id).cloned() {
+        s.forget_password(&secret_key(&site));
     }
     s.sites.retain(|x| x.id != id);
     if s.sites.len() == before {
@@ -996,6 +996,11 @@ fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
             serde_json::from_value(v.clone()).ok()
         };
     }
+    if let Some(store) = p.get("passwordStore").and_then(Json::as_str)
+        && matches!(store, "keychain" | "vault")
+    {
+        s.settings.password_store = store.to_string();
+    }
     // GUI preferences: merged key by key.
     if let Some(ui) = p.get("ui").and_then(Json::as_object) {
         if !s.settings.ui.is_object() {
@@ -1009,6 +1014,54 @@ fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
     }
     persist_settings(s);
     Ok(json!({}))
+}
+
+// ---- password vault -------------------------------------------------------------------
+
+fn vault_status(s: &mut Session, _: &Json) -> Result<Json> {
+    let (exists, unlocked) = s
+        .vault
+        .as_ref()
+        .map(|v| (v.exists(), v.unlocked()))
+        .unwrap_or((false, false));
+    Ok(
+        json!({"store": s.settings.password_store, "available": s.vault.is_some(), "exists": exists, "unlocked": unlocked}),
+    )
+}
+
+fn vault_mut(s: &mut Session) -> Result<&mut crate::vault::Vault> {
+    s.vault
+        .as_mut()
+        .ok_or_else(|| EngineError(tr("The password vault is not available (no config folder)").into()))
+}
+
+fn vault_create(s: &mut Session, p: &Json) -> Result<Json> {
+    let pw = req_str(p, "password")?.to_string();
+    vault_mut(s)?.create(&pw).map_err(|e| EngineError(e.to_string()))?;
+    s.settings.password_store = "vault".into();
+    persist_settings(s);
+    s.flush_vault_queue();
+    Ok(json!({"created": true}))
+}
+
+fn vault_unlock(s: &mut Session, p: &Json) -> Result<Json> {
+    let pw = req_str(p, "password")?.to_string();
+    vault_mut(s)?.unlock(&pw).map_err(|e| EngineError(e.to_string()))?;
+    s.flush_vault_queue();
+    Ok(json!({"unlocked": true}))
+}
+
+fn vault_lock(s: &mut Session, _: &Json) -> Result<Json> {
+    vault_mut(s)?.lock();
+    Ok(json!({"unlocked": false}))
+}
+
+fn vault_change(s: &mut Session, p: &Json) -> Result<Json> {
+    let pw = req_str(p, "password")?.to_string();
+    vault_mut(s)?
+        .change_master(&pw)
+        .map_err(|e| EngineError(e.to_string()))?;
+    Ok(json!({"changed": true}))
 }
 
 fn log_clear(s: &mut Session, _: &Json) -> Result<Json> {
@@ -1233,6 +1286,51 @@ pub static COMMANDS: &[CommandSpec] = &[
         true,
         online,
         transfer_download
+    ),
+    spec!(
+        "vault.status",
+        "Password vault status",
+        None,
+        "{}",
+        false,
+        always,
+        vault_status
+    ),
+    spec!(
+        "vault.create",
+        "Create password vault",
+        None,
+        "{password}",
+        false,
+        always,
+        vault_create
+    ),
+    spec!(
+        "vault.unlock",
+        "Unlock password vault",
+        None,
+        "{password}",
+        false,
+        always,
+        vault_unlock
+    ),
+    spec!(
+        "vault.lock",
+        "Lock password vault",
+        None,
+        "{}",
+        true,
+        always,
+        vault_lock
+    ),
+    spec!(
+        "vault.changePassword",
+        "Change master password",
+        None,
+        "{password}",
+        false,
+        always,
+        vault_change
     ),
     spec!(
         "transfer.uploadPaths",

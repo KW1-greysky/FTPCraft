@@ -28,7 +28,8 @@ mcp options (MCP server on stdin/stdout for AI agents):
   --remote-root PATH            keep the agent below this server folder (default /)
   --read-only                   no uploads or changes on the server
   --allow-destructive           allow deleting and overwriting
-  --password-env VAR            take the server password from this environment variable";
+  --password-env VAR            take the server password from this environment variable
+  --vault-password-env VAR      unlock the FTPCraft password vault with the master password in VAR";
 /// Longest line accepted on stdin by `run`.
 const MAX_LINE: usize = 1 << 20;
 /// Longest wait for background work after a command.
@@ -102,6 +103,7 @@ fn mcp(session: Session, args: &[String]) -> ExitCode {
     let mut read = Vec::new();
     let mut write = Vec::new();
     let mut policy = ftpcraft_mcp::Policy::default();
+    let mut vault_env: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().unwrap_or_default();
@@ -119,6 +121,7 @@ fn mcp(session: Session, args: &[String]) -> ExitCode {
             "--read-only" => policy.read_only = true,
             "--allow-destructive" => policy.allow_destructive = true,
             "--password-env" => policy.password_env = Some(value()),
+            "--vault-password-env" => vault_env = Some(value()),
             other => {
                 eprintln!("unknown mcp option: {other}\n{USAGE}");
                 return ExitCode::from(2);
@@ -132,6 +135,17 @@ fn mcp(session: Session, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let mut session = session;
+    if let Some(var) = vault_env {
+        let Ok(pw) = std::env::var(&var) else {
+            eprintln!("ftpcraft-cli mcp: {var} is not set");
+            return ExitCode::from(2);
+        };
+        if let Err(e) = session.execute("vault.unlock", &json!({"password": pw})) {
+            eprintln!("ftpcraft-cli mcp: {e}");
+            return ExitCode::from(2);
+        }
+    }
     let mut server = ftpcraft_mcp::Server::new(session, policy);
     match server.serve(std::io::stdin().lock(), std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,

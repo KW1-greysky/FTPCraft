@@ -20,7 +20,7 @@ Erste vollständige Version (MVP).
   - Konfliktregeln; Drop aus dem Datei-Explorer
 - **Speichern:**
   - Server und Einstellungen im Config-Ordner
-  - Passwörter im Schlüsselbund des Systems (mit Rückfall „nur diese Sitzung“)
+  - Passwörter wahlweise im Schlüsselbund des Systems oder im FTPCraft-Tresor mit Master-Passwort (Argon2id + XChaCha20-Poly1305)
 - **Automatisierung:**
   - Command-Registry (JSON)
   - `ftpcraft-cli` (exec, run, ls)

@@ -315,7 +315,8 @@ mod sftp {
         };
         let data: Vec<u8> = (0..6_000_000u32).map(|i| (i % 249) as u8).collect();
         let _ = std::fs::write(local.path().join("big.bin"), &data);
-        let Some(srv) = testing::start(remote.path()) else {
+        // Slow server writes, so the pause always lands in the middle.
+        let Some(srv) = testing::start_slow(remote.path(), Duration::from_millis(2)) else {
             return;
         };
         let mut s = online_at(local.path(), &srv);
@@ -404,5 +405,60 @@ mod sftp {
             std::fs::read(remote.path().join("taken.txt")).ok(),
             Some(b"keep".to_vec())
         );
+    }
+
+    #[test]
+    fn vault_password_is_used_after_unlock_across_restarts() {
+        let (Ok(cfg), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
+            return;
+        };
+        let Some(srv) = testing::start(remote.path()) else {
+            return;
+        };
+        let vault_path = cfg.path().join("vault.json");
+        let site = {
+            let mut x = ftpcraft_core::Site::new(0);
+            x.name = "T".into();
+            x.host = "127.0.0.1".into();
+            x.port = srv.port;
+            x.user = testing::USER.into();
+            x
+        };
+        // First run: create the vault, save the server with its password.
+        let mut s = real();
+        s.vault = crate::vault::Vault::load(&vault_path).ok();
+        assert!(s.execute("vault.create", &json!({"password": "master-pass-1"})).is_ok());
+        let r = s.execute(
+            "site.save",
+            &json!({"site": site, "password": testing::PASSWORD, "savePassword": true}),
+        );
+        let id = r.ok().and_then(|v| v["id"].as_u64()).unwrap_or(0);
+        let sites = s.sites.clone();
+        assert!(
+            !std::fs::read_to_string(&vault_path)
+                .unwrap_or_default()
+                .contains(testing::PASSWORD)
+        );
+
+        // "Restart": vault locked, no session secrets.
+        let mut s = real();
+        s.sites = sites;
+        s.settings.password_store = "vault".into();
+        s.vault = crate::vault::Vault::load(&vault_path).ok();
+        let _ = s
+            .known_hosts
+            .trust("127.0.0.1", srv.port, &srv.key_type, &srv.fingerprint);
+        let r = s.execute("site.connect", &json!({"id": id}));
+        assert_eq!(crate::tests::status(&r), Some("vaultLocked"));
+        let ev = s.take_events();
+        assert!(
+            matches!(ev.as_slice(), [Event::VaultLocked { command: Some(c), .. }] if c == "site.connect"),
+            "{ev:?}"
+        );
+        assert!(s.execute("vault.unlock", &json!({"password": "wrong-pass"})).is_err());
+        assert!(s.execute("vault.unlock", &json!({"password": "master-pass-1"})).is_ok());
+        let _ = s.execute("site.connect", &json!({"id": id}));
+        wait(&mut s);
+        assert!(s.is_online(), "events: {:?}", s.take_events());
     }
 }

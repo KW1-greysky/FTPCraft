@@ -46,6 +46,19 @@ pub enum Dialog {
         input: String,
         save: bool,
     },
+    /// Unlock the password vault, then run `retry` again (if any).
+    VaultUnlock {
+        retry: Option<(String, Json)>,
+        input: String,
+        error: Option<String>,
+    },
+    /// Create the vault (`change: false`) or set a new master password (`change: true`).
+    VaultSetup {
+        change: bool,
+        input: String,
+        repeat: String,
+        error: Option<String>,
+    },
     SiteEditor(SiteDraft),
     DeleteSite {
         id: u32,
@@ -399,6 +412,15 @@ impl App {
                         save: false,
                     });
                 }
+                Event::VaultLocked { command, params } => {
+                    if !matches!(self.dialog, Some(Dialog::VaultUnlock { .. })) {
+                        self.dialog = Some(Dialog::VaultUnlock {
+                            retry: command.map(|c| (c, params)),
+                            input: String::new(),
+                            error: None,
+                        });
+                    }
+                }
                 Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
                 Event::Notice { message } => self.notify(message),
             }
@@ -538,6 +560,8 @@ impl App {
         let dialog = self.dialog.as_ref().map(|d| match d {
             Dialog::HostKey { .. } => "hostKey",
             Dialog::Password { .. } => "password",
+            Dialog::VaultUnlock { .. } => "vaultUnlock",
+            Dialog::VaultSetup { .. } => "vaultSetup",
             Dialog::SiteEditor(_) => "siteEditor",
             Dialog::DeleteSite { .. } => "deleteSite",
             Dialog::Conflict { .. } => "conflict",
@@ -591,6 +615,12 @@ impl App {
                 self.run("file.chmod");
             }
             "log" => self.tab = BottomTab::Log,
+            "vault" => {
+                self.dialog = Some(Dialog::VaultSetup { change: false, input: String::new(), repeat: String::new(), error: None })
+            }
+            "unlock" => {
+                self.dialog = Some(Dialog::VaultUnlock { retry: None, input: String::new(), error: Some(tr("Wrong master password").into()) })
+            }
             "password" => {
                 self.dialog = Some(Dialog::Password {
                     retry: ("site.connect".into(), json!({"id": 3})),

@@ -50,6 +50,10 @@ impl Store {
         Self { dir }
     }
 
+    pub fn vault_path(&self) -> PathBuf {
+        self.dir.join("vault.json")
+    }
+
     pub fn known_hosts_path(&self) -> PathBuf {
         self.dir.join("known_hosts")
     }
