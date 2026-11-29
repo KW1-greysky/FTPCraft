@@ -1085,17 +1085,28 @@ impl App {
                 ui.set_width(width - 12.0);
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let mut go = None;
+                // Windows paths start with the drive (C:), not with "/".
+                let drive_root = cfg!(windows) && side == Side::Local;
+                let root_label = if drive_root { tr("Drives") } else { "/" };
                 if ui
-                    .add(egui::Button::new(RichText::new("/").color(t.text_muted)).frame(false))
+                    .add(egui::Button::new(RichText::new(root_label).color(t.text_muted)).frame(false))
                     .clicked()
                 {
                     go = Some(0);
+                }
+                if drive_root && !segs_empty(&path) {
+                    icons::show(ui, Icon::ChevronRight, 12.0, t.text_muted);
                 }
                 let segs = path.segments();
                 for (i, seg) in segs.iter().enumerate() {
                     if i > 0 {
                         icons::show(ui, Icon::ChevronRight, 12.0, t.text_muted);
                     }
+                    let seg = if drive_root && i == 0 {
+                        format!("{seg}\\")
+                    } else {
+                        seg.clone()
+                    };
                     let last = i + 1 == segs.len();
                     let txt = RichText::new(seg).color(if last { t.text } else { t.text_muted });
                     if ui.add(egui::Button::new(txt).frame(false)).clicked() {
@@ -1680,6 +1691,10 @@ struct PaletteItem {
     hint: Option<String>,
     command: Option<&'static str>,
     site: Option<u32>,
+}
+
+fn segs_empty(p: &ftpcraft_core::VPath) -> bool {
+    p.segments().is_empty()
 }
 
 fn chrono_local() -> chrono::Local {

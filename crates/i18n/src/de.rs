@@ -441,4 +441,5 @@ pub static TABLE: &[(&str, &str)] = &[
         "The FTPS server {host}:{port} uses a certificate that no public authority vouches for (for example self-signed):",
         "Der FTPS-Server {host}:{port} nutzt ein Zertifikat, für das keine öffentliche Stelle bürgt (z. B. selbst signiert):",
     ),
+    ("Drives", "Laufwerke"),
 ];

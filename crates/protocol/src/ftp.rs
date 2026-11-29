@@ -82,6 +82,7 @@ fn entry(f: &File) -> Entry {
         modified: Some(DateTime::<Utc>::from(f.modified())),
         mode: mode_of(f),
         link_to_dir: false,
+        hidden: false,
     }
 }
 
@@ -280,6 +281,7 @@ impl Vfs for FtpFs {
                 modified: None,
                 mode: None,
                 link_to_dir: false,
+                hidden: false,
             });
         };
         self.find(&parent, name)?

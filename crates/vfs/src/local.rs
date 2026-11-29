@@ -52,6 +52,18 @@ fn map_err(e: std::io::Error, what: &str) -> VfsError {
     }
 }
 
+#[cfg(windows)]
+fn hidden_attr(m: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+    m.file_attributes() & 0x6 != 0
+}
+
+#[cfg(not(windows))]
+fn hidden_attr(_: &fs::Metadata) -> bool {
+    false
+}
+
 #[cfg(unix)]
 fn mode_of(m: &fs::Metadata) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
@@ -75,6 +87,26 @@ impl Vfs for LocalFs {
     }
 
     fn list(&mut self, dir: &VPath) -> Result<Listing> {
+        // Windows has no single root: "/" lists the drives.
+        if cfg!(windows) && dir.is_root() {
+            let entries = (b'A'..=b'Z')
+                .map(|l| format!("{}:", char::from(l)))
+                .filter(|d| fs::metadata(format!("{d}\\")).is_ok())
+                .map(|d| Entry {
+                    name: d,
+                    kind: EntryKind::Dir,
+                    size: 0,
+                    modified: None,
+                    mode: None,
+                    link_to_dir: false,
+                    hidden: false,
+                })
+                .collect();
+            return Ok(Listing {
+                entries,
+                truncated: false,
+            });
+        }
         let os = Self::to_os(dir);
         let what = dir.to_string();
         let rd = fs::read_dir(&os).map_err(|e| map_err(e, &what))?;
@@ -108,6 +140,7 @@ impl Vfs for LocalFs {
                 modified: meta.modified().ok().map(DateTime::<Utc>::from),
                 mode: mode_of(&meta),
                 link_to_dir,
+                hidden: hidden_attr(&meta),
             });
         }
         Ok(out)

@@ -21,6 +21,7 @@ impl MemNode {
                 modified,
                 mode: Some(0o755),
                 link_to_dir: false,
+                hidden: false,
             },
             children,
         }
@@ -35,6 +36,7 @@ impl MemNode {
                 modified,
                 mode: Some(0o644),
                 link_to_dir: false,
+                hidden: false,
             },
             children: Vec::new(),
         }
