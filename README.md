@@ -4,6 +4,11 @@ Ein nativer, quelloffener FTP-, FTPS- und SFTP-Client in reinem Rust, für Linux
 Die Bedienung ist vertraut (zwei Fenster, Warteschlange), die Oberfläche schlicht und modern, mit Dark- und Lightmode.
 Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte und KI-Agenten.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-dark.png">
+  <img alt="FTPCraft: lokales Fenster und Server-Fenster nebeneinander, links die Server-Liste, unten die Warteschlange mit laufenden Übertragungen" src="docs/images/main-light.png">
+</picture>
+
 ## Funktionen
 
 - **SFTP** (Passwort, Schlüsseldatei mit oder ohne Passphrase, SSH-Agent), **FTP** und **FTPS** (explizit und implizit).
