@@ -246,7 +246,11 @@ impl SftpFs {
                 .zip(to_dir)
                 .map(|((name, attrs), dir)| entry(name, &attrs, dir))
                 .collect();
-            Ok(Listing { entries, truncated })
+            Ok(Listing {
+                entries,
+                truncated,
+                zoneless_times: false,
+            })
         })
     }
 

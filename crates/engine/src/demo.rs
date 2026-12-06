@@ -414,6 +414,7 @@ pub fn scene(s: &mut Session, name: &str) {
             pool_key: None,
             chmod: None,
             edit: None,
+            sync: None,
         });
     };
     add(s, "images", 0.42, TState::Running);

@@ -275,4 +275,20 @@ mod tests {
             );
         }
     }
+
+    /// Compare tags: normal text on the surface tinted with a status colour.
+    #[test]
+    fn text_on_status_tinted_tags_stays_readable() {
+        let a = crate::view::TAG_TINT;
+        let blend = |c: Color32, bg: Color32| {
+            let m = |x: u8, y: u8| (f32::from(x) * a + f32::from(y) * (1.0 - a)).round() as u8;
+            Color32::from_rgb(m(c.r(), bg.r()), m(c.g(), bg.g()), m(c.b(), bg.b()))
+        };
+        for t in [Tokens::light(), Tokens::dark()] {
+            for c in [t.accent, t.success, t.warning, t.danger] {
+                let bg = blend(c, t.surface);
+                assert!(ratio(t.text, bg) >= 4.5, "text on {c:?} tag (dark={})", t.dark);
+            }
+        }
+    }
 }

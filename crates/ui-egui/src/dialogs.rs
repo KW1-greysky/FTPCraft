@@ -55,6 +55,8 @@ impl App {
                 Dialog::EditConflict { .. } => self.edit_conflict(ui, t, &d),
                 Dialog::EditStop { .. } => self.edit_stop(ui, t, &d),
                 Dialog::QuitUnsaved { .. } => self.quit_unsaved(ui, t, &d),
+                Dialog::SyncSetup { .. } => self.sync_setup(ui, t, &mut d),
+                Dialog::SyncPreview { .. } => self.sync_preview(ui, t, &mut d),
             };
         });
         if resp.should_close() {
@@ -736,6 +738,293 @@ impl App {
         out
     }
 
+    /// Direction and options for syncing; "Compare" starts the comparison job.
+    fn sync_setup(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
+        let Dialog::SyncSetup {
+            upload,
+            sizes_only,
+            delete,
+        } = d
+        else {
+            return Outcome::Close;
+        };
+        ui.set_width(W_MEDIUM);
+        header(ui, t, Icon::Refresh, t.accent, tr("Synchronize folders"));
+        let local = self.s.tab.local.path.to_string();
+        let remote = self.s.tab.remote.path.to_string();
+        egui::Grid::new("sync-folders").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+            ui.label(widgets::muted(t, tr("Local")));
+            ui.label(&local);
+            ui.end_row();
+            ui.label(widgets::muted(t, tr("Server")));
+            ui.label(&remote);
+            ui.end_row();
+        });
+        ui.add_space(10.0);
+        widgets::segmented(
+            ui,
+            t,
+            upload,
+            &[(true, tr("Local » Server")), (false, tr("Server » Local"))],
+        );
+        ui.label(widgets::muted(
+            t,
+            tr("The source wins: the target is made like it. Nothing happens before you have seen the preview."),
+        ));
+        ui.add_space(10.0);
+        ui.label(tr("Compare by"));
+        ui.radio_value(sizes_only, false, tr("Size and modification time"));
+        ui.radio_value(sizes_only, true, tr("Size only (for servers with unreliable times)"));
+        ui.add_space(8.0);
+        ui.checkbox(delete, tr("Delete on the target what is not in the source"));
+        if *delete {
+            notice(
+                ui,
+                t,
+                Icon::Warning,
+                t.warning,
+                tr("Deletions are shown in the preview and need a second confirmation."),
+            );
+        }
+        ui.add_space(6.0);
+        let ex = self.s.settings.sync_exclude.join(", ");
+        ui.label(widgets::muted(
+            t,
+            trf("Skipped: {names} (change in the settings)", &[("names", if ex.is_empty() { "—" } else { &ex })]),
+        ));
+        let mut out = Outcome::Keep;
+        footer(ui, |ui| {
+            if widgets::primary(ui, t, tr("Compare")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                let direction = if *upload { "upload" } else { "download" };
+                let mode = if *sizes_only { "size" } else { "time" };
+                if self
+                    .exec("sync.plan", json!({"direction": direction, "mode": mode, "delete": *delete}))
+                    .is_some()
+                {
+                    out = Outcome::Close;
+                }
+            }
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+
+    /// The plan: every action with a box; deletions need a second step.
+    fn sync_preview(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
+        use ftpcraft_engine::sync::{Action, Reason};
+        let Dialog::SyncPreview {
+            id,
+            chosen,
+            confirm_delete,
+        } = d
+        else {
+            return Outcome::Close;
+        };
+        let Some(plan) = self.s.sync_plan(*id).cloned() else {
+            return Outcome::Close;
+        };
+        let items = &plan.body.items;
+        ui.set_width(760.0);
+        let upload = plan.direction == ftpcraft_engine::Direction::Upload;
+        let (from, to) = if upload {
+            (plan.local_root.to_string(), plan.remote_root.to_string())
+        } else {
+            (plan.remote_root.to_string(), plan.local_root.to_string())
+        };
+        header(ui, t, Icon::Refresh, t.accent, tr("Sync preview"));
+        ui.label(widgets::muted(t, format!("{from}  »  {to}")));
+        ui.add_space(8.0);
+        if plan.body.incomplete {
+            notice(
+                ui,
+                t,
+                Icon::Warning,
+                t.warning,
+                tr("The comparison stopped at a limit (folder depth or number of entries). Some files were not looked at, so nothing can be deleted."),
+            );
+            ui.add_space(6.0);
+        }
+        if plan.body.sizes_only {
+            ui.label(widgets::muted(t, tr("Compared by size only.")));
+        }
+        if !plan.body.kind_conflicts.is_empty() {
+            ui.label(widgets::muted(
+                t,
+                trf(
+                    "{count} names are a folder on one side and a file on the other; they are left alone.",
+                    &[("count", &plan.body.kind_conflicts.len().to_string())],
+                ),
+            ));
+        }
+        if !plan.body.bad_names.is_empty() {
+            ui.label(widgets::muted(
+                t,
+                trf(
+                    "{count} server names are not allowed on this computer and are skipped.",
+                    &[("count", &plan.body.bad_names.len().to_string())],
+                ),
+            ));
+        }
+        if items.is_empty() {
+            ui.add_space(8.0);
+            notice(ui, t, Icon::Check, t.success, tr("Nothing to do: the target is up to date."));
+            let mut out = Outcome::Keep;
+            footer(ui, |ui| {
+                if widgets::primary(ui, t, tr("Close")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    out = Outcome::Close;
+                }
+            });
+            return out;
+        }
+        chosen.resize(items.len(), false);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if widgets::secondary(ui, t, tr("Select all")).clicked() {
+                for (c, i) in chosen.iter_mut().zip(items) {
+                    // Deletions only when they could run.
+                    *c = i.action == Action::Copy || !plan.body.incomplete;
+                }
+            }
+            if widgets::secondary(ui, t, tr("Select none")).clicked() {
+                chosen.iter_mut().for_each(|c| *c = false);
+            }
+        });
+        ui.add_space(4.0);
+        let row_h = 26.0;
+        egui::Frame::new()
+            .fill(t.surface_alt)
+            .corner_radius(t.r_small())
+            .inner_margin(Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .max_height(340.0)
+                    .auto_shrink([false, true])
+                    .show_rows(ui, row_h, items.len(), |ui, range| {
+                        for i in range {
+                            let (Some(item), Some(c)) = (items.get(i), chosen.get_mut(i)) else {
+                                continue;
+                            };
+                            ui.horizontal(|ui| {
+                                ui.set_height(row_h);
+                                ui.checkbox(c, "");
+                                let (icon, color) = match (item.action, item.reason) {
+                                    (Action::Delete, _) => (Icon::Trash, t.danger),
+                                    (_, Reason::TargetNewer) => (Icon::Warning, t.warning),
+                                    _ if upload => (Icon::Upload, t.accent),
+                                    _ => (Icon::Download, t.accent),
+                                };
+                                icons::show(ui, icon, 14.0, color);
+                                let name = if item.is_dir {
+                                    format!("{}/", item.path)
+                                } else {
+                                    item.path.clone()
+                                };
+                                ui.label(name);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if item.action == Action::Copy && !item.is_dir {
+                                        ui.label(widgets::muted(t, fmt_size(item.size)));
+                                    }
+                                    let what = match item.action {
+                                        Action::Delete => tr("delete"),
+                                        Action::Copy if item.is_dir => tr("copy folder"),
+                                        Action::Copy => item.reason.label(),
+                                    };
+                                    ui.label(widgets::muted(t, what));
+                                });
+                            });
+                        }
+                    });
+            });
+        let n_copy = items
+            .iter()
+            .zip(chosen.iter())
+            .filter(|(i, c)| **c && i.action == Action::Copy)
+            .count();
+        let n_del = items
+            .iter()
+            .zip(chosen.iter())
+            .filter(|(i, c)| **c && i.action == Action::Delete)
+            .count();
+        let bytes: u64 = items
+            .iter()
+            .zip(chosen.iter())
+            .filter(|(i, c)| **c && i.action == Action::Copy)
+            .map(|(i, _)| i.size)
+            .sum();
+        ui.add_space(6.0);
+        ui.label(trf(
+            "Chosen: {copies} to copy ({size}), {deletes} to delete",
+            &[
+                ("copies", &n_copy.to_string()),
+                ("size", &fmt_size(bytes)),
+                ("deletes", &n_del.to_string()),
+            ],
+        ));
+        if n_del == 0 {
+            *confirm_delete = false;
+        }
+        if *confirm_delete {
+            ui.add_space(6.0);
+            let place = if upload { tr("on the server") } else { tr("locally") };
+            notice(
+                ui,
+                t,
+                Icon::Trash,
+                t.danger,
+                &trf(
+                    "{count} items will be deleted {place}. This cannot be undone.",
+                    &[("count", &n_del.to_string()), ("place", place)],
+                ),
+            );
+        }
+        let mut out = Outcome::Keep;
+        let mut run = false;
+        footer(ui, |ui| {
+            let total = n_copy + n_del;
+            if *confirm_delete {
+                if widgets::danger(ui, t, &trf("Delete {count} and run", &[("count", &n_del.to_string())])).clicked() {
+                    run = true;
+                }
+            } else if ui
+                .add_enabled_ui(total > 0, |ui| {
+                    widgets::primary(ui, t, &trf("Run ({count})", &[("count", &total.to_string())]))
+                })
+                .inner
+                .clicked()
+            {
+                if n_del > 0 {
+                    *confirm_delete = true;
+                } else {
+                    run = true;
+                }
+            }
+            if widgets::secondary(ui, t, tr("Discard")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        if run {
+            let picked: Vec<usize> = chosen
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| **c)
+                .map(|(i, _)| i)
+                .collect();
+            if self
+                .exec(
+                    "sync.run",
+                    json!({"id": plan.id, "items": picked, "allowDelete": n_del > 0}),
+                )
+                .is_some()
+            {
+                out = Outcome::Close;
+            }
+        }
+        out
+    }
+
     /// Stop editing a file whose changes are not on the server.
     fn edit_stop(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
         let Dialog::EditStop { id, name } = d else {
@@ -1069,6 +1358,8 @@ impl App {
         let mut vault_action: Option<&str> = None;
         let mut editor = st.editor.clone();
         let mut edit_max = st.edit_max_mb;
+        let mut exclude_changed = false;
+        let mut mcp_run = st.mcp_sync_run;
         egui::Grid::new("settings")
             .num_columns(2)
             .spacing(vec2(18.0, 12.0))
@@ -1127,6 +1418,34 @@ impl App {
                 ui.end_row();
                 ui.label(tr("Edit files up to"));
                 ui.add(egui::DragValue::new(&mut edit_max).range(1..=2_048).suffix(" MB"));
+                ui.end_row();
+                ui.label(tr("Skip when syncing"));
+                ui.vertical(|ui| {
+                    // Kept as typed while the dialog is open (parsing on every key would eat
+                    // commas and spaces); saved whenever it changes.
+                    let buf = self
+                        .exclude_buf
+                        .get_or_insert_with(|| st.sync_exclude.join(", "));
+                    if ui
+                        .add(TextEdit::singleline(buf).desired_width(300.0))
+                        .changed()
+                    {
+                        exclude_changed = true;
+                    }
+                    ui.label(widgets::muted(t, tr("Names separated by commas; * and ? as wildcards")).size(11.5));
+                });
+                ui.end_row();
+                ui.label(tr("AI agents (MCP)"));
+                ui.vertical(|ui| {
+                    ui.checkbox(&mut mcp_run, tr("may run syncs"));
+                    ui.label(
+                        widgets::muted(
+                            t,
+                            tr("Off: preview only. Deleting is never allowed. Applies when the MCP server starts next."),
+                        )
+                        .size(11.5),
+                    );
+                });
                 ui.end_row();
                 ui.label(tr("Save passwords in"));
                 ui.vertical(|ui| {
@@ -1189,6 +1508,13 @@ impl App {
         if editor != st.editor || edit_max != st.edit_max_mb {
             self.exec("settings.set", json!({"editor": editor, "editMaxMb": edit_max}));
         }
+        if exclude_changed && let Some(buf) = &self.exclude_buf {
+            let list: Vec<&str> = buf.split(',').map(str::trim).filter(|x| !x.is_empty()).collect();
+            self.exec("settings.set", json!({ "syncExclude": list }));
+        }
+        if mcp_run != st.mcp_sync_run {
+            self.exec("settings.set", json!({ "mcpSyncRun": mcp_run }));
+        }
         if store != st.password_store {
             self.exec("settings.set", json!({ "passwordStore": store }));
             let exists = self.s.vault.as_ref().is_some_and(|v| v.exists());
@@ -1223,6 +1549,9 @@ impl App {
                 out = Outcome::Close;
             }
         });
+        if matches!(out, Outcome::Close) {
+            self.exclude_buf = None;
+        }
         out
     }
 }

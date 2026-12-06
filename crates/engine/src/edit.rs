@@ -289,6 +289,7 @@ impl Session {
             pool_key: e.pool_key.clone(),
             chmod: None,
             edit: Some(EditLink { id: e.id, expect }),
+            sync: None,
         });
         e.transfer = Some(id);
         e.state = match direction {

@@ -93,6 +93,9 @@ pub struct Listing {
     pub entries: Vec<Entry>,
     /// True when the folder had more than [`MAX_ENTRIES`] entries.
     pub truncated: bool,
+    /// Modification times are the server's local time without a zone (FTP `LIST`), often
+    /// without seconds or even the time of day: shown, but not compared with other clocks.
+    pub zoneless_times: bool,
 }
 
 pub trait Vfs: Send {

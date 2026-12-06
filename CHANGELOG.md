@@ -1,5 +1,22 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Ordner vergleichen** (Menü Ansicht oder Strg+Umschalt+C): Beide Fenster zeigen an jedem Eintrag, wie er zur anderen Seite steht: nur lokal / nur auf Server, neuer, älter, andere Größe, Ordner/Datei. Gleiche Einträge werden abgeblendet. Farbe und Text, nie nur Farbe.
+  - „Nur Unterschiede zeigen“ blendet Gleiches aus.
+  - Zeiten gelten als gleich, wenn sie höchstens 2 Sekunden auseinanderliegen.
+  - FTP-Server ohne MLSD liefern Zeiten ohne Zeitzone; dann wird nur die Größe verglichen, und die Fußzeile sagt das.
+  - Befehle `compare.toggle`, `compare.onlyDifferences`, `compare.list`.
+- **Ordner synchronisieren** (Menü Übertragung → „Synchronisieren …“): Einweg, lokal → Server oder Server → lokal; die Quelle gewinnt.
+  - Rekursiver Vergleich als Job in der Warteschlange (Zähler, Abbrechen), danach eine **Vorschau** mit Kästchen je Aktion. Erst „Ausführen“ ändert etwas, über die normale Warteschlange.
+  - Vergleich nach Größe und Zeit (2 s Toleranz) oder nur Größe; FTP ohne MLSD vergleicht automatisch nur die Größe.
+  - Ist das Ziel neuer, steht der Eintrag in der Vorschau mit Warnsymbol und ist nicht angehakt.
+  - Löschen (was in der Quelle fehlt) nur, wenn ausgewählt, rot in der Vorschau und mit zweiter Bestätigung. Hat der Vergleich an einer Grenze aufgehört (64 Ebenen, 100 000 Einträge), wird nichts gelöscht.
+  - Ausnahmen (Standard `.git`, `node_modules`, `.DS_Store`, `Thumbs.db`) in den Einstellungen; `*` und `?` als Platzhalter.
+  - Befehle `sync.plan`, `sync.show`, `sync.run`.
+  - **MCP:** neues Werkzeug `sync_preview` (ändert nichts, plant nie Löschen). `sync_run` nur, wenn in den Einstellungen erlaubt (Standard aus), nie Löschen, Ersetzen bestehender Dateien nur mit `--allow-destructive`.
+- **Lesbarkeit:** Problem-Texte im Bereich „Bearbeitet“ stehen jetzt in normaler Textfarbe (das rote Symbol bleibt); Statusfarben erreichen als Text nicht überall 4,5:1.
+
 ## 0.2.0 (2026-12-06)
 
 - **Server-Dateien bearbeiten:** Rechtsklick → „Bearbeiten“ oder F4 auf einer Datei im Server-Fenster.

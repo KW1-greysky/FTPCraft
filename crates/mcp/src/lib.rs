@@ -77,7 +77,10 @@ impl Server {
                 )
             }
             "ping" => reply(&id, json!({})),
-            "tools/list" => reply(&id, json!({"tools": tools::definitions(&self.policy)})),
+            "tools/list" => reply(
+                &id,
+                json!({"tools": tools::definitions(&self.policy, self.session.settings.mcp_sync_run)}),
+            ),
             "tools/call" => {
                 let name = params.get("name").and_then(Json::as_str).unwrap_or_default();
                 let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));

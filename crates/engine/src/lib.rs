@@ -12,10 +12,12 @@
 )]
 
 pub mod cmd;
+pub mod compare;
 pub mod demo;
 pub mod edit;
 pub mod remote;
 pub mod store;
+pub mod sync;
 pub mod transfer;
 pub mod vault;
 
@@ -109,6 +111,8 @@ pub struct Pane {
     pub asc: bool,
     pub listing: Vec<Entry>,
     pub truncated: bool,
+    /// Times in `listing` have no zone (FTP `LIST`); see [`ftpcraft_vfs::Listing`].
+    pub zoneless_times: bool,
     /// A listing is on its way from the server.
     pub loading: bool,
     /// Bumped whenever `listing` changes (keys the view cache).
@@ -120,7 +124,9 @@ pub struct Pane {
 
 #[derive(Clone, Debug, Default)]
 struct ViewCache {
-    key: Option<(u64, String, SortCol, bool, bool)>,
+    /// (generation, filter, sort, ascending, hidden shown, other pane's generation when only
+    /// differences are shown).
+    key: Option<(u64, String, SortCol, bool, bool, Option<u64>)>,
     rows: std::sync::Arc<Vec<Entry>>,
 }
 
@@ -137,6 +143,7 @@ impl Pane {
             asc: true,
             listing: Vec::new(),
             truncated: false,
+            zoneless_times: false,
             loading: false,
             generation: 0,
             view: std::cell::RefCell::new(ViewCache::default()),
@@ -198,6 +205,8 @@ pub struct Transfer {
     pub chmod: Option<ChmodJob>,
     /// Download or upload of a file being edited (see [`edit`]).
     pub edit: Option<edit::EditLink>,
+    /// Set for a recursive comparison before syncing (see [`sync`]) instead of a copy.
+    pub sync: Option<sync::SyncJob>,
 }
 
 /// A recursive permission change running in the queue.
@@ -293,6 +302,10 @@ pub struct Settings {
     pub editor: String,
     /// Largest server file that can be opened for editing, in MB.
     pub edit_max_mb: u64,
+    /// Names skipped when syncing (with `*` and `?`).
+    pub sync_exclude: Vec<String>,
+    /// AI agents (MCP) may run syncs, not only preview them. Never deletions.
+    pub mcp_sync_run: bool,
 }
 
 impl Default for Settings {
@@ -306,6 +319,8 @@ impl Default for Settings {
             password_store: "keychain".into(),
             editor: String::new(),
             edit_max_mb: 50,
+            sync_exclude: sync::default_excludes(),
+            mcp_sync_run: false,
         }
     }
 }
@@ -328,6 +343,8 @@ pub struct Tab {
     pub(crate) connect_ctx: Option<ConnectCtx>,
     /// Transfer pool of the current connection (set while online with a real server).
     pub(crate) pool_key: Option<String>,
+    /// Last folder comparison, keyed by the generations of both panes.
+    pub(crate) compare_cache: std::cell::RefCell<Option<compare::Cached>>,
 }
 
 impl Tab {
@@ -343,6 +360,7 @@ impl Tab {
             pending: HashMap::new(),
             connect_ctx: None,
             pool_key: None,
+            compare_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -435,6 +453,12 @@ pub struct Session {
     pub launch_editor: bool,
     /// Last time ([`Session::now`]) the edited files were looked at.
     pub(crate) edit_polled: f64,
+    /// Mark how the two folders differ (see [`compare`]).
+    pub compare: bool,
+    /// While comparing, list only entries that differ.
+    pub compare_only_diff: bool,
+    /// Finished sync comparisons, newest last (a few are kept).
+    pub sync_plans: Vec<sync::SyncPlan>,
 }
 
 /// Something the UI (or CLI) should react to.
@@ -477,6 +501,10 @@ pub enum Event {
         server: String,
         /// The file is gone from the server.
         deleted: bool,
+    },
+    /// A sync comparison finished: show the plan (`sync.show {id}`), then `sync.run`.
+    SyncPlanned {
+        id: u64,
     },
     Error {
         message: String,
@@ -529,6 +557,13 @@ pub(crate) struct ConnectCtx {
     pub remember: bool,
     pub save_password: bool,
     pub spec: ConnectSpec,
+}
+
+/// A listing generation no other pane ever had: caches keyed by generations (the comparison
+/// uses both panes) cannot mistake a new server's folder for an old one.
+fn next_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Hidden files and filter applied, folders first, then by the sort column. Lower-case names
@@ -612,6 +647,9 @@ impl Session {
             edit_root: None,
             launch_editor: false,
             edit_polled: 0.0,
+            compare: false,
+            compare_only_diff: false,
+            sync_plans: Vec::new(),
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -937,8 +975,9 @@ impl Session {
     fn set_listing(&mut self, side: Side, listing: Listing, select: Option<String>) {
         let pane = self.pane_mut(side);
         pane.listing = listing.entries;
-        pane.generation += 1;
+        pane.generation = next_generation();
         pane.truncated = listing.truncated;
+        pane.zoneless_times = listing.zoneless_times;
         pane.loading = false;
         let names: BTreeSet<&String> = pane.listing.iter().map(|e| &e.name).collect();
         pane.selected.retain(|n| names.contains(n));
@@ -1382,19 +1421,30 @@ impl Session {
     /// Cached: rebuilt only after the listing, filter, sort order or hidden-files setting changed.
     pub fn visible(&self, side: Side) -> std::sync::Arc<Vec<Entry>> {
         let pane = self.pane(side);
+        // "Only differences": rows also depend on the other folder.
+        let only_diff = if self.compare_only_diff {
+            self.comparison()
+        } else {
+            None
+        };
         let key = (
             pane.generation,
             pane.filter.clone(),
             pane.sort,
             pane.asc,
             self.settings.show_hidden,
+            only_diff.as_ref().map(|_| self.pane(side.other()).generation),
         );
         if let Ok(cache) = pane.view.try_borrow()
             && cache.key.as_ref() == Some(&key)
         {
             return cache.rows.clone();
         }
-        let rows = std::sync::Arc::new(sorted_view(pane, self.settings.show_hidden));
+        let mut rows = sorted_view(pane, self.settings.show_hidden);
+        if let Some(c) = &only_diff {
+            rows.retain(|e| c.get(side, &e.name) != Some(compare::Cmp::Same));
+        }
+        let rows = std::sync::Arc::new(rows);
         if let Ok(mut cache) = pane.view.try_borrow_mut() {
             *cache = ViewCache {
                 key: Some(key),
@@ -1456,9 +1506,10 @@ impl Session {
                     continue;
                 }
                 // A copy needs both ends; a permission job only its folder.
-                let (local, remote, chmod) = match (&t.chmod, &t.local_path, &t.remote_path) {
+                let (local, remote, chmod) = match (&t.chmod, &t.sync, &t.local_path, &t.remote_path) {
                     (Some(c), ..) => (std::path::PathBuf::new(), c.path.clone(), Some((c.mode, c.scope))),
-                    (None, Some(l), Some(r)) => (l.clone(), r.clone(), None),
+                    (None, Some(j), ..) => (std::path::PathBuf::new(), j.remote_root.clone(), None),
+                    (None, None, Some(l), Some(r)) => (l.clone(), r.clone(), None),
                     _ => continue,
                 };
                 // Waits until a tab connects to its server again.
@@ -1479,6 +1530,7 @@ impl Session {
                     chmod,
                     expect: t.edit.as_ref().and_then(|e| e.expect),
                     report: t.edit.is_some(),
+                    sync: t.sync.clone(),
                 };
                 if pool.send(job) {
                     t.ctl = Some(ctl);
@@ -1493,6 +1545,7 @@ impl Session {
         let mut failed = Vec::new();
         let mut changed = Vec::new();
         let mut edit_msgs = Vec::new();
+        let mut planned = Vec::new();
         for m in msgs {
             let id = m.id();
             let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
@@ -1515,6 +1568,13 @@ impl Session {
                     t.speed = 0.0;
                 }
                 transfer::XMsg::Stat { .. } => {}
+                transfer::XMsg::Planned { body, .. } => {
+                    t.done = body.seen as f64;
+                    t.speed = 0.0;
+                    t.ctl = None;
+                    t.state = TState::Done;
+                    planned.push((id, *body));
+                }
                 transfer::XMsg::Changed {
                     changed: n,
                     failed: f,
@@ -1606,6 +1666,9 @@ impl Session {
         self.transfers.retain(|t| !gone.contains(&t.id));
         for (edit_id, tid, dir, m) in edit_msgs {
             self.on_edit_transfer(edit_id, tid, dir, m);
+        }
+        for (tid, body) in planned {
+            self.on_sync_planned(tid, body);
         }
     }
 

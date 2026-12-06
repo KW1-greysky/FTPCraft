@@ -123,6 +123,7 @@ impl Vfs for LocalFs {
             return Ok(Listing {
                 entries,
                 truncated: false,
+                zoneless_times: false,
             });
         }
         let os = Self::os_checked(dir)?;

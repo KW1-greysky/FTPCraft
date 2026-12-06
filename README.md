@@ -18,6 +18,8 @@ Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte un
 - **Übertragungen:** Dateien und ganze Ordner, mehrere gleichzeitig. Mit Fortschritt, Pausieren und Fortsetzen ab der Abbruchstelle. Konfliktdialog, Drag & Drop, auch aus dem Datei-Explorer.
 - **Tabs:** mehrere Verbindungen gleichzeitig, jede mit eigenem lokalen und Server-Fenster. Die Warteschlange ist gemeinsam; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
 - **Server-Dateien bearbeiten** (F4): Die Datei öffnet sich im Standardprogramm oder einem Editor deiner Wahl. Nach dem Speichern lädt FTPCraft sie automatisch hoch, überschreibt aber nie eine Änderung, die jemand anderes inzwischen auf dem Server gemacht hat.
+- **Ordner vergleichen** (Strg+Umschalt+C): markiert in beiden Fenstern, was nur auf einer Seite liegt, neuer, älter oder anders groß ist; auf Wunsch nur die Unterschiede.
+- **Synchronisieren** (Übertragung → Synchronisieren …): lokal → Server oder Server → lokal, rekursiv, mit Vorschau zum Abhaken. Löschen nur auf Wunsch und mit zweiter Bestätigung.
 - **Rechte** setzen, auch rekursiv (alle, nur Dateien, nur Ordner), per Kästchen oder Zahlenwert.
 - **Server-Manager** mit Gruppen, Schnellverbindung, Command-Palette (Strg+K), Deutsch und Englisch.
 - **Für Agenten:**
@@ -35,6 +37,7 @@ Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte un
 | Entf | Löschen (mit Rückfrage; Enter bestätigt) |
 | F2 / F5 / F7 | Umbenennen / Aktualisieren / Neuer Ordner |
 | F4 | Server-Datei bearbeiten |
+| Strg+Umschalt+C | Ordner vergleichen (an/aus) |
 | Tab | zwischen lokal und Server wechseln |
 | Esc | Auswahl aufheben bzw. Dialog schließen |
 | Strg+A / Strg+C | alles auswählen / Pfad kopieren |
