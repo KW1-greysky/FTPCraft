@@ -39,6 +39,44 @@ pub struct Job {
     /// Not a copy but a recursive permission change of `remote` (a folder on the pool's
     /// file system: the server, or the local disk for [`Pool::local`]).
     pub chmod: Option<(u32, ChmodScope)>,
+    /// Upload only if the server file still looks like this (edited files): otherwise report
+    /// [`XMsg::Conflict`] and change nothing.
+    pub expect: Option<Stamp>,
+    /// After success, look at the server file again and report it as [`XMsg::Stat`].
+    pub report: bool,
+}
+
+/// What a server file looked like: enough to notice that someone else changed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub size: u64,
+    pub modified: Option<jiff::Timestamp>,
+}
+
+impl Stamp {
+    /// Someone else changed the file. Without a modification time (some FTP servers) only the
+    /// size can tell.
+    pub fn differs(&self, now: &Stamp) -> bool {
+        self.size != now.size
+            || matches!((self.modified, now.modified), (Some(a), Some(b)) if a != b)
+    }
+}
+
+/// The file as the server sees it right now. Lists the folder instead of `stat`, because a
+/// cached answer could hide a change made by someone else. `None` = no such file.
+pub(crate) fn fresh_stamp(fs: &mut dyn Vfs, path: &VPath) -> Result<Option<Stamp>, VfsError> {
+    let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
+        return Err(VfsError::Invalid(path.to_string()));
+    };
+    Ok(fs
+        .list(&parent)?
+        .entries
+        .into_iter()
+        .find(|e| e.name == name && !e.is_dir())
+        .map(|e| Stamp {
+            size: e.size,
+            modified: e.modified,
+        }))
 }
 
 /// What the workers of a pool connect to.
@@ -49,7 +87,7 @@ pub enum Target {
     Local,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum XMsg {
     Total {
         id: u64,
@@ -79,6 +117,17 @@ pub enum XMsg {
         skipped: usize,
         errors: Vec<String>,
     },
+    /// The server file is not what [`Job::expect`] says (`now: None` = it was deleted).
+    /// Nothing was uploaded.
+    Conflict {
+        id: u64,
+        now: Option<Stamp>,
+    },
+    /// The server file after a job with [`Job::report`]; sent before `Done`.
+    Stat {
+        id: u64,
+        stamp: Stamp,
+    },
 }
 
 impl XMsg {
@@ -89,7 +138,9 @@ impl XMsg {
             | Self::Done { id }
             | Self::Stopped { id, .. }
             | Self::Failed { id, .. }
-            | Self::Changed { id, .. } => *id,
+            | Self::Changed { id, .. }
+            | Self::Conflict { id, .. }
+            | Self::Stat { id, .. } => *id,
         }
     }
 }
@@ -222,8 +273,36 @@ fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
             }
             continue;
         }
+        // Edited files: never overwrite a change someone else made in the meantime.
+        if let Some(expected) = &job.expect {
+            match fresh_stamp(fs.as_mut(), &job.remote) {
+                Ok(Some(now)) if !expected.differs(&now) => {}
+                Ok(now) => {
+                    if out.send(XMsg::Conflict { id, now }).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Err(e) => {
+                    if matches!(e, VfsError::Io(_)) {
+                        conn = None;
+                    }
+                    if out.send(XMsg::Failed { id, error: e.to_string() }).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+        }
         let msg = match run(fs.as_mut(), &job, &out) {
-            Ok(()) => XMsg::Done { id },
+            Ok(()) => {
+                if job.report
+                    && let Ok(Some(stamp)) = fresh_stamp(fs.as_mut(), &job.remote)
+                {
+                    let _ = out.send(XMsg::Stat { id, stamp });
+                }
+                XMsg::Done { id }
+            }
             Err((VfsError::Aborted, done)) => XMsg::Stopped { id, done },
             Err((e, _)) => {
                 // The connection may be broken; open a fresh one for the next job.
@@ -457,6 +536,8 @@ mod windows_tests {
             resume: false,
             ctl: Arc::new(AtomicU8::new(RUN)),
             chmod: None,
+            expect: None,
+            report: false,
         };
         let (tx, _rx) = channel();
         let r = run(&mut server, &job, &tx);

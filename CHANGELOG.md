@@ -1,5 +1,16 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Server-Dateien bearbeiten:** Rechtsklick → „Bearbeiten“ oder F4 auf einer Datei im Server-Fenster.
+  - Die Datei wird in einen privaten temporären Ordner geladen und im Standardprogramm geöffnet. In den Einstellungen lässt sich ein fester Editor eintragen, z. B. `code`.
+  - Nach dem Speichern wird sie automatisch hochgeladen, sobald sie etwa eine Sekunde unverändert ist. Speichern ohne Änderung lädt nichts hoch.
+  - Vor jedem Upload prüft FTPCraft, ob die Datei auf dem Server inzwischen geändert oder gelöscht wurde. Dann wird nichts überschrieben, sondern gefragt: Überschreiben, Server-Version laden (deine Version bleibt als Kopie erhalten) oder später entscheiden.
+  - Neuer Bereich „Bearbeitet“ unten: Status jeder Datei, erneut öffnen, jetzt hochladen, beenden.
+  - Beenden einer Bearbeitung oder der App mit nicht hochgeladenen Änderungen fragt vorher nach.
+  - Grenze: 50 MB pro Datei, einstellbar.
+  - Befehle `file.edit`, `edit.list`, `edit.open`, `edit.upload`, `edit.resolve`, `edit.stop` (CLI, Control-Port). Bewusst kein MCP-Werkzeug.
+
 ## 0.1.0 (2026-12-06)
 
 Erste veröffentlichte Version. Unterstützt werden Linux und Windows.
