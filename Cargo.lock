@@ -1610,7 +1610,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "ftpcraft-ui-egui",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ftpcraft-core",
  "ftpcraft-engine",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jiff",
  "serde",
@@ -1638,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1659,14 +1659,14 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-i18n"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "ftpcraft-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ftpcraft-core",
  "ftpcraft-engine",
@@ -1678,7 +1678,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-protocol"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ftpcraft-core",
  "ftpcraft-protocol",
@@ -1696,7 +1696,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-ui-egui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "egui",
@@ -1713,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-vfs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ftpcraft-core",
  "jiff",

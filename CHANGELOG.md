@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.3.0 (2026-12-06)
 
 - **Ordner vergleichen** (Menü Ansicht oder Strg+Umschalt+C): Beide Fenster zeigen an jedem Eintrag, wie er zur anderen Seite steht: nur lokal / nur auf Server, neuer, älter, andere Größe, Ordner/Datei. Gleiche Einträge werden abgeblendet. Farbe und Text, nie nur Farbe.
   - „Nur Unterschiede zeigen“ blendet Gleiches aus.
@@ -16,6 +16,11 @@
   - Befehle `sync.plan`, `sync.show`, `sync.run`.
   - **MCP:** neues Werkzeug `sync_preview` (ändert nichts, plant nie Löschen). `sync_run` nur, wenn in den Einstellungen erlaubt (Standard aus), nie Löschen, Ersetzen bestehender Dateien nur mit `--allow-destructive`.
 - **Lesbarkeit:** Problem-Texte im Bereich „Bearbeitet“ stehen jetzt in normaler Textfarbe (das rote Symbol bleibt); Statusfarben erreichen als Text nicht überall 4,5:1.
+
+### Bekannte Einschränkungen
+
+- Wie bisher: kein macOS; FTPS, SSH-Agent und rekursive Rechte per FTP sind nicht gegen echte Server getestet.
+- Synchronisieren: nur Einweg; sehr große Ordnerbäume (über 100 000 Einträge oder 64 Ebenen) werden nur teilweise verglichen, dann wird nichts gelöscht.
 
 ## 0.2.0 (2026-12-06)
 
