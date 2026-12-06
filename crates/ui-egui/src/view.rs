@@ -1717,6 +1717,8 @@ impl App {
                 }
                 let icon = if x.chmod.is_some() {
                     Icon::Lock
+                } else if x.sync.is_some() {
+                    Icon::Refresh
                 } else if x.direction == Direction::Upload {
                     Icon::Upload
                 } else {
@@ -1742,6 +1744,8 @@ impl App {
                 );
                 let prefix = if x.chmod.is_some() {
                     format!("{} · ", tr("Permissions"))
+                } else if x.sync.is_some() {
+                    String::new()
                 } else if x.is_dir {
                     format!("{} · ", tr("Folder"))
                 } else {
@@ -1776,7 +1780,7 @@ impl App {
                             t.text_muted
                         };
                         // A permission job has no known total: count instead of percent.
-                        let counted = x.chmod.is_some();
+                        let counted = x.chmod.is_some() || x.sync.is_some();
                         if !counted {
                             widgets::progress(&mut child, t, 160.0, frac, color);
                         }

@@ -677,4 +677,121 @@ pub static TABLE: &[(&str, &str)] = &[
         "nur Größe verglichen (Serverzeiten ohne Zeitzone)",
     ),
     ("{count} differ", "{count} unterschiedlich"),
+    // ---- synchronising (M9) ----
+    ("AI agents (MCP)", "KI-Agenten (MCP)"),
+    (
+        "Chosen: {copies} to copy ({size}), {deletes} to delete",
+        "Ausgewählt: {copies} kopieren ({size}), {deletes} löschen",
+    ),
+    ("Compare", "Vergleichen"),
+    ("Compare by", "Vergleichen nach"),
+    ("Compare for sync", "Vergleich für Sync"),
+    ("Compared by size only.", "Nur nach Größe verglichen."),
+    ("Comparing {from} with {to}", "Vergleiche {from} mit {to}"),
+    (
+        "Comparison finished: {count} differences",
+        "Vergleich fertig: {count} Unterschiede",
+    ),
+    (
+        "Connect this tab to the server of the plan first",
+        "Verbinde diesen Tab zuerst mit dem Server des Plans",
+    ),
+    (
+        "Delete on the target what is not in the source",
+        "Auf dem Ziel löschen, was in der Quelle fehlt",
+    ),
+    ("Delete {count} and run", "{count} löschen und ausführen"),
+    ("Deleting needs allowDelete: true", "Löschen braucht allowDelete: true"),
+    (
+        "Deletions are shown in the preview and need a second confirmation.",
+        "Löschungen erscheinen in der Vorschau und brauchen eine zweite Bestätigung.",
+    ),
+    ("Discard", "Verwerfen"),
+    (
+        "Exclusions: at most 100 names without / or \\",
+        "Ausnahmen: höchstens 100 Namen ohne / oder \\",
+    ),
+    ("Local » Server", "Lokal » Server"),
+    (
+        "Names separated by commas; * and ? as wildcards",
+        "Namen durch Komma getrennt; * und ? als Platzhalter",
+    ),
+    (
+        "Nothing to do: the target is up to date.",
+        "Nichts zu tun: Das Ziel ist auf dem neuesten Stand.",
+    ),
+    (
+        "Off: preview only. Deleting is never allowed. Applies when the MCP server starts next.",
+        "Aus: nur Vorschau. Löschen ist nie erlaubt. Gilt ab dem nächsten Start des MCP-Servers.",
+    ),
+    ("Run ({count})", "Ausführen ({count})"),
+    ("Run sync plan", "Sync-Plan ausführen"),
+    ("Select all", "Alle auswählen"),
+    ("Select none", "Keine auswählen"),
+    ("Server » Local", "Server » Lokal"),
+    ("Show sync plan", "Sync-Plan anzeigen"),
+    ("Size and modification time", "Größe und Änderungszeit"),
+    (
+        "Size only (for servers with unreliable times)",
+        "Nur Größe (für Server mit unzuverlässigen Zeiten)",
+    ),
+    ("Skip when syncing", "Beim Sync auslassen"),
+    (
+        "Skipped: {names} (change in the settings)",
+        "Ausgelassen: {names} (in den Einstellungen änderbar)",
+    ),
+    ("Sync preview", "Sync-Vorschau"),
+    (
+        "Sync started: {copies} to copy, {deletes} to delete",
+        "Sync gestartet: {copies} zu kopieren, {deletes} zu löschen",
+    ),
+    (
+        "Synchronising works with real servers only, not in demo mode.",
+        "Synchronisieren geht nur mit echten Servern, nicht im Demo-Modus.",
+    ),
+    ("Synchronize folders", "Ordner synchronisieren"),
+    ("Synchronize…", "Synchronisieren …"),
+    (
+        "The comparison stopped at a limit (folder depth or number of entries). Some files were not looked at, so nothing can be deleted.",
+        "Der Vergleich hat an einer Grenze aufgehört (Ordnertiefe oder Anzahl der Einträge). Einige Dateien wurden nicht angesehen, deshalb kann nichts gelöscht werden.",
+    ),
+    (
+        "The comparison was cut short, so nothing may be deleted",
+        "Der Vergleich war unvollständig, deshalb darf nichts gelöscht werden",
+    ),
+    (
+        "The source wins: the target is made like it. Nothing happens before you have seen the preview.",
+        "Die Quelle gewinnt: Das Ziel wird ihr angeglichen. Vor der Vorschau passiert nichts.",
+    ),
+    (
+        "This plan has already run; compare again for a fresh one",
+        "Dieser Plan wurde schon ausgeführt; für einen neuen bitte erneut vergleichen",
+    ),
+    ("Unknown sync plan", "Unbekannter Sync-Plan"),
+    ("copy folder", "Ordner kopieren"),
+    ("delete", "löschen"),
+    (
+        "direction must be \"upload\" or \"download\"",
+        "direction muss \"upload\" oder \"download\" sein",
+    ),
+    ("exclude must be a list of names", "exclude muss eine Liste von Namen sein"),
+    ("locally", "lokal"),
+    ("may run syncs", "dürfen synchronisieren"),
+    ("missing on the target", "fehlt im Ziel"),
+    ("mode must be \"time\" or \"size\"", "mode muss \"time\" oder \"size\" sein"),
+    ("not in the source", "nicht in der Quelle"),
+    ("on the server", "auf dem Server"),
+    ("target is newer", "Ziel ist neuer"),
+    (
+        "{count} items will be deleted {place}. This cannot be undone.",
+        "{count} Einträge werden {place} gelöscht. Das lässt sich nicht rückgängig machen.",
+    ),
+    (
+        "{count} names are a folder on one side and a file on the other; they are left alone.",
+        "{count} Namen sind auf einer Seite Ordner, auf der anderen Datei; sie bleiben unberührt.",
+    ),
+    (
+        "{count} server names are not allowed on this computer and are skipped.",
+        "{count} Namen vom Server sind auf diesem Computer nicht erlaubt und werden ausgelassen.",
+    ),
 ];

@@ -784,6 +784,7 @@ fn queue_chmod(s: &mut Session, side: Side, path: VPath, mode: u32, scope: Chmod
             skipped: 0,
         }),
         edit: None,
+        sync: None,
     });
     Ok(json!({"status": "queued", "id": id}))
 }
@@ -886,6 +887,7 @@ fn push_transfer(
         pool_key: s.tab.pool_key.clone(),
         chmod: None,
         edit: None,
+        sync: None,
     });
 }
 
@@ -1153,6 +1155,16 @@ fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
         && (editor.len() > crate::edit::MAX_EDITOR_LEN || editor.chars().any(char::is_control))
     {
         return err(tr("The editor setting is too long or contains control characters"));
+    }
+    let exclude = match p.get("syncExclude") {
+        None | Some(Json::Null) => None,
+        Some(v) => Some(crate::sync::parse_excludes(v)?),
+    };
+    if let Some(list) = exclude {
+        s.settings.sync_exclude = list;
+    }
+    if let Some(b) = p.get("mcpSyncRun").and_then(Json::as_bool) {
+        s.settings.mcp_sync_run = b;
     }
     if let Some(n) = p.get("parallel").and_then(Json::as_u64) {
         s.settings.parallel = (n as usize).clamp(1, 8);
@@ -1519,6 +1531,25 @@ pub static COMMANDS: &[CommandSpec] = &[
         crate::compare::compare_list
     ),
     spec!(
+        "sync.plan",
+        "Compare for sync",
+        None,
+        "{direction: upload|download, mode?: time|size, delete?, exclude?: [names]}",
+        false,
+        online,
+        crate::sync::sync_plan
+    ),
+    spec!("sync.show", "Show sync plan", None, "{id}", false, always, crate::sync::sync_show),
+    spec!(
+        "sync.run",
+        "Run sync plan",
+        None,
+        "{id, items?: [index], allowDelete?}",
+        false,
+        online,
+        crate::sync::sync_run
+    ),
+    spec!(
         "file.edit",
         "Edit file",
         Some("F4"),
@@ -1723,7 +1754,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "settings.set",
         "Change settings",
         None,
-        "{parallel?, showHidden?, confirmDelete?, conflictDefault?, passwordStore?, editor?, editMaxMb?}",
+        "{parallel?, showHidden?, confirmDelete?, conflictDefault?, passwordStore?, editor?, editMaxMb?, syncExclude?, mcpSyncRun?}",
         false,
         always,
         settings_set

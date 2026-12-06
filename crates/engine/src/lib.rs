@@ -17,6 +17,7 @@ pub mod demo;
 pub mod edit;
 pub mod remote;
 pub mod store;
+pub mod sync;
 pub mod transfer;
 pub mod vault;
 
@@ -204,6 +205,8 @@ pub struct Transfer {
     pub chmod: Option<ChmodJob>,
     /// Download or upload of a file being edited (see [`edit`]).
     pub edit: Option<edit::EditLink>,
+    /// Set for a recursive comparison before syncing (see [`sync`]) instead of a copy.
+    pub sync: Option<sync::SyncJob>,
 }
 
 /// A recursive permission change running in the queue.
@@ -299,6 +302,10 @@ pub struct Settings {
     pub editor: String,
     /// Largest server file that can be opened for editing, in MB.
     pub edit_max_mb: u64,
+    /// Names skipped when syncing (with `*` and `?`).
+    pub sync_exclude: Vec<String>,
+    /// AI agents (MCP) may run syncs, not only preview them. Never deletions.
+    pub mcp_sync_run: bool,
 }
 
 impl Default for Settings {
@@ -312,6 +319,8 @@ impl Default for Settings {
             password_store: "keychain".into(),
             editor: String::new(),
             edit_max_mb: 50,
+            sync_exclude: sync::default_excludes(),
+            mcp_sync_run: false,
         }
     }
 }
@@ -448,6 +457,8 @@ pub struct Session {
     pub compare: bool,
     /// While comparing, list only entries that differ.
     pub compare_only_diff: bool,
+    /// Finished sync comparisons, newest last (a few are kept).
+    pub sync_plans: Vec<sync::SyncPlan>,
 }
 
 /// Something the UI (or CLI) should react to.
@@ -490,6 +501,10 @@ pub enum Event {
         server: String,
         /// The file is gone from the server.
         deleted: bool,
+    },
+    /// A sync comparison finished: show the plan (`sync.show {id}`), then `sync.run`.
+    SyncPlanned {
+        id: u64,
     },
     Error {
         message: String,
@@ -634,6 +649,7 @@ impl Session {
             edit_polled: 0.0,
             compare: false,
             compare_only_diff: false,
+            sync_plans: Vec::new(),
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -1490,9 +1506,10 @@ impl Session {
                     continue;
                 }
                 // A copy needs both ends; a permission job only its folder.
-                let (local, remote, chmod) = match (&t.chmod, &t.local_path, &t.remote_path) {
+                let (local, remote, chmod) = match (&t.chmod, &t.sync, &t.local_path, &t.remote_path) {
                     (Some(c), ..) => (std::path::PathBuf::new(), c.path.clone(), Some((c.mode, c.scope))),
-                    (None, Some(l), Some(r)) => (l.clone(), r.clone(), None),
+                    (None, Some(j), ..) => (std::path::PathBuf::new(), j.remote_root.clone(), None),
+                    (None, None, Some(l), Some(r)) => (l.clone(), r.clone(), None),
                     _ => continue,
                 };
                 // Waits until a tab connects to its server again.
@@ -1513,6 +1530,7 @@ impl Session {
                     chmod,
                     expect: t.edit.as_ref().and_then(|e| e.expect),
                     report: t.edit.is_some(),
+                    sync: t.sync.clone(),
                 };
                 if pool.send(job) {
                     t.ctl = Some(ctl);
@@ -1527,6 +1545,7 @@ impl Session {
         let mut failed = Vec::new();
         let mut changed = Vec::new();
         let mut edit_msgs = Vec::new();
+        let mut planned = Vec::new();
         for m in msgs {
             let id = m.id();
             let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
@@ -1549,6 +1568,13 @@ impl Session {
                     t.speed = 0.0;
                 }
                 transfer::XMsg::Stat { .. } => {}
+                transfer::XMsg::Planned { body, .. } => {
+                    t.done = body.seen as f64;
+                    t.speed = 0.0;
+                    t.ctl = None;
+                    t.state = TState::Done;
+                    planned.push((id, *body));
+                }
                 transfer::XMsg::Changed {
                     changed: n,
                     failed: f,
@@ -1640,6 +1666,9 @@ impl Session {
         self.transfers.retain(|t| !gone.contains(&t.id));
         for (edit_id, tid, dir, m) in edit_msgs {
             self.on_edit_transfer(edit_id, tid, dir, m);
+        }
+        for (tid, body) in planned {
+            self.on_sync_planned(tid, body);
         }
     }
 

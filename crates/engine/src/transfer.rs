@@ -44,6 +44,9 @@ pub struct Job {
     pub expect: Option<Stamp>,
     /// After success, look at the server file again and report it as [`XMsg::Stat`].
     pub report: bool,
+    /// Not a copy but a recursive comparison for syncing (see [`crate::sync`]); the result
+    /// comes as [`XMsg::Planned`].
+    pub sync: Option<crate::sync::SyncJob>,
 }
 
 /// What a server file looked like: enough to notice that someone else changed it.
@@ -128,6 +131,11 @@ pub enum XMsg {
         id: u64,
         stamp: Stamp,
     },
+    /// A sync comparison finished.
+    Planned {
+        id: u64,
+        body: Box<crate::sync::PlanBody>,
+    },
 }
 
 impl XMsg {
@@ -140,7 +148,8 @@ impl XMsg {
             | Self::Failed { id, .. }
             | Self::Changed { id, .. }
             | Self::Conflict { id, .. }
-            | Self::Stat { id, .. } => *id,
+            | Self::Stat { id, .. }
+            | Self::Planned { id, .. } => *id,
         }
     }
 }
@@ -242,6 +251,38 @@ fn run_chmod(fs: &mut dyn Vfs, job: &Job, mode: u32, scope: ChmodScope, out: &Se
     }
 }
 
+/// Walk the local folder (this computer) and the server folder; progress = entries seen.
+fn run_sync(remote: &mut dyn Vfs, job: &Job, sj: &crate::sync::SyncJob, out: &Sender<XMsg>) -> XMsg {
+    let id = job.id;
+    let mut local = ftpcraft_vfs::LocalFs::new();
+    let mut last = Instant::now();
+    let mut progress = |seen: usize| {
+        if last.elapsed() >= REPORT_EVERY {
+            last = Instant::now();
+            let _ = out.send(XMsg::Progress { id, done: seen as u64 });
+        }
+        job.ctl.load(Ordering::Relaxed) == RUN
+    };
+    match crate::sync::build_plan(
+        &mut local,
+        remote,
+        &sj.local_root,
+        &sj.remote_root,
+        &sj.options,
+        &mut progress,
+    ) {
+        Ok(body) => XMsg::Planned {
+            id,
+            body: Box::new(body),
+        },
+        Err(VfsError::Aborted) => XMsg::Stopped { id, done: 0 },
+        Err(e) => XMsg::Failed {
+            id,
+            error: e.to_string(),
+        },
+    }
+}
+
 fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
     let mut conn: Option<Box<dyn Vfs>> = None;
     loop {
@@ -269,6 +310,16 @@ fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
         let id = job.id;
         if let Some((mode, scope)) = job.chmod {
             if out.send(run_chmod(fs.as_mut(), &job, mode, scope, &out)).is_err() {
+                return;
+            }
+            continue;
+        }
+        if let Some(sj) = &job.sync {
+            let msg = run_sync(fs.as_mut(), &job, sj, &out);
+            if matches!(&msg, XMsg::Failed { .. }) {
+                conn = None; // may be broken; the next job opens a fresh one
+            }
+            if out.send(msg).is_err() {
                 return;
             }
             continue;
@@ -538,6 +589,7 @@ mod windows_tests {
             chmod: None,
             expect: None,
             report: false,
+            sync: None,
         };
         let (tx, _rx) = channel();
         let r = run(&mut server, &job, &tx);

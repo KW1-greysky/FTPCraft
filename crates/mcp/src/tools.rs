@@ -44,8 +44,9 @@ fn b(desc: &str) -> Json {
     json!({"type": "boolean", "description": desc})
 }
 
-/// Tools the policy allows; the others are not even listed.
-pub fn definitions(p: &crate::Policy) -> Vec<Json> {
+/// Tools the policy allows; the others are not even listed. `sync_run`: the user allowed
+/// agents to run syncs in the FTPCraft settings (read when the server starts).
+pub fn definitions(p: &crate::Policy, sync_run: bool) -> Vec<Json> {
     let mut v = vec![
         tool(
             "status",
@@ -110,7 +111,34 @@ pub fn definitions(p: &crate::Policy) -> Vec<Json> {
             false,
             false,
         ),
+        tool(
+            "sync_preview",
+            "Sync preview",
+            "Compare a local folder with a server folder recursively and list what a one-way sync would copy. \
+             Changes nothing. Deleting is never planned for agents. Returns a plan_id for sync_run (if allowed).",
+            json!({
+                "local_dir": s("Local folder"),
+                "remote_dir": s("Server folder"),
+                "direction": {"type": "string", "enum": ["upload", "download"], "description": "upload: local → server; download: server → local"},
+                "sizes_only": b("Compare sizes only (for servers with unreliable times)"),
+            }),
+            &["local_dir", "remote_dir", "direction"],
+            true,
+            false,
+        ),
     ];
+    if sync_run && !p.read_only {
+        v.push(tool(
+            "sync_run",
+            "Run sync",
+            "Run a plan from sync_preview: copies only, never deletes. Replacing existing files needs \
+             --allow-destructive; without it only missing files are copied. Waits until done.",
+            json!({"plan_id": {"type": "integer", "description": "plan_id from sync_preview"}}),
+            &["plan_id"],
+            false,
+            false,
+        ));
+    }
     if !p.read_only {
         v.extend([
             tool(
@@ -187,7 +215,7 @@ fn exec(s: &mut Session, id: &str, p: Json) -> R {
                 Some("the FTPCraft password vault is locked: start with --vault-password-env".into())
             }
             // MCP never opens files for editing (agents have no editor), so this cannot happen.
-            Event::Notice { .. } | Event::EditConflict { .. } => None,
+            Event::Notice { .. } | Event::EditConflict { .. } | Event::SyncPlanned { .. } => None,
         })
         .collect();
     let v = r?;
@@ -300,11 +328,15 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
     let p = srv.policy.clone();
     let s = &mut srv.session;
     // Tools hidden by the policy are refused even if called directly.
-    if !definitions(&p).iter().any(|t| t["name"] == name) {
+    if !definitions(&p, s.settings.mcp_sync_run).iter().any(|t| t["name"] == name) {
         return Err(match name {
             "upload" | "make_remote_dir" | "rename_remote" | "chmod_remote" => {
                 p.change(name).err().map(|d| d.0).unwrap_or_default()
             }
+            "sync_run" if p.read_only => p.change(name).err().map(|d| d.0).unwrap_or_default(),
+            "sync_run" => "running syncs is not allowed: the user can allow it in the FTPCraft settings \
+                           (AI agents → may run syncs); agents can still use sync_preview"
+                .into(),
             "delete_remote" => p.destructive("deleting").err().map(|d| d.0).unwrap_or_default(),
             _ => format!("unknown tool: {name}"),
         });
@@ -479,6 +511,134 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             exec(s, "file.delete", json!({"side": "remote", "names": [name]}))?;
             Ok(json!({"deleted": path.to_string()}))
         }
+        "sync_preview" => {
+            need_online(s)?;
+            let upload = match arg(a, "direction")? {
+                "upload" => true,
+                "download" => false,
+                _ => return Err("direction must be upload or download".into()),
+            };
+            // Downloads write into the local folder: it must be a write root.
+            let local_in = PathBuf::from(arg(a, "local_dir")?);
+            let local = if upload {
+                p.local_read(&local_in)
+            } else {
+                p.local_write(&local_in)
+            }
+            .map_err(|d| d.0)?;
+            if !local.is_dir() {
+                return Err(format!("local folder does not exist: {}", local.display()));
+            }
+            let remote = p.remote(arg(a, "remote_dir")?).map_err(|d| d.0)?;
+            local_cd(s, &local)?;
+            remote_cd(s, &remote)?;
+            let mode = if a["sizes_only"].as_bool() == Some(true) { "size" } else { "time" };
+            let r = s
+                .execute(
+                    "sync.plan",
+                    &json!({"direction": if upload { "upload" } else { "download" }, "mode": mode, "delete": false}),
+                )
+                .map_err(|e| e.0)?;
+            let id = r["id"].as_u64().ok_or("the comparison was not queued")?;
+            let start = Instant::now();
+            loop {
+                s.tick(0.05);
+                if let Some(plan) = s.sync_plan(id).cloned() {
+                    let _ = s.take_events();
+                    s.transfers.retain(|t| t.id != id);
+                    let items = &plan.body.items;
+                    // Bounded answer: the first items, and counts for everything.
+                    let shown: Vec<&ftpcraft_engine::sync::SyncItem> = items.iter().take(MAX_PLAN_ITEMS).collect();
+                    return Ok(json!({
+                        "plan_id": id,
+                        "direction": if upload { "upload" } else { "download" },
+                        "local": local, "remote": remote.to_string(),
+                        "to_copy": items.len(),
+                        "new_files": items.iter().filter(|i| i.reason == ftpcraft_engine::sync::Reason::Missing).count(),
+                        "bytes": items.iter().map(|i| i.size).sum::<u64>(),
+                        "items": shown,
+                        "items_truncated": items.len() > MAX_PLAN_ITEMS,
+                        "folder_file_conflicts": plan.body.kind_conflicts.len(),
+                        "skipped_names": plan.body.bad_names.len(),
+                        "incomplete": plan.body.incomplete,
+                        "sizes_only": plan.body.sizes_only,
+                        "can_run": s.settings.mcp_sync_run && !p.read_only,
+                    }));
+                }
+                match s.transfers.iter().find(|t| t.id == id).map(|t| &t.state) {
+                    None => return Err("the comparison was cancelled".into()),
+                    Some(TState::Failed(e)) => {
+                        let e = e.clone();
+                        s.transfers.retain(|t| t.id != id);
+                        return Err(format!("comparison failed: {e}"));
+                    }
+                    _ if start.elapsed() > TRANSFER_WAIT => return Err("the comparison timed out".into()),
+                    _ => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        }
+        "sync_run" => {
+            need_online(s)?;
+            p.change("syncing").map_err(|d| d.0)?;
+            let id = a["plan_id"].as_u64().ok_or("missing argument: plan_id")?;
+            let Some(plan) = s.sync_plan(id).cloned() else {
+                return Err("unknown plan_id: call sync_preview first".into());
+            };
+            // The folders were checked by sync_preview; check again (the policy is the same,
+            // but a plan id could come from anywhere).
+            let local_os = LocalFs::os_checked(&plan.local_root).map_err(|e| e.to_string())?;
+            match plan.direction {
+                ftpcraft_engine::Direction::Upload => p.local_read(&local_os).map(|_| ()),
+                ftpcraft_engine::Direction::Download => p.local_write(&local_os).map(|_| ()),
+            }
+            .map_err(|d| d.0)?;
+            p.remote(&plan.remote_root.to_string()).map_err(|d| d.0)?;
+            use ftpcraft_engine::sync::{Action, Reason};
+            let mut picked = Vec::new();
+            let mut skipped_overwrites = 0;
+            for (i, item) in plan.body.items.iter().enumerate() {
+                if item.action != Action::Copy || !item.selected {
+                    continue; // never delete; never replace a newer target
+                }
+                if item.reason != Reason::Missing && !p.allow_destructive {
+                    skipped_overwrites += 1;
+                    continue;
+                }
+                picked.push(i);
+            }
+            let before = s.transfers.iter().map(|t| t.id).max().unwrap_or(0);
+            s.execute("sync.run", &json!({"id": id, "items": picked})).map_err(|e| e.0)?;
+            let ids: Vec<u64> = s.transfers.iter().map(|t| t.id).filter(|t| *t > before).collect();
+            let start = Instant::now();
+            loop {
+                s.tick(0.05);
+                let mine: Vec<&ftpcraft_engine::Transfer> = s.transfers.iter().filter(|t| ids.contains(&t.id)).collect();
+                if mine.iter().all(|t| matches!(t.state, TState::Done | TState::Failed(_))) {
+                    let failed: Vec<String> = mine
+                        .iter()
+                        .filter_map(|t| match &t.state {
+                            TState::Failed(e) => Some(format!("{}: {e}", t.name)),
+                            _ => None,
+                        })
+                        .collect();
+                    let copied = mine.iter().filter(|t| t.state == TState::Done).count();
+                    s.transfers.retain(|t| !ids.contains(&t.id));
+                    return Ok(json!({
+                        "copied": copied,
+                        "failed": failed,
+                        "skipped_overwrites": skipped_overwrites,
+                        "note": if skipped_overwrites > 0 { "existing files were not replaced: that needs --allow-destructive" } else { "" },
+                    }));
+                }
+                if start.elapsed() > TRANSFER_WAIT {
+                    return Err("the sync is still running; check status later".into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         other => Err(format!("unknown tool: {other}")),
     }
 }
+
+/// Most plan items returned by `sync_preview` (the counts cover all of them).
+const MAX_PLAN_ITEMS: usize = 500;

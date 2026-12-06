@@ -128,6 +128,85 @@ fn recursive_chmod_waits_for_its_job_and_reports_counts() {
 }
 
 #[test]
+fn sync_preview_always_running_only_when_the_user_allows_it() {
+    let Some(mut e) = env(|p| p) else { return };
+    let remote_file = |n: &str| e.remote.path().join("www/html").join(n);
+    let s = &mut e.server;
+    let names = tool_names(s);
+    assert!(names.iter().any(|n| n == "sync_preview"));
+    assert!(!names.iter().any(|n| n == "sync_run"), "off until the user allows it");
+    let (ok, v) = call(s, "connect", json!({"server": "Test"}));
+    assert!(ok, "{v}");
+
+    let preview = |s: &mut Server| {
+        call(
+            s,
+            "sync_preview",
+            json!({"local_dir": e.read.path(), "remote_dir": "/www/html", "direction": "upload"}),
+        )
+    };
+    let (ok, v) = preview(s);
+    assert!(ok, "{v}");
+    let paths: Vec<&str> = v["items"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|i| i["path"].as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(paths, vec!["upload.txt"], "index.html is only on the server: never planned for deletion");
+    assert_eq!(v["can_run"], json!(false));
+    let id = v["plan_id"].as_u64().unwrap_or(0);
+
+    let (ok, msg) = call(s, "sync_run", json!({"plan_id": id}));
+    assert!(!ok && msg.as_str().is_some_and(|m| m.contains("settings")), "{msg}");
+    assert!(!remote_file("upload.txt").exists());
+
+    // Outside the allowed areas: refused.
+    let (ok, _) = call(
+        s,
+        "sync_preview",
+        json!({"local_dir": e.read.path(), "remote_dir": "/", "direction": "upload"}),
+    );
+    assert!(!ok);
+    let (ok, _) = call(
+        s,
+        "sync_preview",
+        json!({"local_dir": e.read.path(), "remote_dir": "/www/html", "direction": "download"}),
+    );
+    assert!(!ok, "downloads need a write root");
+
+    // The user allows it in the settings.
+    s.session.settings.mcp_sync_run = true;
+    assert!(tool_names(s).iter().any(|n| n == "sync_run"));
+    let (ok, v) = call(s, "sync_run", json!({"plan_id": id}));
+    assert!(ok, "{v}");
+    assert_eq!(v["copied"], json!(1));
+    assert_eq!(std::fs::read(remote_file("upload.txt")).ok(), Some(b"from agent".to_vec()));
+    assert!(remote_file("index.html").exists());
+
+    // A changed file would replace the server's: not without --allow-destructive.
+    let _ = std::fs::write(e.read.path().join("upload.txt"), b"changed by agent");
+    let (ok, v) = preview(s);
+    assert!(ok, "{v}");
+    let (ok, v) = call(s, "sync_run", json!({"plan_id": v["plan_id"]}));
+    assert!(ok, "{v}");
+    assert_eq!((v["copied"].clone(), v["skipped_overwrites"].clone()), (json!(0), json!(1)));
+    assert_eq!(std::fs::read(remote_file("upload.txt")).ok(), Some(b"from agent".to_vec()));
+    let _ = (&e.srv, &e.write);
+}
+
+#[test]
+fn read_only_agents_never_run_syncs() {
+    let Some(mut e) = env(|p| Policy { read_only: true, ..p }) else {
+        return;
+    };
+    let s = &mut e.server;
+    s.session.settings.mcp_sync_run = true;
+    assert!(!tool_names(s).iter().any(|n| n == "sync_run"));
+    let (ok, msg) = call(s, "sync_run", json!({"plan_id": 1}));
+    assert!(!ok && msg.as_str().is_some_and(|m| m.contains("read-only")), "{msg}");
+    let _ = (&e.srv, &e.read, &e.write, &e.remote);
+}
+
+#[test]
 fn agent_connects_lists_and_transfers_inside_the_limits() {
     let Some(mut e) = env(|p| p) else { return };
     let s = &mut e.server;

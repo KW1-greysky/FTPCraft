@@ -120,6 +120,19 @@ pub enum Dialog {
     QuitUnsaved {
         count: usize,
     },
+    /// Choose direction and options, then compare (`sync.plan`).
+    SyncSetup {
+        upload: bool,
+        sizes_only: bool,
+        delete: bool,
+    },
+    /// The plan: tick what should happen, then run it.
+    SyncPreview {
+        id: u64,
+        chosen: Vec<bool>,
+        /// Second step when deletions are ticked.
+        confirm_delete: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -162,6 +175,7 @@ pub static UI_COMMANDS: &[UiCommand] = &[
     u("site.new", "New server…", Some("Cmd+N")),
     u("site.edit", "Edit server…", None),
     u("file.copyPath", "Copy path", None),
+    u("sync.setup", "Synchronize…", None),
     u("view.toggleSidebar", "Toggle server list", Some("Cmd+B")),
     u("view.toggleQueue", "Toggle transfer queue", Some("Cmd+J")),
     u("view.showLog", "Show log", None),
@@ -197,6 +211,7 @@ pub static MENUS: &[(&str, &[&str])] = &[
         &[
             "transfer.upload",
             "transfer.download",
+            "sync.setup",
             "-",
             "queue.pauseAll",
             "queue.resumeAll",
@@ -277,6 +292,8 @@ pub struct App {
     pub quit_requested: bool,
     /// The user agreed to quit although edited files have unsaved changes.
     pub quit_confirmed: bool,
+    /// Sync exclusions as typed in the settings dialog (while it is open).
+    pub exclude_buf: Option<String>,
     /// Draw our own title bar and window controls instead of the system frame.
     pub custom_frame: bool,
     /// Measured width of the quick-connect card, used to centre it.
@@ -321,6 +338,7 @@ impl App {
             notice: None,
             quit_requested: false,
             quit_confirmed: false,
+            exclude_buf: None,
             custom_frame: true,
             qc_width: 0.0,
             cursor: [None, None],
@@ -431,6 +449,10 @@ impl App {
         let _ = params;
         if id == "file.edit" {
             self.tab = BottomTab::Edits;
+            self.queue_open = true;
+        }
+        if id == "sync.plan" || id == "sync.run" {
+            self.tab = BottomTab::Queue;
             self.queue_open = true;
         }
         if id == "edit.stop"
@@ -546,6 +568,16 @@ impl App {
                         deleted,
                     });
                 }
+                Event::SyncPlanned { id } => {
+                    if let Some(plan) = self.s.sync_plan(id) {
+                        let chosen = plan.body.items.iter().map(|i| i.selected).collect();
+                        self.dialog = Some(Dialog::SyncPreview {
+                            id,
+                            chosen,
+                            confirm_delete: false,
+                        });
+                    }
+                }
                 Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
                 Event::Notice { message } => self.notify(message),
             }
@@ -570,6 +602,13 @@ impl App {
             "app.settings" => self.dialog = Some(Dialog::Settings),
             "app.about" => self.dialog = Some(Dialog::About),
             "app.quit" => self.quit_requested = true,
+            "sync.setup" => {
+                self.dialog = Some(Dialog::SyncSetup {
+                    upload: true,
+                    sizes_only: false,
+                    delete: false,
+                })
+            }
             "site.new" => {
                 let mut site = Site::new(0);
                 site.group = self.s.sites.first().map(|s| s.group.clone()).unwrap_or_default();
@@ -670,6 +709,7 @@ impl App {
         let has_sel = !self.s.pane(side).selected.is_empty();
         match id {
             "site.edit" => self.s.selected_site.is_some(),
+            "sync.setup" => self.s.is_online() && !self.s.demo,
             "file.rename" | "file.delete" | "file.chmod" | "file.copyPath" => pane_ok && has_sel,
             "file.mkdir" | "pane.refresh" | "pane.up" => pane_ok,
             "transfer.upload" => self.s.is_online() && !self.s.tab.local.selected.is_empty(),
@@ -709,6 +749,8 @@ impl App {
             Dialog::EditConflict { .. } => "editConflict",
             Dialog::EditStop { .. } => "editStop",
             Dialog::QuitUnsaved { .. } => "quitUnsaved",
+            Dialog::SyncSetup { .. } => "syncSetup",
+            Dialog::SyncPreview { .. } => "syncPreview",
         });
         let mut state = self.s.execute_readonly_state();
         if let Some(o) = state.as_object_mut() {
@@ -792,6 +834,7 @@ impl App {
                             skipped: 0,
                         }),
                         edit: None,
+                        sync: None,
                     }
                 };
                 self.s.transfers.clear();
@@ -817,6 +860,21 @@ impl App {
             "log" => self.tab = BottomTab::Log,
             "compare" => {
                 self.exec("compare.toggle", json!({"on": true}));
+            }
+            "syncsetup" => self.run("sync.setup"),
+            "syncpreview" => {
+                if let Some(id) = ftpcraft_engine::sync::demo_plan(&mut self.s) {
+                    let chosen = self
+                        .s
+                        .sync_plan(id)
+                        .map(|p| p.body.items.iter().map(|i| i.selected).collect())
+                        .unwrap_or_default();
+                    self.dialog = Some(Dialog::SyncPreview {
+                        id,
+                        chosen,
+                        confirm_delete: false,
+                    });
+                }
             }
             "edits" | "editconflict" => {
                 self.s.queue_paused = false;
