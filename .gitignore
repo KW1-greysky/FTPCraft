@@ -6,6 +6,7 @@
 # Internal project notes stay private; only the public MCP guide is tracked
 /docs/*
 !/docs/MCP.md
+!/docs/images/
 /dist/
 
 # Never commit credentials or runtime config (the app keeps these in ~/.config)
