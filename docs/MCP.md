@@ -45,7 +45,7 @@ Werkzeuge, die die Grenzen nicht erlauben, werden gar nicht erst angeboten:
 
 ```bash
 cargo build --release -p ftpcraft-cli
-claude mcp add ftpcraft -- /home/user/projects/FTPCraft/target/release/ftpcraft-cli mcp \
+claude mcp add ftpcraft -- ~/projects/FTPCraft/target/release/ftpcraft-cli mcp \
   --automation-read-root ~/projekte/kundenportal \
   --automation-write-root ~/Downloads/ftpcraft \
   --allow-site "Kundenportal Staging" --remote-root /var/www/html
