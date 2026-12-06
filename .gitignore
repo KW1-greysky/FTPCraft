@@ -3,7 +3,9 @@
 .claude/
 *.swp
 .DS_Store
-/docs/screenshots/
+# Internal project notes stay private; only the public MCP guide is tracked
+/docs/*
+!/docs/MCP.md
 /dist/
 
 # Never commit credentials or runtime config (the app keeps these in ~/.config)

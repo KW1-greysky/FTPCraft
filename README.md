@@ -44,8 +44,14 @@ cargo run --release -p ftpcraft -- --demo   # mit Demo-Servern, ohne echte Verbi
 cargo run --release -p ftpcraft-cli -- --help
 ```
 
-Unter Linux werden die Entwicklerpakete für X11/Wayland gebraucht (siehe `docs/UEBERGABE.md`). Ein Linux-Paket baut
-`script/package-linux.sh` nach `dist/`.
+Unter Linux werden die Entwicklerpakete für X11/Wayland gebraucht, z. B. unter Debian/Ubuntu:
+
+```bash
+sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
+  libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev
+```
+
+Ein Linux-Paket baut `script/package-linux.sh` nach `dist/`.
 
 ## Fernsteuerung der laufenden App
 
@@ -61,9 +67,6 @@ Methoden: `commands`, `engine.execute`, `ui.run`, `ui.state`, `ui.screenshot`. D
 
 ## Dokumentation
 
-- Konzept: [docs/KONZEPT.md](docs/KONZEPT.md)
-- Projektstand und Aufbau: [docs/UEBERGABE.md](docs/UEBERGABE.md)
-- Verlauf: [docs/VERLAUF.md](docs/VERLAUF.md)
 - Agenten (MCP): [docs/MCP.md](docs/MCP.md)
 - Änderungen: [CHANGELOG.md](CHANGELOG.md)
 
