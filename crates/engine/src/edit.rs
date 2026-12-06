@@ -128,13 +128,16 @@ fn make_root() -> std::io::Result<PathBuf> {
     getrandom::fill(&mut b).map_err(|e| std::io::Error::other(e.to_string()))?;
     let tag: String = b.iter().map(|x| format!("{x:02x}")).collect();
     let root = std::env::temp_dir().join(format!("ftpcraft-edit-{tag}"));
-    let mut d = std::fs::DirBuilder::new();
+    let builder = std::fs::DirBuilder::new();
+    // Unix: only for this user. (On Windows the temp folder already is per user.)
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
-        d.mode(0o700);
-    }
-    d.create(&root)?;
+        let mut b = builder;
+        b.mode(0o700);
+        b
+    };
+    builder.create(&root)?;
     Ok(root)
 }
 

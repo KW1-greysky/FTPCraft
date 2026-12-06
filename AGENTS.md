@@ -31,6 +31,7 @@ Zuerst lesen: `docs/UEBERGABE.md` (aktueller Stand, Arbeitsweise), dann `docs/KO
 ```bash
 cargo build --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings   # Windows-Code (cfg) mitprüfen
 cargo test --workspace
 script/screenshots.sh   # bei UI-Änderungen; Bilder in docs/screenshots/ ansehen
 script/i18n-keys.py --missing   # muss leer sein
