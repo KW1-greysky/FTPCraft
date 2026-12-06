@@ -202,7 +202,10 @@ impl FtpFs {
             .custom_data_command(cmd, &[Status::AboutToSend, Status::AlreadyOpen])
             .map_err(|e| map_ftp(e, &p))?;
         let mut reader = std::io::BufReader::new(stream);
-        let mut out = Listing::default();
+        let mut out = Listing {
+            zoneless_times: !self.mlsd,
+            ..Listing::default()
+        };
         let mut line = Vec::new();
         let read = loop {
             line.clear();

@@ -215,6 +215,9 @@ pub static MENUS: &[(&str, &[&str])] = &[
             "view.showLog",
             "view.toggleHidden",
             "-",
+            "compare.toggle",
+            "compare.onlyDifferences",
+            "-",
             "view.themeSystem",
             "view.themeLight",
             "view.themeDark",
@@ -812,6 +815,9 @@ impl App {
                 self.tab = BottomTab::Log;
             }
             "log" => self.tab = BottomTab::Log,
+            "compare" => {
+                self.exec("compare.toggle", json!({"on": true}));
+            }
             "edits" | "editconflict" => {
                 self.s.queue_paused = false;
                 self.tab = BottomTab::Edits;

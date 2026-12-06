@@ -12,6 +12,7 @@
 )]
 
 pub mod cmd;
+pub mod compare;
 pub mod demo;
 pub mod edit;
 pub mod remote;
@@ -109,6 +110,8 @@ pub struct Pane {
     pub asc: bool,
     pub listing: Vec<Entry>,
     pub truncated: bool,
+    /// Times in `listing` have no zone (FTP `LIST`); see [`ftpcraft_vfs::Listing`].
+    pub zoneless_times: bool,
     /// A listing is on its way from the server.
     pub loading: bool,
     /// Bumped whenever `listing` changes (keys the view cache).
@@ -120,7 +123,9 @@ pub struct Pane {
 
 #[derive(Clone, Debug, Default)]
 struct ViewCache {
-    key: Option<(u64, String, SortCol, bool, bool)>,
+    /// (generation, filter, sort, ascending, hidden shown, other pane's generation when only
+    /// differences are shown).
+    key: Option<(u64, String, SortCol, bool, bool, Option<u64>)>,
     rows: std::sync::Arc<Vec<Entry>>,
 }
 
@@ -137,6 +142,7 @@ impl Pane {
             asc: true,
             listing: Vec::new(),
             truncated: false,
+            zoneless_times: false,
             loading: false,
             generation: 0,
             view: std::cell::RefCell::new(ViewCache::default()),
@@ -328,6 +334,8 @@ pub struct Tab {
     pub(crate) connect_ctx: Option<ConnectCtx>,
     /// Transfer pool of the current connection (set while online with a real server).
     pub(crate) pool_key: Option<String>,
+    /// Last folder comparison, keyed by the generations of both panes.
+    pub(crate) compare_cache: std::cell::RefCell<Option<compare::Cached>>,
 }
 
 impl Tab {
@@ -343,6 +351,7 @@ impl Tab {
             pending: HashMap::new(),
             connect_ctx: None,
             pool_key: None,
+            compare_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -435,6 +444,10 @@ pub struct Session {
     pub launch_editor: bool,
     /// Last time ([`Session::now`]) the edited files were looked at.
     pub(crate) edit_polled: f64,
+    /// Mark how the two folders differ (see [`compare`]).
+    pub compare: bool,
+    /// While comparing, list only entries that differ.
+    pub compare_only_diff: bool,
 }
 
 /// Something the UI (or CLI) should react to.
@@ -531,6 +544,13 @@ pub(crate) struct ConnectCtx {
     pub spec: ConnectSpec,
 }
 
+/// A listing generation no other pane ever had: caches keyed by generations (the comparison
+/// uses both panes) cannot mistake a new server's folder for an old one.
+fn next_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Hidden files and filter applied, folders first, then by the sort column. Lower-case names
 /// are computed once per entry, not twice per comparison.
 fn sorted_view(pane: &Pane, show_hidden: bool) -> Vec<Entry> {
@@ -612,6 +632,8 @@ impl Session {
             edit_root: None,
             launch_editor: false,
             edit_polled: 0.0,
+            compare: false,
+            compare_only_diff: false,
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -937,8 +959,9 @@ impl Session {
     fn set_listing(&mut self, side: Side, listing: Listing, select: Option<String>) {
         let pane = self.pane_mut(side);
         pane.listing = listing.entries;
-        pane.generation += 1;
+        pane.generation = next_generation();
         pane.truncated = listing.truncated;
+        pane.zoneless_times = listing.zoneless_times;
         pane.loading = false;
         let names: BTreeSet<&String> = pane.listing.iter().map(|e| &e.name).collect();
         pane.selected.retain(|n| names.contains(n));
@@ -1382,19 +1405,30 @@ impl Session {
     /// Cached: rebuilt only after the listing, filter, sort order or hidden-files setting changed.
     pub fn visible(&self, side: Side) -> std::sync::Arc<Vec<Entry>> {
         let pane = self.pane(side);
+        // "Only differences": rows also depend on the other folder.
+        let only_diff = if self.compare_only_diff {
+            self.comparison()
+        } else {
+            None
+        };
         let key = (
             pane.generation,
             pane.filter.clone(),
             pane.sort,
             pane.asc,
             self.settings.show_hidden,
+            only_diff.as_ref().map(|_| self.pane(side.other()).generation),
         );
         if let Ok(cache) = pane.view.try_borrow()
             && cache.key.as_ref() == Some(&key)
         {
             return cache.rows.clone();
         }
-        let rows = std::sync::Arc::new(sorted_view(pane, self.settings.show_hidden));
+        let mut rows = sorted_view(pane, self.settings.show_hidden);
+        if let Some(c) = &only_diff {
+            rows.retain(|e| c.get(side, &e.name) != Some(compare::Cmp::Same));
+        }
+        let rows = std::sync::Arc::new(rows);
         if let Ok(mut cache) = pane.view.try_borrow_mut() {
             *cache = ViewCache {
                 key: Some(key),

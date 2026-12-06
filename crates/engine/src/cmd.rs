@@ -1492,6 +1492,33 @@ pub static COMMANDS: &[CommandSpec] = &[
         file_chmod
     ),
     spec!(
+        "compare.toggle",
+        "Compare folders",
+        Some("Cmd+Shift+C"),
+        "{on?}",
+        true,
+        always,
+        crate::compare::compare_toggle
+    ),
+    spec!(
+        "compare.onlyDifferences",
+        "Show only differences",
+        None,
+        "{on?}",
+        true,
+        always,
+        crate::compare::compare_only_differences
+    ),
+    spec!(
+        "compare.list",
+        "List folder differences",
+        None,
+        "{}",
+        false,
+        online,
+        crate::compare::compare_list
+    ),
+    spec!(
         "file.edit",
         "Edit file",
         Some("F4"),

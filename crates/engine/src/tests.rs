@@ -83,6 +83,50 @@ fn up_selects_the_folder_we_came_from() {
 }
 
 #[test]
+fn comparing_marks_both_folders_and_can_hide_what_is_equal() {
+    use crate::compare::Cmp;
+    let mut s = online();
+    assert!(s.comparison().is_none(), "off until switched on");
+    let r = s.execute("compare.toggle", &json!({}));
+    assert_eq!(r.ok().and_then(|v| v["on"].as_bool()), Some(true));
+    let c = s.comparison();
+    assert!(c.is_some(), "comparison expected while online");
+    let Some(c) = c else { return };
+    assert!(!c.sizes_only, "the demo has real timestamps");
+    // Demo: local has robots.txt and sitemap.xml, the server cgi-bin and favicon.ico.
+    assert_eq!(c.get(Side::Local, "robots.txt"), Some(Cmp::Only));
+    assert_eq!(c.get(Side::Remote, "favicon.ico"), Some(Cmp::Only));
+    assert_eq!(c.get(Side::Remote, "cgi-bin"), Some(Cmp::Only));
+    assert_eq!(c.get(Side::Local, "index.html"), Some(Cmp::Newer));
+    assert_eq!(c.get(Side::Remote, "index.html"), Some(Cmp::Older));
+    assert_eq!(c.get(Side::Local, "assets"), Some(Cmp::Same));
+
+    // Cached until a listing changes.
+    assert!(s.comparison().is_some_and(|again| std::sync::Arc::ptr_eq(&again, &c)));
+
+    // Only differences: equal folders disappear from the rows, the listing stays whole.
+    let all = s.visible(Side::Local).len();
+    let _ = s.execute("compare.onlyDifferences", &json!({"on": true}));
+    let rows = s.visible(Side::Local);
+    assert!(rows.len() < all);
+    assert!(rows.iter().all(|e| c.get(Side::Local, &e.name) != Some(Cmp::Same)));
+    assert!(rows.iter().any(|e| e.name == "robots.txt"));
+    let _ = s.execute("compare.toggle", &json!({"on": false}));
+    let _ = s.execute("compare.onlyDifferences", &json!({"on": false}));
+    assert_eq!(s.visible(Side::Local).len(), all);
+
+    // The list command works without the view switched on.
+    let r = s.execute("compare.list", &json!({}));
+    let v = r.unwrap_or_default();
+    assert!(
+        v["localEntries"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|e| e["name"] == "sitemap.xml" && e["status"] == "only"))
+    );
+    assert!(!s.compare, "listing does not switch the view on");
+}
+
+#[test]
 fn every_palette_command_runs_without_params() {
     let mut s = online();
     for c in COMMANDS.iter().filter(|c| c.palette) {
@@ -1150,6 +1194,44 @@ mod sftp {
                 "mlst={mlst}: not overwritten"
             );
             assert_eq!(edit_state(&s), Some(EditState::Conflict { deleted: false }), "mlst={mlst}");
+        }
+    }
+
+    /// FTP `LIST` times have no zone: comparing then looks at sizes only, and says so.
+    #[test]
+    fn comparing_over_ftp_without_mlsd_uses_sizes_only() {
+        for mlst in [true, false] {
+            let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
+                return;
+            };
+            for dir in [local.path(), remote.path()] {
+                let _ = std::fs::write(dir.join("same.txt"), b"12345");
+            }
+            let _ = std::fs::write(local.path().join("size.txt"), b"1");
+            let _ = std::fs::write(remote.path().join("size.txt"), b"22");
+            let Some(srv) = testing::ftp::start(remote.path(), mlst) else {
+                return;
+            };
+            let mut s = real_local(local.path());
+            let _ = s.execute(
+                "site.quickConnect",
+                &json!({"host": "ftp://127.0.0.1", "port": srv.port, "user": testing::USER, "password": testing::PASSWORD}),
+            );
+            wait(&mut s);
+            assert!(s.is_online());
+            let _ = s.execute("compare.toggle", &json!({"on": true}));
+            let c = s.comparison();
+            assert_eq!(c.as_ref().map(|c| c.sizes_only), Some(!mlst), "mlst={mlst}");
+            assert_eq!(
+                c.as_ref().and_then(|c| c.get(Side::Local, "same.txt")),
+                Some(crate::compare::Cmp::Same),
+                "mlst={mlst}"
+            );
+            assert_eq!(
+                c.as_ref().and_then(|c| c.get(Side::Remote, "size.txt")),
+                Some(crate::compare::Cmp::Size),
+                "mlst={mlst}"
+            );
         }
     }
 

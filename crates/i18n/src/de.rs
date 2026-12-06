@@ -662,4 +662,19 @@ pub static TABLE: &[(&str, &str)] = &[
     ),
     ("“{name}” was changed on the server", "„{name}“ wurde auf dem Server geändert"),
     ("“{name}” was deleted on the server", "„{name}“ wurde auf dem Server gelöscht"),
+    // ---- comparing folders (M9) ----
+    ("Compare folders", "Ordner vergleichen"),
+    ("List folder differences", "Unterschiede der Ordner auflisten"),
+    ("Show only differences", "Nur Unterschiede zeigen"),
+    ("different size", "andere Größe"),
+    ("folder vs. file", "Ordner/Datei"),
+    ("older", "älter"),
+    ("only local", "nur lokal"),
+    ("only on server", "nur auf Server"),
+    ("same", "gleich"),
+    (
+        "sizes only (server times without time zone)",
+        "nur Größe verglichen (Serverzeiten ohne Zeitzone)",
+    ),
+    ("{count} differ", "{count} unterschiedlich"),
 ];

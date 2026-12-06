@@ -1,5 +1,14 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Ordner vergleichen** (Menü Ansicht oder Strg+Umschalt+C): Beide Fenster zeigen an jedem Eintrag, wie er zur anderen Seite steht: nur lokal / nur auf Server, neuer, älter, andere Größe, Ordner/Datei. Gleiche Einträge werden abgeblendet. Farbe und Text, nie nur Farbe.
+  - „Nur Unterschiede zeigen“ blendet Gleiches aus.
+  - Zeiten gelten als gleich, wenn sie höchstens 2 Sekunden auseinanderliegen.
+  - FTP-Server ohne MLSD liefern Zeiten ohne Zeitzone; dann wird nur die Größe verglichen, und die Fußzeile sagt das.
+  - Befehle `compare.toggle`, `compare.onlyDifferences`, `compare.list`.
+- **Lesbarkeit:** Problem-Texte im Bereich „Bearbeitet“ stehen jetzt in normaler Textfarbe (das rote Symbol bleibt); Statusfarben erreichen als Text nicht überall 4,5:1.
+
 ## 0.2.0 (2026-12-06)
 
 - **Server-Dateien bearbeiten:** Rechtsklick → „Bearbeiten“ oder F4 auf einer Datei im Server-Fenster.

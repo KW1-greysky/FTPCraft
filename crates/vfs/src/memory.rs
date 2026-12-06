@@ -119,6 +119,7 @@ impl Vfs for MemoryFs {
         Ok(Listing {
             entries: n.children.iter().map(|c| c.entry.clone()).collect(),
             truncated: false,
+            zoneless_times: false,
         })
     }
 

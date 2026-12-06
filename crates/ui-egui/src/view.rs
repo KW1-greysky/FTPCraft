@@ -6,6 +6,7 @@ use egui::{
     RichText, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 use ftpcraft_core::{Entry, EntryKind, Protocol, mode_string};
+use ftpcraft_engine::compare::Cmp;
 use ftpcraft_engine::{Conn, Direction, LogKind, Side, SortCol, TState};
 use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, fmt_time, tr, trf};
 use serde_json::json;
@@ -17,6 +18,10 @@ use crate::widgets;
 
 /// Height of the tab bar above the file panes.
 const TAB_H: f32 = 30.0;
+
+/// How strongly a status colour tints the background of a compare tag (text stays readable,
+/// see the contrast test in `theme.rs`).
+pub(crate) const TAG_TINT: f32 = 0.15;
 
 impl App {
     pub fn show(&mut self, ui: &mut Ui) {
@@ -184,7 +189,8 @@ impl App {
 
     fn shortcuts(&mut self, ui: &mut Ui) {
         let cmd = Modifiers::COMMAND;
-        let table: [(Modifiers, Key, &str); 10] = [
+        let table: [(Modifiers, Key, &str); 11] = [
+            (cmd | Modifiers::SHIFT, Key::C, "compare.toggle"),
             (cmd, Key::K, "app.palette"),
             (cmd, Key::Comma, "app.settings"),
             (cmd, Key::N, "site.new"),
@@ -1024,6 +1030,7 @@ impl App {
         // Column header
         let entries = self.s.visible(side);
         let cols = Columns::new(inner.width(), side);
+        let cmp = self.s.comparison();
         let (hrect, _) = ui.allocate_exact_size(vec2(inner.width(), 24.0), Sense::hover());
         ui.painter().rect_filled(hrect, CornerRadius::ZERO, t.surface_alt);
         ui.painter()
@@ -1146,7 +1153,11 @@ impl App {
                         Color32::TRANSPARENT
                     };
                     ui.painter().rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), bg);
-                    cols.paint_row(ui, t, r, n);
+                    let status = cmp.as_ref().and_then(|c| c.get(side, &n.name));
+                    cols.paint_row(ui, t, r, n, status == Some(Cmp::Same));
+                    if let Some(c) = status {
+                        cols.paint_compare(ui, t, r, side, c);
+                    }
 
                     if resp.clicked() || resp.secondary_clicked() && !sel {
                         click = Some((idx, ui.input(|i| i.modifiers), resp.secondary_clicked()));
@@ -1294,6 +1305,15 @@ impl App {
         if pane.truncated {
             text += " · ";
             text += tr("list shortened");
+        }
+        if let Some(c) = self.s.comparison() {
+            text += " · ";
+            text += &trf("{count} differ", &[("count", &c.differences(side).to_string())]);
+            if c.sizes_only {
+                // FTP without MLSD: times have no zone, so only sizes were compared.
+                text += " · ";
+                text += tr("sizes only (server times without time zone)");
+            }
         }
         ui.painter().text(
             frect.left_center() + vec2(12.0, 0.0),
@@ -1608,8 +1628,10 @@ impl App {
                     Align2::LEFT_CENTER,
                     status,
                     FontId::proportional(11.5),
+                    // Problems: normal text (status colours are too light for text); the red
+                    // warning icon on the left carries the colour.
                     if matches!(x.state, EditState::Conflict { .. } | EditState::Failed { .. }) {
-                        t.danger
+                        t.text
                     } else {
                         t.text_muted
                     },
@@ -2251,7 +2273,40 @@ impl Columns {
         v
     }
 
-    fn paint_row(&self, ui: &Ui, t: &Tokens, r: Rect, n: &Entry) {
+    /// Compare marker at the end of the name column: a coloured tag with text (colour is never
+    /// the only signal), and a thin bar on the left edge of the row.
+    fn paint_compare(&self, ui: &Ui, t: &Tokens, r: Rect, side: Side, c: Cmp) {
+        if c == Cmp::Same {
+            return;
+        }
+        let color = match c {
+            Cmp::Only => t.accent,
+            Cmp::Newer => t.success,
+            Cmp::Older | Cmp::Size => t.warning,
+            Cmp::Kind | Cmp::Same => t.danger,
+        };
+        let p = ui.painter();
+        p.rect_filled(
+            Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 3.0), vec2(3.0, r.height() - 6.0)),
+            1.5,
+            color,
+        );
+        // Text in the normal text colour (status colours only reach 3:1, enough for shapes but
+        // not for text); the colour is in the bar, the tint and the outline.
+        let galley = p.layout_no_wrap(c.label(side).to_string(), FontId::proportional(11.0), t.text);
+        let right = r.left() + self.name_w - 8.0;
+        let pill = Rect::from_min_max(
+            pos2(right - galley.size().x - 14.0, r.center().y - 9.0),
+            pos2(right, r.center().y + 9.0),
+        );
+        // Opaque first, so a long name never shows through the tag.
+        p.rect_filled(pill, 9.0, t.surface);
+        p.rect_filled(pill, 9.0, color.gamma_multiply(TAG_TINT));
+        p.rect_stroke(pill, 9.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+        p.galley(pill.center() - galley.size() / 2.0, galley, t.text);
+    }
+
+    fn paint_row(&self, ui: &Ui, t: &Tokens, r: Rect, n: &Entry, dim: bool) {
         let p = ui.painter();
         let y = r.center().y;
         let icon = if n.is_dir() { Icon::Folder } else { Icon::File };
@@ -2266,7 +2321,8 @@ impl Columns {
             pos2(r.left() + 34.0, r.top()),
             pos2(r.left() + self.name_w - 6.0, r.bottom()),
         );
-        let color = if n.is_hidden() { t.text_muted } else { t.text };
+        // Hidden files, and entries that are the same on both sides while comparing.
+        let color = if n.is_hidden() || dim { t.text_muted } else { t.text };
         let galley = p.layout(n.name.clone(), FontId::proportional(13.0), color, f32::INFINITY);
         let clipped = p.with_clip_rect(name_rect.intersect(p.clip_rect()));
         clipped.galley(pos2(name_rect.left(), y - galley.size().y / 2.0), galley, color);
