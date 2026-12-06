@@ -1,6 +1,6 @@
 # FTPCraft
 
-Ein nativer, quelloffener FTP-, FTPS- und SFTP-Client in reinem Rust, für Linux, Windows und macOS.
+Ein nativer, quelloffener FTP-, FTPS- und SFTP-Client in reinem Rust, für Linux und Windows.
 Die Bedienung ist vertraut (zwei Fenster, Warteschlange), die Oberfläche schlicht und modern, mit Dark- und Lightmode.
 Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte und KI-Agenten.
 
@@ -18,7 +18,7 @@ Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte un
 - **Übertragungen:** Dateien und ganze Ordner, mehrere gleichzeitig. Mit Fortschritt, Pausieren und Fortsetzen ab der Abbruchstelle. Konfliktdialog, Drag & Drop, auch aus dem Datei-Explorer.
 - **Tabs:** mehrere Verbindungen gleichzeitig, jede mit eigenem lokalen und Server-Fenster. Die Warteschlange ist gemeinsam; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
 - **Rechte** setzen, auch rekursiv (alle, nur Dateien, nur Ordner), per Kästchen oder Zahlenwert.
-- **Server-Manager** mit Gruppen, Schnellverbindung, Command-Palette (Strg/⌘+K), Deutsch und Englisch.
+- **Server-Manager** mit Gruppen, Schnellverbindung, Command-Palette (Strg+K), Deutsch und Englisch.
 - **Für Agenten:**
   - `ftpcraft-cli mcp` ist ein MCP-Server mit festen Grenzen (siehe [docs/MCP.md](docs/MCP.md)).
   - `ftpcraft --control PORT` erlaubt die Fernsteuerung der laufenden App über einen lokalen Port mit Token-Schutz.

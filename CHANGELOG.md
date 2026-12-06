@@ -9,6 +9,8 @@
   - Listings werden beim Einlesen begrenzt, auf 200 000 Einträge, und bei FTP zusätzlich auf eine Zeilenlänge von 64 KiB. Ein feindlicher Server kann den Speicher nicht mehr füllen.
   - `chrono` (nicht mehr gepflegt) wurde durch `jiff` ersetzt.
   - `cargo audit` läuft jetzt in der CI.
+  - `curve25519-dalek` auf 5.1.0 aktualisiert (RUSTSEC-2026-0620, Rechenfehler im AVX-512-Backend, betrifft SSH). Zurückgezogene Versionen von `pin-project-lite` und `sha2` ersetzt.
+- **Plattformen:** macOS wird vorerst nicht unterstützt und ist aus CI und Release entfernt. Unterstützt sind Linux und Windows.
 - **Geschwindigkeit:**
   - Große Ordner: 100 000 Dateien kosten 0,2 ms pro Frame statt rund 80 ms.
   - Protokoll: 0,15 ms pro Frame statt 19 ms.
