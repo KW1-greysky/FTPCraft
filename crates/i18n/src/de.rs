@@ -564,6 +564,7 @@ pub static TABLE: &[(&str, &str)] = &[
         "Höchstens {count} Dateien lassen sich gleichzeitig bearbeiten",
     ),
     ("Cancelled", "Abgebrochen"),
+    ("Could not find the editor program", "Das Editor-Programm wurde nicht gefunden"),
     (
         "Could not create a temporary folder: {detail}",
         "Temporärer Ordner konnte nicht angelegt werden: {detail}",
@@ -573,8 +574,8 @@ pub static TABLE: &[(&str, &str)] = &[
         "Deine Version konnte nicht gesichert werden: {detail}",
     ),
     (
-        "Could not open {name}: {detail}. The copy is at {path}",
-        "{name} konnte nicht geöffnet werden: {detail}. Die Kopie liegt unter {path}",
+        "Could not open {name} ({detail}). Set an editor in the settings, or open the copy yourself: {path}",
+        "{name} konnte nicht geöffnet werden ({detail}). Trag in den Einstellungen einen Editor ein oder öffne die Kopie selbst: {path}",
     ),
     ("Decide later", "Später entscheiden"),
     ("Decide…", "Entscheiden …"),

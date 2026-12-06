@@ -173,17 +173,62 @@ pub fn split_command(s: &str) -> Vec<String> {
 pub fn launch(path: &Path, editor: &str) -> std::result::Result<(), String> {
     let mut parts = split_command(editor).into_iter();
     let Some(program) = parts.next() else {
-        return open::that_detached(path).map_err(|e| e.to_string());
+        // Under WSL, Linux often has no program for a file type at all; Windows has.
+        return open::that_detached(path).or_else(|e| open_with_windows(path).map_err(|_| e.to_string()));
     };
-    std::process::Command::new(program)
-        .args(parts)
-        .arg(path)
-        .stdin(std::process::Stdio::null())
+    // A Windows editor (`…\notepad++.exe`) set up while running under WSL: it needs Windows
+    // paths, and its own path must be turned into one WSL can start.
+    let (program, file) = if in_wsl() && program.to_ascii_lowercase().ends_with(".exe") {
+        let program = if program.contains(":\\") {
+            wslpath("-u", program.as_ref()).ok_or_else(|| tr("Could not find the editor program").to_string())?
+        } else {
+            program
+        };
+        let file = wslpath("-w", path.as_os_str()).ok_or_else(|| tr("Could not find the editor program").to_string())?;
+        (program, std::ffi::OsString::from(file))
+    } else {
+        (program, path.as_os_str().to_owned())
+    };
+    spawn_quiet(std::process::Command::new(program).args(parts).arg(file))
+}
+
+fn spawn_quiet(cmd: &mut std::process::Command) -> std::result::Result<(), String> {
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Running inside WSL (Linux on Windows).
+fn in_wsl() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("WSL_DISTRO_NAME").is_some()
+}
+
+/// Convert a path between WSL and Windows (`-w`: to Windows, `-u`: to WSL).
+fn wslpath(flag: &str, path: &std::ffi::OsStr) -> Option<String> {
+    let out = std::process::Command::new("wslpath")
+        .arg(flag)
+        .arg(path)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// WSL: let Windows Explorer open the file with the Windows default program. Found through
+/// `wslpath`, so it also works when Windows programs are not in `PATH`
+/// (`appendWindowsPath = false` in `/etc/wsl.conf`). Explorer's exit code means nothing, so
+/// starting it counts as success.
+fn open_with_windows(path: &Path) -> std::result::Result<(), String> {
+    if !in_wsl() {
+        return Err(String::new());
+    }
+    let explorer = wslpath("-u", r"C:\Windows\explorer.exe".as_ref()).ok_or_else(String::new)?;
+    let file = wslpath("-w", path.as_os_str()).ok_or_else(String::new)?;
+    spawn_quiet(std::process::Command::new(explorer).arg(file))
 }
 
 impl Session {
@@ -304,7 +349,7 @@ impl Session {
                         logs.push((LogKind::Info, trf("Opened for editing: {name}", &[("name", &name)])));
                         if launch_editor && let Err(detail) = launch(&e.local, &editor) {
                             let msg = trf(
-                                "Could not open {name}: {detail}. The copy is at {path}",
+                                "Could not open {name} ({detail}). Set an editor in the settings, or open the copy yourself: {path}",
                                 &[
                                     ("name", &name),
                                     ("detail", &detail),
@@ -578,7 +623,7 @@ fn open_edit(s: &mut Session, id: u64) -> Result<()> {
     }
     launch(&e.local, &s.settings.editor).map_err(|detail| {
         EngineError(trf(
-            "Could not open {name}: {detail}. The copy is at {path}",
+            "Could not open {name} ({detail}). Set an editor in the settings, or open the copy yourself: {path}",
             &[
                 ("name", &e.name),
                 ("detail", &detail),
