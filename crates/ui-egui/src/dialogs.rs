@@ -52,6 +52,9 @@ impl App {
                 Dialog::Permissions { .. } => self.permissions(ui, t, &mut d),
                 Dialog::Settings => self.settings_dialog(ui, t),
                 Dialog::About => about(ui, t),
+                Dialog::EditConflict { .. } => self.edit_conflict(ui, t, &d),
+                Dialog::EditStop { .. } => self.edit_stop(ui, t, &d),
+                Dialog::QuitUnsaved { .. } => self.quit_unsaved(ui, t, &d),
             };
         });
         if resp.should_close() {
@@ -681,6 +684,118 @@ impl App {
         out
     }
 
+    /// An edited file changed on the server: overwrite, take the server version, or decide later.
+    fn edit_conflict(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
+        let Dialog::EditConflict {
+            id,
+            name,
+            server,
+            deleted,
+        } = d
+        else {
+            return Outcome::Close;
+        };
+        ui.set_width(W_MEDIUM);
+        let title = if *deleted {
+            trf("“{name}” was deleted on the server", &[("name", name)])
+        } else {
+            trf("“{name}” was changed on the server", &[("name", name)])
+        };
+        header(ui, t, Icon::Warning, t.warning, &title);
+        let text = if *deleted {
+            trf(
+                "Since you opened it, someone deleted it on {server}. Your changes were not uploaded.",
+                &[("server", server)],
+            )
+        } else {
+            trf(
+                "Since you opened it, someone else changed it on {server}. Your changes were not uploaded, so nothing was lost.",
+                &[("server", server)],
+            )
+        };
+        ui.label(text);
+        ui.add_space(8.0);
+        ui.label(widgets::muted(
+            t,
+            tr("Overwrite: your version replaces the one on the server. Load server version: your editor gets the server's file; your version is kept as a copy."),
+        ));
+        let mut out = Outcome::Keep;
+        footer(ui, |ui| {
+            if widgets::danger(ui, t, tr("Overwrite")).clicked() {
+                self.exec("edit.resolve", json!({"id": id, "choice": "overwrite"}));
+                out = Outcome::Close;
+            }
+            if !*deleted && widgets::secondary(ui, t, tr("Load server version")).clicked() {
+                self.exec("edit.resolve", json!({"id": id, "choice": "reload"}));
+                out = Outcome::Close;
+            }
+            if widgets::secondary(ui, t, tr("Decide later")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+
+    /// Stop editing a file whose changes are not on the server.
+    fn edit_stop(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
+        let Dialog::EditStop { id, name } = d else {
+            return Outcome::Close;
+        };
+        ui.set_width(W_SMALL);
+        header(
+            ui,
+            t,
+            Icon::Warning,
+            t.warning,
+            &trf("Stop editing “{name}”?", &[("name", name)]),
+        );
+        ui.label(tr(
+            "Your changes are not on the server. If you stop now, the local copy is deleted and they are lost.",
+        ));
+        let mut out = Outcome::Keep;
+        footer(ui, |ui| {
+            if widgets::danger(ui, t, tr("Discard changes")).clicked() {
+                self.exec("edit.stop", json!({"id": id, "force": true}));
+                out = Outcome::Close;
+            }
+            if widgets::secondary(ui, t, tr("Keep editing")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+
+    /// Quit although edited files have changes that are not on the server.
+    fn quit_unsaved(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
+        let Dialog::QuitUnsaved { count } = d else {
+            return Outcome::Close;
+        };
+        ui.set_width(W_SMALL);
+        header(ui, t, Icon::Warning, t.warning, tr("Quit FTPCraft?"));
+        ui.label(trf(
+            "{count} edited files have changes that are not on the server.",
+            &[("count", &count.to_string())],
+        ));
+        ui.label(widgets::muted(
+            t,
+            tr("If you quit, the local copies stay in the temporary folder, but FTPCraft no longer uploads them."),
+        ));
+        let mut out = Outcome::Keep;
+        footer(ui, |ui| {
+            if widgets::danger(ui, t, tr("Quit anyway")).clicked() {
+                self.quit_confirmed = true;
+                self.quit_requested = true;
+                out = Outcome::Close;
+            }
+            if widgets::secondary(ui, t, tr("Show files")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.tab = BottomTab::Edits;
+                self.queue_open = true;
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+
     fn delete(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
         let Dialog::Delete { side, names } = d else {
             return Outcome::Close;
@@ -952,6 +1067,8 @@ impl App {
             "keychain"
         };
         let mut vault_action: Option<&str> = None;
+        let mut editor = st.editor.clone();
+        let mut edit_max = st.edit_max_mb;
         egui::Grid::new("settings")
             .num_columns(2)
             .spacing(vec2(18.0, 12.0))
@@ -997,6 +1114,19 @@ impl App {
                 ui.end_row();
                 ui.label(tr("Hidden files"));
                 ui.checkbox(&mut hidden, tr("show"));
+                ui.end_row();
+                ui.label(tr("Editor for server files"));
+                ui.vertical(|ui| {
+                    ui.add(
+                        TextEdit::singleline(&mut editor)
+                            .hint_text(tr("System default"))
+                            .desired_width(300.0),
+                    );
+                    ui.label(widgets::muted(t, tr("e.g. code or the path to notepad++.exe")).size(11.5));
+                });
+                ui.end_row();
+                ui.label(tr("Edit files up to"));
+                ui.add(egui::DragValue::new(&mut edit_max).range(1..=2_048).suffix(" MB"));
                 ui.end_row();
                 ui.label(tr("Save passwords in"));
                 ui.vertical(|ui| {
@@ -1055,6 +1185,9 @@ impl App {
                 "settings.set",
                 json!({"parallel": parallel, "showHidden": hidden, "confirmDelete": confirm, "conflictDefault": conflict_json}),
             );
+        }
+        if editor != st.editor || edit_max != st.edit_max_mb {
+            self.exec("settings.set", json!({"editor": editor, "editMaxMb": edit_max}));
         }
         if store != st.password_store {
             self.exec("settings.set", json!({ "passwordStore": store }));

@@ -13,6 +13,7 @@
 
 pub mod cmd;
 pub mod demo;
+pub mod edit;
 pub mod remote;
 pub mod store;
 pub mod transfer;
@@ -195,6 +196,8 @@ pub struct Transfer {
     pub pool_key: Option<String>,
     /// Set for a recursive permission job instead of a copy.
     pub chmod: Option<ChmodJob>,
+    /// Download or upload of a file being edited (see [`edit`]).
+    pub edit: Option<edit::EditLink>,
 }
 
 /// A recursive permission change running in the queue.
@@ -285,6 +288,11 @@ pub struct Settings {
     pub ui: Json,
     /// Where saved passwords go: `keychain` (system) or `vault` (FTPCraft, master password).
     pub password_store: String,
+    /// Program for editing server files, e.g. `code` or `"C:\Program Files\Notepad++\notepad++.exe"`;
+    /// the file path is added at the end. Empty = the system's default program for the file type.
+    pub editor: String,
+    /// Largest server file that can be opened for editing, in MB.
+    pub edit_max_mb: u64,
 }
 
 impl Default for Settings {
@@ -296,6 +304,8 @@ impl Default for Settings {
             conflict_default: None,
             ui: Json::Null,
             password_store: "keychain".into(),
+            editor: String::new(),
+            edit_max_mb: 50,
         }
     }
 }
@@ -417,6 +427,14 @@ pub struct Session {
     pub vault: Option<vault::Vault>,
     /// Passwords waiting to be saved until the vault is unlocked: (account, password).
     pub(crate) vault_queue: Vec<(String, String)>,
+    /// Server files open in a local editor.
+    pub edits: Vec<edit::Edit>,
+    /// Temporary folder for edited files (created on first use, only for this user).
+    pub(crate) edit_root: Option<std::path::PathBuf>,
+    /// Open edited files in a program (off in tests and the demo).
+    pub launch_editor: bool,
+    /// Last time ([`Session::now`]) the edited files were looked at.
+    pub(crate) edit_polled: f64,
 }
 
 /// Something the UI (or CLI) should react to.
@@ -449,6 +467,16 @@ pub enum Event {
     VaultLocked {
         command: Option<String>,
         params: Json,
+    },
+    /// An edited file changed on the server since it was opened; nothing was uploaded. Answer
+    /// with `edit.resolve {id, choice: "overwrite"|"reload"}` (or leave it for later).
+    #[serde(rename_all = "camelCase")]
+    EditConflict {
+        id: u64,
+        name: String,
+        server: String,
+        /// The file is gone from the server.
+        deleted: bool,
     },
     Error {
         message: String,
@@ -537,6 +565,7 @@ impl Session {
         let home = fs.home();
         let mut s = Self::with(Box::new(fs), home, Vec::new(), false);
         s.use_keychain = true;
+        s.launch_editor = true;
         if let Some(dir) = ftpcraft_protocol::config_dir() {
             let st = store::Store::new(dir);
             s.known_hosts = KnownHosts::load(&st.known_hosts_path());
@@ -579,6 +608,10 @@ impl Session {
             pools: HashMap::new(),
             vault: None,
             vault_queue: Vec::new(),
+            edits: Vec::new(),
+            edit_root: None,
+            launch_editor: false,
+            edit_polled: 0.0,
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -1398,6 +1431,9 @@ impl Session {
             self.run_transfers(dt);
             busy |= self.transfers.iter().any(|t| t.state == TState::Running);
         }
+        if !self.edits.is_empty() {
+            self.poll_edits();
+        }
         self.gc_pools();
         busy
     }
@@ -1430,15 +1466,19 @@ impl Session {
                     continue;
                 };
                 let ctl = std::sync::Arc::new(AtomicU8::new(transfer::RUN));
+                // Edited files always go whole (an editor rewrites them) and uploads are checked
+                // against what the server had when we last looked.
                 let job = transfer::Job {
                     id: t.id,
                     direction: t.direction,
                     local,
                     remote,
                     is_dir: t.is_dir,
-                    resume: t.resume,
+                    resume: t.resume && t.edit.is_none(),
                     ctl: ctl.clone(),
                     chmod,
+                    expect: t.edit.as_ref().and_then(|e| e.expect),
+                    report: t.edit.is_some(),
                 };
                 if pool.send(job) {
                     t.ctl = Some(ctl);
@@ -1452,12 +1492,29 @@ impl Session {
         let mut finished = Vec::new();
         let mut failed = Vec::new();
         let mut changed = Vec::new();
+        let mut edit_msgs = Vec::new();
         for m in msgs {
             let id = m.id();
             let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
                 continue;
             };
+            if let Some(link) = &t.edit {
+                match &m {
+                    transfer::XMsg::Done { .. }
+                    | transfer::XMsg::Failed { .. }
+                    | transfer::XMsg::Conflict { .. }
+                    | transfer::XMsg::Stat { .. } => edit_msgs.push((link.id, id, t.direction, m.clone())),
+                    _ => {}
+                }
+            }
             match m {
+                transfer::XMsg::Conflict { .. } => {
+                    // Nothing was sent; the edit reports it. The row leaves the queue.
+                    t.state = TState::Done;
+                    t.ctl = None;
+                    t.speed = 0.0;
+                }
+                transfer::XMsg::Stat { .. } => {}
                 transfer::XMsg::Changed {
                     changed: n,
                     failed: f,
@@ -1499,6 +1556,7 @@ impl Session {
                         t.size,
                         t.to_dir.clone(),
                         t.pool_key.clone(),
+                        t.edit.is_some(),
                     ));
                 }
                 transfer::XMsg::Stopped { done, .. } => {
@@ -1526,7 +1584,7 @@ impl Session {
             self.report_changed(job.changed, job.failed, job.skipped, &errors);
             self.reload_inside(job.side, &job.path, pool.as_deref());
         }
-        for (dir, name, size, to_dir, pool) in finished {
+        for (dir, name, size, to_dir, pool, edited) in finished {
             let text = if dir == Direction::Upload {
                 "Uploaded: {name} ({size})"
             } else {
@@ -1534,7 +1592,20 @@ impl Session {
             };
             let sz = ftpcraft_i18n::fmt_size(size);
             self.log(LogKind::Reply, trf(text, &[("name", &name), ("size", &sz)]));
-            self.reload_where(dir, &to_dir, pool.as_deref());
+            // An edited file is downloaded into a temporary folder, not into a pane.
+            if !(edited && dir == Direction::Download) {
+                self.reload_where(dir, &to_dir, pool.as_deref());
+            }
+        }
+        // Conflicts leave no row behind.
+        let gone: Vec<u64> = edit_msgs
+            .iter()
+            .filter(|(.., m)| matches!(m, transfer::XMsg::Conflict { .. }))
+            .map(|(_, tid, ..)| *tid)
+            .collect();
+        self.transfers.retain(|t| !gone.contains(&t.id));
+        for (edit_id, tid, dir, m) in edit_msgs {
+            self.on_edit_transfer(edit_id, tid, dir, m);
         }
     }
 

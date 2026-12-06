@@ -41,6 +41,8 @@ pub enum Icon {
     WinMinimize,
     WinMaximize,
     WinRestore,
+    /// Pencil: edit a server file.
+    Edit,
 }
 
 /// Paint `icon` centred in `rect`.
@@ -119,6 +121,15 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
                 vec![at(8.0 - 2.5 * d, 3.5), at(8.0 + 2.5 * d, 8.0), at(8.0 - 2.5 * d, 12.5)],
                 st,
             ));
+        }
+        Icon::Edit => {
+            // Pencil from top right to bottom left, with its tip and a line to write on.
+            p.add(Shape::line(
+                vec![at(10.5, 2.5), at(13.5, 5.5), at(5.5, 13.5), at(2.5, 13.5), at(2.5, 10.5), at(10.5, 2.5)],
+                st,
+            ));
+            p.line_segment([at(9.0, 4.0), at(12.0, 7.0)], st);
+            p.line_segment([at(8.5, 14.5), at(14.0, 14.5)], st);
         }
         Icon::ChevronRight => {
             p.add(Shape::line(vec![at(6.0, 4.0), at(10.0, 8.0), at(6.0, 12.0)], st));

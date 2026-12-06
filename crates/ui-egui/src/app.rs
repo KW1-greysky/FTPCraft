@@ -13,6 +13,8 @@ pub enum BottomTab {
     Queue,
     Failed,
     Done,
+    /// Server files open in a local editor.
+    Edits,
     Log,
 }
 
@@ -102,6 +104,22 @@ pub enum Dialog {
     },
     Settings,
     About,
+    /// An edited file changed on the server; nothing was uploaded.
+    EditConflict {
+        id: u64,
+        name: String,
+        server: String,
+        deleted: bool,
+    },
+    /// Stop editing although changes were not uploaded?
+    EditStop {
+        id: u64,
+        name: String,
+    },
+    /// Quit although edited files have changes that are not on the server?
+    QuitUnsaved {
+        count: usize,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -157,6 +175,8 @@ pub static MENUS: &[(&str, &[&str])] = &[
     (
         "File",
         &[
+            "file.edit",
+            "-",
             "file.mkdir",
             "file.rename",
             "file.delete",
@@ -252,6 +272,8 @@ pub struct App {
     pub drag: Option<Drag>,
     pub notice: Option<(String, f64)>,
     pub quit_requested: bool,
+    /// The user agreed to quit although edited files have unsaved changes.
+    pub quit_confirmed: bool,
     /// Draw our own title bar and window controls instead of the system frame.
     pub custom_frame: bool,
     /// Measured width of the quick-connect card, used to centre it.
@@ -295,6 +317,7 @@ impl App {
             drag: None,
             notice: None,
             quit_requested: false,
+            quit_confirmed: false,
             custom_frame: true,
             qc_width: 0.0,
             cursor: [None, None],
@@ -402,7 +425,25 @@ impl App {
     }
 
     fn follow_up(&mut self, id: &str, params: &Json, v: &Json) {
-        let _ = (id, params);
+        let _ = params;
+        if id == "file.edit" {
+            self.tab = BottomTab::Edits;
+            self.queue_open = true;
+        }
+        if id == "edit.stop"
+            && v["status"] == "unsaved"
+            && let Some(eid) = v["id"].as_u64()
+        {
+            let name = self
+                .s
+                .edits
+                .iter()
+                .find(|e| e.id == eid)
+                .map(|e| e.name.clone())
+                .unwrap_or_default();
+            self.dialog = Some(Dialog::EditStop { id: eid, name });
+            return;
+        }
         if let Some(c) = v.get("conflicts").and_then(Json::as_array)
             && !c.is_empty()
         {
@@ -419,6 +460,19 @@ impl App {
             self.tab = BottomTab::Queue;
             self.queue_open = true;
         }
+    }
+
+    /// The window is about to close: ask first if edited files have unsaved changes.
+    /// Returns true if closing may go on.
+    pub fn may_quit(&mut self) -> bool {
+        let count = self.s.unsaved_edits();
+        // The demo has no real files to lose (and screenshots must be able to close).
+        if count == 0 || self.quit_confirmed || self.s.demo {
+            return true;
+        }
+        self.quit_requested = false;
+        self.dialog = Some(Dialog::QuitUnsaved { count });
+        false
     }
 
     /// React to what the engine reported (also from background work): open dialogs,
@@ -473,6 +527,21 @@ impl App {
                             error: None,
                         });
                     }
+                }
+                Event::EditConflict {
+                    id,
+                    name,
+                    server,
+                    deleted,
+                } => {
+                    self.tab = BottomTab::Edits;
+                    self.queue_open = true;
+                    self.dialog = Some(Dialog::EditConflict {
+                        id,
+                        name,
+                        server,
+                        deleted,
+                    });
                 }
                 Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
                 Event::Notice { message } => self.notify(message),
@@ -602,6 +671,15 @@ impl App {
             "file.mkdir" | "pane.refresh" | "pane.up" => pane_ok,
             "transfer.upload" => self.s.is_online() && !self.s.tab.local.selected.is_empty(),
             "transfer.download" => self.s.is_online() && !self.s.tab.remote.selected.is_empty(),
+            // One file on the server (also by F4 while the local pane has the focus).
+            "file.edit" => {
+                let sel = &self.s.tab.remote.selected;
+                self.s.is_online()
+                    && sel.len() == 1
+                    && sel
+                        .iter()
+                        .all(|n| self.s.tab.remote.listing.iter().any(|e| &e.name == n && !e.is_dir()))
+            }
             "queue.pauseAll" => !self.s.queue_paused,
             "queue.resumeAll" => self.s.queue_paused,
             _ if UI_COMMANDS.iter().any(|c| c.id == id) => true,
@@ -625,6 +703,9 @@ impl App {
             Dialog::Permissions { .. } => "permissions",
             Dialog::Settings => "settings",
             Dialog::About => "about",
+            Dialog::EditConflict { .. } => "editConflict",
+            Dialog::EditStop { .. } => "editStop",
+            Dialog::QuitUnsaved { .. } => "quitUnsaved",
         });
         let mut state = self.s.execute_readonly_state();
         if let Some(o) = state.as_object_mut() {
@@ -707,6 +788,7 @@ impl App {
                             failed,
                             skipped: 0,
                         }),
+                        edit: None,
                     }
                 };
                 self.s.transfers.clear();
@@ -730,6 +812,25 @@ impl App {
                 self.tab = BottomTab::Log;
             }
             "log" => self.tab = BottomTab::Log,
+            "edits" | "editconflict" => {
+                self.s.queue_paused = false;
+                self.tab = BottomTab::Edits;
+                if scene == "editconflict" {
+                    let e = self
+                        .s
+                        .edits
+                        .iter()
+                        .find(|e| matches!(e.state, ftpcraft_engine::edit::EditState::Conflict { .. }));
+                    if let Some(e) = e {
+                        self.dialog = Some(Dialog::EditConflict {
+                            id: e.id,
+                            name: e.name.clone(),
+                            server: e.server.clone(),
+                            deleted: false,
+                        });
+                    }
+                }
+            }
             "vault" => {
                 self.dialog = Some(Dialog::VaultSetup { change: false, input: String::new(), repeat: String::new(), error: None })
             }

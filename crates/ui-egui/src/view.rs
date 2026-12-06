@@ -36,6 +36,15 @@ impl App {
         if self.notice.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
+        // Edited files are looked at on every tick: keep ticking while there are any, even when
+        // nothing else happens in the window.
+        if !self.s.edits.is_empty() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        // Closing the window (title bar, Alt+F4, Quit): ask first if edits are not uploaded.
+        if ui.ctx().input(|i| i.viewport().close_requested()) && !self.may_quit() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         if let Some(text) = self.clipboard.take() {
             ui.ctx().copy_text(text);
         }
@@ -220,6 +229,7 @@ impl App {
                 for (m, k, id) in [
                     (Modifiers::NONE, Key::F5, "pane.refresh"),
                     (Modifiers::NONE, Key::F2, "file.rename"),
+                    (Modifiers::NONE, Key::F4, "file.edit"),
                     (Modifiers::NONE, Key::F7, "file.mkdir"),
                     (Modifiers::NONE, Key::Delete, "file.delete"),
                     (Modifiers::SHIFT, Key::Delete, "file.delete"),
@@ -1064,6 +1074,7 @@ impl App {
         let mut open_dir: Option<String> = None;
         let mut transfer: Option<Vec<String>> = None;
         let mut run_cmd: Option<&'static str> = None;
+        let mut edit_file: Option<String> = None;
         let mut click: Option<(usize, Modifiers, bool)> = None;
         let mut go_up = false;
         let parent_row = usize::from(!self.s.pane(side).path.is_root());
@@ -1184,6 +1195,13 @@ impl App {
                             open_dir = Some(n.name.clone());
                             ui.close();
                         }
+                        if side == Side::Remote && !n.is_dir() {
+                            let label = format!("{}    {}", tr("Edit"), shortcut_text("F4"));
+                            if ui.add_enabled(online, egui::Button::new(label)).clicked() {
+                                edit_file = Some(n.name.clone());
+                                ui.close();
+                            }
+                        }
                         for (id, label) in [
                             ("file.rename", tr("Rename…")),
                             ("file.chmod", tr("Change permissions…")),
@@ -1242,6 +1260,9 @@ impl App {
         if let Some(id) = run_cmd {
             self.s.tab.focus = side;
             self.run(id);
+        }
+        if let Some(name) = edit_file {
+            self.exec("file.edit", json!({ "name": name }));
         }
         if go_up {
             self.exec("pane.up", json!({"side": side}));
@@ -1445,6 +1466,7 @@ impl App {
                     .count();
                 let f = tr_.iter().filter(|x| matches!(x.state, TState::Failed(_))).count();
                 let d = tr_.iter().filter(|x| x.state == TState::Done).count();
+                let e = self.s.edits.len();
                 let mut tab = self.tab;
                 widgets::segmented(
                     ui,
@@ -1454,6 +1476,7 @@ impl App {
                         (BottomTab::Queue, &format!("{}  {q}", tr("Queue"))),
                         (BottomTab::Failed, &format!("{}  {f}", tr("Failed"))),
                         (BottomTab::Done, &format!("{}  {d}", tr("Finished"))),
+                        (BottomTab::Edits, &format!("{}  {e}", tr("Editing"))),
                         (BottomTab::Log, tr("Log")),
                     ],
                 );
@@ -1500,18 +1523,135 @@ impl App {
                                 self.exec("log.clear", json!({}));
                             }
                         }
+                        BottomTab::Edits => {}
                     }
                 });
             });
             ui.add_space(4.0);
             let r = ui.available_rect_before_wrap();
             ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, t.border));
-            if self.tab == BottomTab::Log {
-                self.log_view(ui, t);
-            } else {
-                self.transfer_list(ui, t);
+            match self.tab {
+                BottomTab::Log => self.log_view(ui, t),
+                BottomTab::Edits => self.edit_list(ui, t),
+                _ => self.transfer_list(ui, t),
             }
         });
+    }
+
+    /// Server files open in a local editor: state, and what can be done with each.
+    fn edit_list(&mut self, ui: &mut Ui, t: &Tokens) {
+        use ftpcraft_engine::edit::EditState;
+        let items = self.s.edits.clone();
+        if items.is_empty() {
+            let r = ui.available_rect_before_wrap();
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                trf(
+                    "No files open for editing. Select a file on the server and press {key}.",
+                    &[("key", &shortcut_text("F4"))],
+                ),
+                FontId::proportional(12.5),
+                t.text_muted,
+            );
+            return;
+        }
+        let mut action: Option<(&str, serde_json::Value)> = None;
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for x in &items {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+                if resp.hovered() {
+                    ui.painter()
+                        .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
+                }
+                // State as colour, icon and text (never colour alone).
+                let (icon, color, status) = match &x.state {
+                    EditState::Downloading => (Icon::Download, t.accent, tr("downloading…").to_string()),
+                    EditState::Uploading => (Icon::Upload, t.accent, tr("uploading…").to_string()),
+                    EditState::Watching if x.dirty => (Icon::Edit, t.warning, tr("changes not uploaded").to_string()),
+                    EditState::Watching if x.uploads > 0 => (
+                        Icon::Check,
+                        t.success,
+                        trf("watching · uploaded {count}×", &[("count", &x.uploads.to_string())]),
+                    ),
+                    EditState::Watching => (Icon::Edit, t.accent, tr("watching for changes").to_string()),
+                    EditState::Conflict { deleted: true } => {
+                        (Icon::Warning, t.danger, tr("deleted on the server").to_string())
+                    }
+                    EditState::Conflict { .. } => (Icon::Warning, t.danger, tr("changed on the server").to_string()),
+                    EditState::Failed { error } => (Icon::Warning, t.danger, error.clone()),
+                };
+                icons::paint(
+                    ui,
+                    Rect::from_center_size(r.left_center() + vec2(20.0, 0.0), vec2(16.0, 16.0)),
+                    icon,
+                    color,
+                );
+                ui.painter().text(
+                    r.left_top() + vec2(40.0, 5.0),
+                    Align2::LEFT_TOP,
+                    &x.name,
+                    FontId::proportional(13.0),
+                    t.text,
+                );
+                ui.painter().text(
+                    r.left_bottom() + vec2(40.0, -5.0),
+                    Align2::LEFT_BOTTOM,
+                    format!("{} · {}", x.server, x.remote),
+                    FontId::proportional(11.0),
+                    t.text_muted,
+                );
+                let right = r.right() - 8.0;
+                let info_x = right - 420.0;
+                ui.painter().text(
+                    pos2(info_x, r.center().y),
+                    Align2::LEFT_CENTER,
+                    status,
+                    FontId::proportional(11.5),
+                    if matches!(x.state, EditState::Conflict { .. } | EditState::Failed { .. }) {
+                        t.danger
+                    } else {
+                        t.text_muted
+                    },
+                );
+                let btn = |ui: &mut Ui, x_off: f32, icon: Icon, tip: &str| {
+                    let br = Rect::from_center_size(pos2(right - x_off, r.center().y), vec2(28.0, 28.0));
+                    let mut child = ui.new_child(UiBuilder::new().max_rect(br));
+                    icons::button(&mut child, t, icon, tip).clicked()
+                };
+                let id = json!({"id": x.id});
+                if btn(ui, 14.0, Icon::Close, tr("Stop editing")) {
+                    action = Some(("edit.stop", id.clone()));
+                }
+                let conflict = matches!(x.state, EditState::Conflict { .. });
+                let can_upload = x.dirty && matches!(x.state, EditState::Watching | EditState::Failed { .. });
+                if conflict && btn(ui, 46.0, Icon::Warning, tr("Decide…")) {
+                    action = Some(("ui.editConflict", id.clone()));
+                }
+                if can_upload && btn(ui, 46.0, Icon::Upload, tr("Upload now")) {
+                    action = Some(("edit.upload", id.clone()));
+                }
+                if !matches!(x.state, EditState::Downloading) && btn(ui, 78.0, Icon::Edit, tr("Open in editor")) {
+                    action = Some(("edit.open", id.clone()));
+                }
+            }
+        });
+        match action {
+            Some(("ui.editConflict", p)) => {
+                if let Some(e) = self.s.edits.iter().find(|e| Some(e.id) == p["id"].as_u64()) {
+                    self.dialog = Some(crate::app::Dialog::EditConflict {
+                        id: e.id,
+                        name: e.name.clone(),
+                        server: e.server.clone(),
+                        deleted: matches!(e.state, EditState::Conflict { deleted: true }),
+                    });
+                }
+            }
+            Some((cmd, p)) => {
+                self.exec(cmd, p);
+            }
+            None => {}
+        }
     }
 
     fn transfer_list(&mut self, ui: &mut Ui, t: &Tokens) {
@@ -1524,7 +1664,7 @@ impl App {
                 BottomTab::Queue => matches!(x.state, TState::Queued | TState::Running | TState::Paused),
                 BottomTab::Failed => matches!(x.state, TState::Failed(_)),
                 BottomTab::Done => x.state == TState::Done,
-                BottomTab::Log => false,
+                BottomTab::Log | BottomTab::Edits => false,
             })
             .cloned()
             .collect();

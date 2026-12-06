@@ -92,13 +92,13 @@ fn side(s: &Session, p: &Json) -> Result<Side> {
     }
 }
 
-fn req_str<'a>(p: &'a Json, key: &str) -> Result<&'a str> {
+pub(crate) fn req_str<'a>(p: &'a Json, key: &str) -> Result<&'a str> {
     p.get(key)
         .and_then(Json::as_str)
         .ok_or_else(|| crate::EngineError(trf("Missing parameter: {name}", &[("name", key)])))
 }
 
-fn req_u64(p: &Json, key: &str) -> Result<u64> {
+pub(crate) fn req_u64(p: &Json, key: &str) -> Result<u64> {
     p.get(key)
         .and_then(Json::as_u64)
         .ok_or_else(|| crate::EngineError(trf("Missing parameter: {name}", &[("name", key)])))
@@ -783,6 +783,7 @@ fn queue_chmod(s: &mut Session, side: Side, path: VPath, mode: u32, scope: Chmod
             failed: 0,
             skipped: 0,
         }),
+        edit: None,
     });
     Ok(json!({"status": "queued", "id": id}))
 }
@@ -884,6 +885,7 @@ fn push_transfer(
         tab: s.tab.id,
         pool_key: s.tab.pool_key.clone(),
         chmod: None,
+        edit: None,
     });
 }
 
@@ -1146,6 +1148,12 @@ fn toggle_hidden(s: &mut Session, _: &Json) -> Result<Json> {
 }
 
 fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
+    // Check first, so a bad value changes nothing.
+    if let Some(editor) = p.get("editor").and_then(Json::as_str)
+        && (editor.len() > crate::edit::MAX_EDITOR_LEN || editor.chars().any(char::is_control))
+    {
+        return err(tr("The editor setting is too long or contains control characters"));
+    }
     if let Some(n) = p.get("parallel").and_then(Json::as_u64) {
         s.settings.parallel = (n as usize).clamp(1, 8);
     }
@@ -1166,6 +1174,14 @@ fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
         && matches!(store, "keychain" | "vault")
     {
         s.settings.password_store = store.to_string();
+    }
+    // Kept as typed (the settings field saves on every key, so trimming would eat spaces);
+    // surrounding blanks do not matter when it is split into program and arguments.
+    if let Some(editor) = p.get("editor").and_then(Json::as_str) {
+        s.settings.editor = editor.to_string();
+    }
+    if let Some(mb) = p.get("editMaxMb").and_then(Json::as_u64) {
+        s.settings.edit_max_mb = mb.clamp(1, 2_048);
     }
     // GUI preferences: merged key by key.
     if let Some(ui) = p.get("ui").and_then(Json::as_object) {
@@ -1476,6 +1492,52 @@ pub static COMMANDS: &[CommandSpec] = &[
         file_chmod
     ),
     spec!(
+        "file.edit",
+        "Edit file",
+        Some("F4"),
+        "{name?}",
+        true,
+        online,
+        crate::edit::file_edit
+    ),
+    spec!(
+        "edit.open",
+        "Open edited file again",
+        None,
+        "{id}",
+        false,
+        always,
+        crate::edit::edit_open
+    ),
+    spec!(
+        "edit.upload",
+        "Upload edited file now",
+        None,
+        "{id}",
+        false,
+        always,
+        crate::edit::edit_upload
+    ),
+    spec!(
+        "edit.resolve",
+        "Resolve edit conflict",
+        None,
+        "{id, choice: overwrite|reload}",
+        false,
+        always,
+        crate::edit::edit_resolve
+    ),
+    spec!(
+        "edit.stop",
+        "Stop editing",
+        None,
+        "{id, force?}",
+        false,
+        always,
+        crate::edit::edit_stop
+    ),
+    spec!("edit.list", "List edited files", None, "{}", false, always, crate::edit::edit_list),
+    spec!(
         "transfer.upload",
         "Upload selection",
         None,
@@ -1634,7 +1696,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "settings.set",
         "Change settings",
         None,
-        "{parallel?, showHidden?, confirmDelete?, conflictDefault?}",
+        "{parallel?, showHidden?, confirmDelete?, conflictDefault?, passwordStore?, editor?, editMaxMb?}",
         false,
         always,
         settings_set

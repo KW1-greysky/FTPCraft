@@ -413,6 +413,7 @@ pub fn scene(s: &mut Session, name: &str) {
             tab: s.tab.id,
             pool_key: None,
             chmod: None,
+            edit: None,
         });
     };
     add(s, "images", 0.42, TState::Running);
@@ -421,4 +422,7 @@ pub fn scene(s: &mut Session, name: &str) {
     add(s, "kontakt.html", 1.0, TState::Done);
     add(s, "index.html", 0.0, TState::Failed(tr("550 Permission denied").into()));
     s.queue_paused = name != "live";
+    if matches!(name, "edits" | "editconflict") {
+        crate::edit::demo_edits(s);
+    }
 }
