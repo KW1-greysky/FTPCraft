@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.2.0 (2026-12-06)
 
 - **Server-Dateien bearbeiten:** Rechtsklick → „Bearbeiten“ oder F4 auf einer Datei im Server-Fenster.
   - Die Datei wird in einen privaten temporären Ordner geladen und im Standardprogramm geöffnet. In den Einstellungen lässt sich ein fester Editor eintragen, z. B. `code`.
@@ -10,6 +10,12 @@
   - Beenden einer Bearbeitung oder der App mit nicht hochgeladenen Änderungen fragt vorher nach.
   - Grenze: 50 MB pro Datei, einstellbar.
   - Befehle `file.edit`, `edit.list`, `edit.open`, `edit.upload`, `edit.resolve`, `edit.stop` (CLI, Control-Port). Bewusst kein MCP-Werkzeug.
+  - Unter WSL öffnet FTPCraft die Datei über Windows, wenn Linux kein Programm dafür hat (auch mit `appendWindowsPath = false`). Ein eingetragener Windows-Editor (`…\notepad++.exe`) funktioniert dort ebenfalls.
+
+### Bekannte Einschränkungen
+
+- Wie in 0.1.0: kein macOS; FTPS, SSH-Agent und rekursive Rechte per FTP sind nicht gegen echte Server getestet.
+- Bearbeiten: getestet unter WSL mit Windows-Standardprogramm. Die native Windows-Version und der Konfliktfall gegen einen echten Server sind nur automatisch getestet.
 
 ## 0.1.0 (2026-12-06)
 
