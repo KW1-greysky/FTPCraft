@@ -2,6 +2,7 @@
 
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use ftpcraft_engine::Side;
 use ftpcraft_i18n::Lang;
 use serde_json::json;
@@ -70,6 +71,64 @@ fn every_widget_has_an_accessible_name() {
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         assert!(h.try_run().is_ok(), "{scene}: the UI should settle");
     }
+}
+
+/// A pointer click at `pos` (real events, so egui decides which widget gets it).
+fn click_at(h: &mut Harness<'static, App>, pos: egui::Pos2, button: egui::PointerButton) {
+    h.event(egui::Event::PointerMoved(pos));
+    steps(h, 1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        steps(h, 1);
+    }
+    steps(h, 2);
+}
+
+/// Issue #2: right click on empty space in a file list opens the folder menu; right click on
+/// a file keeps the file menu; a left click on empty space clears the selection.
+#[test]
+fn right_click_on_empty_space_opens_the_folder_menu() {
+    let mut h = harness();
+    steps(&mut h, 3);
+    let row = h.get_by_label("robots.txt").rect();
+    let list_bottom = row.bottom() + 150.0; // well below the last local file
+    let empty = egui::pos2(row.center().x, list_bottom);
+
+    click_at(&mut h, empty, egui::PointerButton::Secondary);
+    assert!(h.query_by_label_contains("Copy folder path").is_some(), "folder menu");
+    assert!(h.query_by_label_contains("Rename…").is_none(), "not the file menu");
+    h.key_press(Key::Escape);
+    steps(&mut h, 2);
+
+    click_at(&mut h, row.center(), egui::PointerButton::Secondary);
+    assert!(h.query_by_label_contains("Rename…").is_some(), "a file keeps its own menu");
+    assert!(h.query_by_label_contains("Copy folder path").is_none());
+    // As in any desktop app, a click outside closes an open menu (and does nothing else).
+    click_at(&mut h, empty, egui::PointerButton::Primary);
+    assert!(h.query_by_label_contains("Rename…").is_none(), "menu closed");
+
+    select(&mut h, Side::Local, &["robots.txt"]);
+    steps(&mut h, 1);
+    click_at(&mut h, empty, egui::PointerButton::Primary);
+    assert!(selected(&h, Side::Local).is_empty(), "a click on empty space clears the selection");
+}
+
+/// Issue #3: a server file's menu offers "Open".
+#[test]
+fn server_files_can_be_opened_from_the_menu() {
+    let mut h = harness();
+    steps(&mut h, 3);
+    let row = h.get_all_by_label("index.html").map(|n| n.rect()).fold(None, |a: Option<egui::Rect>, r| {
+        Some(a.map_or(r, |a| if r.left() > a.left() { r } else { a }))
+    });
+    let Some(row) = row else { return };
+    click_at(&mut h, row.center(), egui::PointerButton::Secondary);
+    assert!(h.query_by_label_contains("Open / edit").is_some());
 }
 
 #[test]

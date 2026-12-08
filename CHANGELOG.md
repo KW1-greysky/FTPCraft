@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Verbindungsanzeige (#1):** Trennt der Server eine untätige Verbindung (Zeitüberschreitung), zeigt FTPCraft das jetzt an, statt grün zu bleiben. Dafür wird eine untätige Verbindung alle 30 Sekunden geprüft (FTP `NOOP`, bei SFTP eine kleine Abfrage); das hält sie zugleich offen. Bei SFTP wurde das eingestellte SSH-Keep-alive bisher zwischen den Aktionen gar nicht gesendet.
+  - Auch die Übertragungsverbindungen werden vor dem nächsten Auftrag geprüft und bei Bedarf neu aufgebaut, statt die Übertragung erst fehlschlagen zu lassen.
+- **Kontextmenü auf leerer Fläche (#2):** Rechtsklick unter die Dateien: Neuer Ordner, Aktualisieren, Alle auswählen, Ordnerpfad kopieren, versteckte Dateien, Ordner vergleichen, Synchronisieren. Ein Linksklick auf die leere Fläche hebt die Auswahl auf.
+- **„Öffnen“ im Kontextmenü (#3):** Bei Server-Dateien heißt der Eintrag jetzt „Öffnen / Bearbeiten“ (F4).
+
 ## 0.3.0 (2026-12-06)
 
 - **Ordner vergleichen** (Menü Ansicht oder Strg+Umschalt+C): Beide Fenster zeigen an jedem Eintrag, wie er zur anderen Seite steht: nur lokal / nur auf Server, neuer, älter, andere Größe, Ordner/Datei. Gleiche Einträge werden abgeblendet. Farbe und Text, nie nur Farbe.

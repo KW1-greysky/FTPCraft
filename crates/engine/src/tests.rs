@@ -1197,6 +1197,50 @@ mod sftp {
         }
     }
 
+    /// Issue #1: the server goes away while the tab is idle; the tab must not stay "connected".
+    #[test]
+    fn a_connection_the_server_closed_does_not_stay_green() {
+        let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
+            return;
+        };
+        let Some(srv) = testing::start(remote.path()) else {
+            return;
+        };
+        let mut s = real_local(local.path());
+        s.keepalive = Duration::from_millis(200);
+        let _ = s
+            .known_hosts
+            .trust("127.0.0.1", srv.port, &srv.key_type, &srv.fingerprint);
+        let _ = s.execute(
+            "site.quickConnect",
+            &quick(srv.port, json!({"password": testing::PASSWORD})),
+        );
+        wait(&mut s);
+        assert!(s.is_online());
+
+        // Idle and alive: still connected after several checks.
+        for _ in 0..10 {
+            s.tick(0.05);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        assert!(s.is_online(), "keepalive must not disturb a live connection");
+
+        drop(srv); // the server closes every connection
+        for _ in 0..200 {
+            s.tick(0.05);
+            if !s.is_online() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(!s.is_online(), "the tab notices that the server is gone");
+        assert!(
+            s.take_events().iter().any(|e| matches!(e, Event::Error { .. })),
+            "and the user is told"
+        );
+        assert!(s.log.iter().any(|l| l.kind == LogKind::Error && l.source == "127.0.0.1"));
+    }
+
     /// Compare, look at the plan, run it; returns the plan's id.
     fn plan_sync(s: &mut Session, params: Json) -> Option<crate::sync::SyncPlan> {
         let r = s.execute("sync.plan", &params);

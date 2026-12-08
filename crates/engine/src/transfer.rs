@@ -285,6 +285,7 @@ fn run_sync(remote: &mut dyn Vfs, job: &Job, sj: &crate::sync::SyncJob, out: &Se
 
 fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
     let mut conn: Option<Box<dyn Vfs>> = None;
+    let mut last_used = Instant::now();
     loop {
         let job = {
             let Ok(rx) = jobs.lock() else { return };
@@ -293,6 +294,15 @@ fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
                 Err(_) => return, // pool dropped: disconnect
             }
         };
+        // An idle connection may have been closed by the server in the meantime: check it
+        // and open a fresh one instead of letting the job fail.
+        if last_used.elapsed() >= crate::remote::KEEPALIVE
+            && let Some(fs) = conn.as_mut()
+            && fs.keepalive().is_err()
+        {
+            conn = None;
+        }
+        last_used = Instant::now();
         if job.ctl.load(Ordering::Relaxed) == CANCEL {
             let _ = out.send(XMsg::Stopped { id: job.id, done: 0 });
             continue;

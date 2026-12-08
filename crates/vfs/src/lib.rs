@@ -129,4 +129,10 @@ pub trait Vfs: Send {
     fn as_memory_mut(&mut self) -> Option<&mut MemoryFs> {
         None
     }
+
+    /// A small round trip to the server while idle: keeps the session from timing out and
+    /// fails when the connection is gone. Nothing to do for local and demo file systems.
+    fn keepalive(&mut self) -> Result<()> {
+        Ok(())
+    }
 }

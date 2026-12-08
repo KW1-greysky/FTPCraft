@@ -251,7 +251,7 @@ fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<
         known_fingerprint: s.known_hosts.fingerprint(&site.host, site.port).map(String::from),
         accept_fingerprint: accept,
     };
-    let worker = Worker::spawn(spec.clone()).map_err(|e| EngineError(e.to_string()))?;
+    let worker = Worker::spawn(spec.clone(), s.keepalive).map_err(|e| EngineError(e.to_string()))?;
     s.tab.worker = Some(worker);
     s.tab.connect_ctx = Some(ConnectCtx {
         site: site.clone(),

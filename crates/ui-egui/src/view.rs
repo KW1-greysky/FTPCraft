@@ -1105,6 +1105,10 @@ impl App {
         if let Some(off) = forced {
             area = area.vertical_scroll_offset(off);
         }
+        // Empty space of the list (issue #2): registered before the rows, so a row always
+        // gets its own clicks; whatever no row covers lands here.
+        let list_rect = Rect::from_min_size(ui.cursor().min, vec2(inner.width(), list_h));
+        let background = ui.interact(list_rect, Id::unique(("list-bg", side as u8)), Sense::click());
         let scroll_out = area
             .id_salt(("rows", side as u8, self.s.active_tab))
             .max_height(list_h)
@@ -1207,7 +1211,8 @@ impl App {
                             ui.close();
                         }
                         if side == Side::Remote && !n.is_dir() {
-                            let label = format!("{}    {}", tr("Edit"), shortcut_text("F4"));
+                            // Issue #3: "Open" is what people look for; it is the edit function.
+                            let label = format!("{}    {}", tr("Open / edit"), shortcut_text("F4"));
                             if ui.add_enabled(online, egui::Button::new(label)).clicked() {
                                 edit_file = Some(n.name.clone());
                                 ui.close();
@@ -1252,6 +1257,7 @@ impl App {
         if let Some((idx, m, right)) = click {
             self.click_row(side, &entries, idx, m, right);
         }
+        self.list_background(&background, side, &entries);
         // Drop from the other pane
         if let Some(d) = &self.drag
             && d.from != side
@@ -1330,6 +1336,71 @@ impl App {
                 FontId::proportional(11.5),
                 t.text_muted,
             );
+        }
+    }
+
+    /// Empty space in a file list: a click clears the selection, a right click opens the
+    /// folder menu (new folder, refresh, select all, copy path, view switches, sync).
+    fn list_background(&mut self, bg: &egui::Response, side: Side, entries: &[Entry]) {
+        if bg.clicked() {
+            self.s.tab.focus = side;
+            self.exec("pane.select", json!({"side": side, "names": []}));
+        }
+        let online = self.s.is_online();
+        let usable = side == Side::Local || online;
+        let mut action: Option<&'static str> = None;
+        bg.context_menu(|ui| {
+            ui.set_min_width(220.0);
+            if !usable {
+                ui.label(widgets::muted(&Tokens::for_theme(ui.ctx().theme()), tr("Not connected")));
+                return;
+            }
+            let item = |ui: &mut Ui, id: &'static str, label: &str| {
+                let text = match command_meta(id).and_then(|(_, k)| k) {
+                    Some(k) => format!("{label}    {}", shortcut_text(k)),
+                    None => label.to_string(),
+                };
+                ui.button(text).clicked().then_some(id)
+            };
+            let mut chosen = item(ui, "file.mkdir", tr("New folder…"));
+            chosen = chosen.or(item(ui, "pane.refresh", tr("Refresh")));
+            if !entries.is_empty() {
+                chosen = chosen.or(item(ui, "ui.selectAll", tr("Select all")));
+            }
+            chosen = chosen.or(item(ui, "ui.copyFolderPath", tr("Copy folder path")));
+            ui.separator();
+            let mut hidden = self.s.settings.show_hidden;
+            if ui.checkbox(&mut hidden, tr("Show hidden files")).clicked() {
+                chosen = chosen.or(Some("view.toggleHidden"));
+            }
+            if online {
+                let mut cmp = self.s.compare;
+                if ui.checkbox(&mut cmp, tr("Compare folders")).clicked() {
+                    chosen = chosen.or(Some("compare.toggle"));
+                }
+                if !self.s.demo {
+                    ui.separator();
+                    chosen = chosen.or(item(ui, "sync.setup", tr("Synchronize…")));
+                }
+            }
+            if chosen.is_some() {
+                action = chosen;
+                ui.close();
+            }
+        });
+        let Some(id) = action else { return };
+        self.s.tab.focus = side;
+        match id {
+            "ui.selectAll" => {
+                let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+                self.exec("pane.select", json!({"side": side, "names": names}));
+            }
+            "ui.copyFolderPath" => {
+                let text = self.s.pane(side).path.to_string();
+                self.clipboard = Some(text.clone());
+                self.notify(trf("Copied: {path}", &[("path", &text)]));
+            }
+            other => self.run(other),
         }
     }
 
