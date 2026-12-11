@@ -189,7 +189,7 @@ impl App {
 
     fn shortcuts(&mut self, ui: &mut Ui) {
         let cmd = Modifiers::COMMAND;
-        let table: [(Modifiers, Key, &str); 11] = [
+        let mut table: [(Modifiers, Key, &str); 11] = [
             (cmd | Modifiers::SHIFT, Key::C, "compare.toggle"),
             (cmd, Key::K, "app.palette"),
             (cmd, Key::Comma, "app.settings"),
@@ -202,6 +202,9 @@ impl App {
             (cmd | Modifiers::SHIFT, Key::N, "file.mkdir"),
             (cmd, Key::Q, "app.quit"),
         ];
+        // egui matches Shift loosely: Ctrl+N also matches Ctrl+Shift+N. Shift variants must be
+        // tried first, or Ctrl+Shift+N opened "New server" instead of "New folder" (issue #4).
+        table.sort_by_key(|(m, ..)| !m.shift);
         let mut fire = Vec::new();
         ui.input_mut(|i| {
             for (m, k, id) in table {

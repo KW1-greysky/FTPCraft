@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Tastenkürzel (#4):** Strg+Umschalt+N öffnete „Neuer Server“ statt „Neuer Ordner“. egui erkennt Strg+N auch, wenn Umschalt gedrückt ist; Kürzel mit Umschalt werden jetzt immer zuerst geprüft.
+
 ## 0.3.1 (2026-12-11)
 
 - **Verbindungsanzeige (#1):** Trennt der Server eine untätige Verbindung (Zeitüberschreitung), zeigt FTPCraft das jetzt an, statt grün zu bleiben. Dafür wird eine untätige Verbindung alle 30 Sekunden geprüft (FTP `NOOP`, bei SFTP eine kleine Abfrage); das hält sie zugleich offen. Bei SFTP wurde das eingestellte SSH-Keep-alive bisher zwischen den Aktionen gar nicht gesendet.
