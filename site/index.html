@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>FTPCraft – fast, native SFTP and FTP/FTPS client</title>
+  <meta name="description" content="FTPCraft is a fast, native SFTP and FTP/FTPS client written in Rust for Linux and Windows: two panes, tabs, folder sync with preview, editing server files in your own editor, and a CLI and MCP server for scripts and AI agents. Open source.">
+  <link rel="canonical" href="https://ftpcraft.maximilian-franz.de/">
+  <link rel="alternate" hreflang="en" href="https://ftpcraft.maximilian-franz.de/">
+  <link rel="alternate" hreflang="de" href="https://ftpcraft.maximilian-franz.de/de/">
+  <link rel="alternate" hreflang="x-default" href="https://ftpcraft.maximilian-franz.de/">
+  <link rel="icon" type="image/png" href="/img/icon.png">
+  <link rel="apple-touch-icon" href="/img/icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <meta name="theme-color" content="#eef0f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#131519" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FTPCraft">
+  <meta property="og:title" content="FTPCraft – fast, native SFTP and FTP/FTPS client">
+  <meta property="og:description" content="Native file transfer client in Rust for Linux and Windows, with folder sync, editing of server files and a CLI/MCP for automation. Open source.">
+  <meta property="og:url" content="https://ftpcraft.maximilian-franz.de/">
+  <meta property="og:image" content="https://ftpcraft.maximilian-franz.de/img/main-en-dark.png">
+  <meta property="og:image:alt" content="FTPCraft with a local and a server pane side by side and a transfer queue">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="de_DE">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/img/icon.png" alt="" width="32" height="32">FTPCraft</a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/KW1-greysky/FTPCraft">GitHub</a>
+      <a href="/de/" hreflang="de" lang="de">Deutsch</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap hero">
+    <h1>Fast, native SFTP and FTP/FTPS client</h1>
+    <p class="lead">A familiar two-pane file manager for your servers, written in Rust. Sync folders with a preview,
+      edit server files in your own editor, and automate everything from scripts or AI agents.</p>
+    <div class="actions">
+      <a class="button primary" href="https://github.com/KW1-greysky/FTPCraft/releases/latest/download/ftpcraft-windows-x86_64.zip">Download for Windows</a>
+      <a class="button" href="https://github.com/KW1-greysky/FTPCraft/releases/latest">Download for Linux</a>
+    </div>
+    <p class="small">Free and open source (MIT or Apache-2.0) · Linux and Windows · English and German</p>
+    <picture class="shot">
+      <source media="(prefers-color-scheme: dark)" srcset="/img/main-en-dark.png">
+      <img src="/img/main-en-light.png" width="1440" height="900"
+           alt="FTPCraft: the local folder on the left, the server folder on the right, the server list in a sidebar and the transfer queue at the bottom">
+    </picture>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>Everything you need, nothing in the way</h2>
+      <p class="intro">FTPCraft is a native app: it starts instantly, stays responsive with folders of 100,000 files
+        and never blocks while the network is slow.</p>
+      <div class="grid">
+        <div class="card"><h3>SFTP, FTP and FTPS</h3><p>Password, key file with or without passphrase, SSH agent. FTPS explicit and implicit.</p></div>
+        <div class="card"><h3>Secure by default</h3><p>Host keys and certificates are confirmed once and pinned; a changed key is always refused. Passwords live in your system keychain or an encrypted vault, never in plain text.</p></div>
+        <div class="card"><h3>Transfers that keep going</h3><p>Files and whole folders, several at once. Pause, resume from where it stopped, retry. Drag &amp; drop, also from your file manager.</p></div>
+        <div class="card"><h3>Tabs</h3><p>Several servers at once, each tab with its own panes. One shared queue; transfers continue when you close their tab.</p></div>
+        <div class="card"><h3>Permissions</h3><p>Set modes by checkbox or number, also recursively for files only or folders only.</p></div>
+        <div class="card"><h3>Keyboard first</h3><p>Arrows, type-ahead, F-keys and a command palette (Ctrl+K) for every action. Dark and light mode.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt">
+    <div class="wrap">
+      <div class="feature">
+        <div class="text">
+          <h3>Edit server files in your own editor</h3>
+          <p>Press F4 on a file on the server: it opens in your default program or the editor you choose.
+            Save, and FTPCraft uploads it a second later.</p>
+          <p>If someone else changed the file on the server in the meantime, nothing is overwritten: you decide
+            whether to overwrite or load their version, and your copy is kept.</p>
+        </div>
+        <picture class="shot">
+          <source media="(prefers-color-scheme: dark)" srcset="/img/edits-en-dark.png">
+          <img src="/img/edits-en-light.png" width="1440" height="900" loading="lazy"
+               alt="The Editing tab lists open server files with their state: watching, uploading, changed on the server">
+        </picture>
+      </div>
+
+      <div class="feature flip">
+        <div class="text">
+          <h3>Compare folders at a glance</h3>
+          <p>Press Ctrl+Shift+C: both panes show what exists on one side only, what is newer, older or a different
+            size. Equal files fade out, or hide them completely.</p>
+          <p>Every marker has a label, not only a colour.</p>
+        </div>
+        <picture class="shot">
+          <source media="(prefers-color-scheme: dark)" srcset="/img/compare-en-dark.png">
+          <img src="/img/compare-en-light.png" width="1440" height="900" loading="lazy"
+               alt="Compared folders: tags such as newer, older, only local and only on server next to the file names">
+        </picture>
+      </div>
+
+      <div class="feature">
+        <div class="text">
+          <h3>Sync with a preview</h3>
+          <p>Publish a local folder to the server, or back it up from the server, including all subfolders.
+            First you see every action with a checkbox; nothing happens before you click Run.</p>
+          <p>Newer files on the target are not ticked. Deleting extra files only if you ask for it, with a
+            second confirmation.</p>
+        </div>
+        <picture class="shot">
+          <source media="(prefers-color-scheme: dark)" srcset="/img/syncpreview-en-dark.png">
+          <img src="/img/syncpreview-en-light.png" width="1440" height="900" loading="lazy"
+               alt="Sync preview: a list of files to upload or delete, each with a checkbox and a reason">
+        </picture>
+      </div>
+    </div>
+  </section>
+
+  <section id="automation">
+    <div class="wrap">
+      <h2>Scriptable, and ready for AI agents</h2>
+      <p class="intro">Everything the window can do is also a command. Use the CLI in scripts, let an AI agent work
+        through the built-in MCP server, or remote-control the running app.</p>
+      <div class="grid">
+        <div class="card"><h3>CLI</h3><p><code>ftpcraft-cli</code> runs any command and prints JSON, for scripts and CI.</p></div>
+        <div class="card"><h3>MCP server with limits</h3><p><code>ftpcraft-cli mcp</code> lets agents list, transfer and preview syncs, only inside the folders and servers you allow. Agents never see passwords.</p></div>
+        <div class="card"><h3>Remote control</h3><p><code>ftpcraft --control PORT</code> drives the open window over a local, token-protected port.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download" class="alt">
+    <div class="wrap">
+      <h2>Download</h2>
+      <p class="intro">Get the latest version from GitHub. FTPCraft is free and open source.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Windows</h3>
+          <p>Download <a href="https://github.com/KW1-greysky/FTPCraft/releases/latest/download/ftpcraft-windows-x86_64.zip">ftpcraft-windows-x86_64.zip</a>,
+            unzip it and start <code>ftpcraft.exe</code>. Windows may say "Windows protected your PC" on first start,
+            because the program is not signed yet: click "More info" → "Run anyway".</p>
+        </div>
+        <div class="card">
+          <h3>Linux</h3>
+          <p>Download <code>ftpcraft-&lt;version&gt;-linux-x86_64.tar.gz</code> from the
+            <a href="https://github.com/KW1-greysky/FTPCraft/releases/latest">latest release</a>, unpack it and run
+            <code>./install.sh</code> (installs to <code>~/.local/bin</code>, no root needed).</p>
+        </div>
+        <div class="card">
+          <h3>From source</h3>
+          <p>With Rust installed: <code>cargo run --release -p ftpcraft</code>. See the
+            <a href="https://github.com/KW1-greysky/FTPCraft#readme">README</a> for the Linux packages you need.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>FTPCraft · MIT or Apache-2.0 · made with Rust and egui</p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/KW1-greysky/FTPCraft">GitHub</a>
+      <a href="https://github.com/KW1-greysky/FTPCraft/releases">Releases</a>
+      <a href="https://github.com/KW1-greysky/FTPCraft/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/KW1-greysky/FTPCraft/issues">Report a problem</a>
+      <a href="/de/" hreflang="de" lang="de">Deutsch</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
