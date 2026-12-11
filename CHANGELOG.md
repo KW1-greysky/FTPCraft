@@ -1,12 +1,13 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.3.1 (2026-12-11)
 
 - **Verbindungsanzeige (#1):** Trennt der Server eine untätige Verbindung (Zeitüberschreitung), zeigt FTPCraft das jetzt an, statt grün zu bleiben. Dafür wird eine untätige Verbindung alle 30 Sekunden geprüft (FTP `NOOP`, bei SFTP eine kleine Abfrage); das hält sie zugleich offen. Bei SFTP wurde das eingestellte SSH-Keep-alive bisher zwischen den Aktionen gar nicht gesendet.
   - Auch die Übertragungsverbindungen werden vor dem nächsten Auftrag geprüft und bei Bedarf neu aufgebaut, statt die Übertragung erst fehlschlagen zu lassen.
 - **Kontextmenü auf leerer Fläche (#2):** Rechtsklick unter die Dateien: Neuer Ordner, Aktualisieren, Alle auswählen, Ordnerpfad kopieren, versteckte Dateien, Ordner vergleichen, Synchronisieren. Ein Linksklick auf die leere Fläche hebt die Auswahl auf.
 - **„Öffnen“ im Kontextmenü (#3):** Bei Server-Dateien heißt der Eintrag jetzt „Öffnen / Bearbeiten“ (F4).
 - **Sicherheit:** `serde_json` auf 1.0.157 aktualisiert (RUSTSEC-2026-0650: Stapelüberlauf durch präparierte JSON-Eingabe; außerdem -0649, -0659). Betrifft die Stellen, an denen FTPCraft JSON von außen liest: MCP und den Control-Port.
+- **Sicherheit:** `p521` auf 0.14.1 aktualisiert (RUSTSEC-2026-0662: mögliches Durchsickern privater Schlüssel beim Signieren mit ECDSA P-521; betrifft SFTP mit solchen Schlüsseln). Zurückgezogene Versionen von `ecdsa` und `serde` ersetzt.
 
 ## 0.3.0 (2026-12-06)
 
