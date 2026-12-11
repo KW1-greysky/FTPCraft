@@ -11,7 +11,7 @@ out="dist/${name}"
 rm -rf "$out" && mkdir -p "$out"
 cp target/release/ftpcraft target/release/ftpcraft-cli "$out/"
 target/release/ftpcraft --write-icon "$out/ftpcraft.png"
-cp packaging/linux/ftpcraft.desktop LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md "$out/"
+cp packaging/linux/ftpcraft.desktop LICENSE-MIT LICENSE-APACHE README.md README.de.md CHANGELOG.md "$out/"
 cat > "$out/install.sh" <<'INSTALL'
 #!/usr/bin/env bash
 # Install for the current user (no root needed).

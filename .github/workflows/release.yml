@@ -35,7 +35,7 @@ jobs:
           mkdir -p dist/ftpcraft-${{ matrix.name }}
           cp target/release/ftpcraft* dist/ftpcraft-${{ matrix.name }}/ 2>/dev/null || true
           rm -f dist/ftpcraft-${{ matrix.name }}/*.d dist/ftpcraft-${{ matrix.name }}/*.pdb
-          cp LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md dist/ftpcraft-${{ matrix.name }}/
+          cp LICENSE-MIT LICENSE-APACHE README.md README.de.md CHANGELOG.md dist/ftpcraft-${{ matrix.name }}/
           cd dist && 7z a ftpcraft-${{ matrix.name }}.zip ftpcraft-${{ matrix.name }} || zip -r ftpcraft-${{ matrix.name }}.zip ftpcraft-${{ matrix.name }}
       - uses: softprops/action-gh-release@v2
         with:
