@@ -677,6 +677,13 @@ pub static TABLE: &[(&str, &str)] = &[
         "nur Größe verglichen (Serverzeiten ohne Zeitzone)",
     ),
     ("{count} differ", "{count} unterschiedlich"),
+    // ---- GitHub issues #1–#3 ----
+    ("Copy folder path", "Ordnerpfad kopieren"),
+    ("Open / edit", "Öffnen / Bearbeiten"),
+    (
+        "The server closed the connection ({detail}). Reconnect with Ctrl+R.",
+        "Der Server hat die Verbindung getrennt ({detail}). Neu verbinden mit Strg+R.",
+    ),
     // ---- synchronising (M9) ----
     ("AI agents (MCP)", "KI-Agenten (MCP)"),
     (

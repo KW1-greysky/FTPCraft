@@ -2,7 +2,7 @@
 //! worker; the session sends operations and polls results in [`crate::Session::tick`],
 //! so neither the GUI nor the command calls ever wait for the network.
 
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 
 use ftpcraft_core::{EntryKind, VPath};
 use ftpcraft_protocol::{ConnectError, ConnectSpec};
@@ -84,7 +84,12 @@ pub enum Msg {
     },
     /// The worker stopped (connection lost or thread ended).
     Closed,
+    /// The server no longer answers (idle timeout, network gone); the worker has stopped.
+    Lost(String),
 }
+
+/// How long the browsing connection may sit idle before we check it (and keep it alive).
+pub const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub struct Worker {
     jobs: Sender<(u64, Op)>,
@@ -264,7 +269,10 @@ fn finish(t: Tally) -> Result<OpOut, VfsError> {
 }
 
 impl Worker {
-    pub fn spawn(spec: ConnectSpec) -> std::io::Result<Self> {
+    /// Connect in the background. While idle, the connection is checked every `keepalive`
+    /// (that also keeps servers from closing it); when it is gone the worker reports
+    /// [`Msg::Lost`] and stops, so the tab no longer shows itself as connected.
+    pub fn spawn(spec: ConnectSpec, keepalive: std::time::Duration) -> std::io::Result<Self> {
         let (jobs_tx, jobs_rx) = channel::<(u64, Op)>();
         let (msg_tx, msg_rx) = channel::<Msg>();
         std::thread::Builder::new()
@@ -286,11 +294,29 @@ impl Worker {
                 if msg_tx.send(msg).is_err() {
                     return;
                 }
-                // Ends when the session drops its sender (disconnect).
-                while let Ok((id, op)) = jobs_rx.recv() {
-                    let result = run_op(fs.as_mut(), op);
-                    if msg_tx.send(Msg::Done { id, result }).is_err() {
-                        return;
+                // Ends when the session drops its sender (disconnect) or the server is gone.
+                loop {
+                    match jobs_rx.recv_timeout(keepalive) {
+                        Ok((id, op)) => {
+                            let result = run_op(fs.as_mut(), op);
+                            // A broken connection shows up as an I/O error: look whether
+                            // the server still answers at all.
+                            let check = matches!(result, Err(VfsError::Io(_)));
+                            if msg_tx.send(Msg::Done { id, result }).is_err() {
+                                return;
+                            }
+                            if check && let Err(e) = fs.keepalive() {
+                                let _ = msg_tx.send(Msg::Lost(e.to_string()));
+                                return;
+                            }
+                        }
+                        Err(RecvTimeoutError::Timeout) => {
+                            if let Err(e) = fs.keepalive() {
+                                let _ = msg_tx.send(Msg::Lost(e.to_string()));
+                                return;
+                            }
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
                 let _ = msg_tx.send(Msg::Closed);

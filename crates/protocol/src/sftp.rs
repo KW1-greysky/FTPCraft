@@ -454,6 +454,13 @@ impl Vfs for SftpFs {
         Ok(entry(path.name().unwrap_or("/").to_string(), &attrs, false))
     }
 
+    /// A real SFTP round trip. (The runtime only runs inside `block_on`, so the SSH
+    /// keepalive configured at connect is not sent between operations on its own.)
+    fn keepalive(&mut self) -> ftpcraft_vfs::Result<()> {
+        let sftp = &self.sftp;
+        self.run("keepalive", async { sftp.canonicalize(".").await }).map(|_| ())
+    }
+
     fn upload(
         &mut self,
         to: &VPath,

@@ -431,6 +431,10 @@ impl Vfs for FtpFs {
             .map_err(|e| map_ftp(e, &p))
     }
 
+    fn keepalive(&mut self) -> ftpcraft_vfs::Result<()> {
+        self.ftp.noop().map_err(|e| map_ftp(e, "NOOP"))
+    }
+
     fn stat(&mut self, path: &VPath) -> ftpcraft_vfs::Result<Entry> {
         let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
             return Ok(Entry {

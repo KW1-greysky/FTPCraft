@@ -453,6 +453,8 @@ pub struct Session {
     pub launch_editor: bool,
     /// Last time ([`Session::now`]) the edited files were looked at.
     pub(crate) edit_polled: f64,
+    /// Idle time after which server connections are checked (and kept alive).
+    pub keepalive: std::time::Duration,
     /// Mark how the two folders differ (see [`compare`]).
     pub compare: bool,
     /// While comparing, list only entries that differ.
@@ -647,6 +649,7 @@ impl Session {
             edit_root: None,
             launch_editor: false,
             edit_polled: 0.0,
+            keepalive: remote::KEEPALIVE,
             compare: false,
             compare_only_diff: false,
             sync_plans: Vec::new(),
@@ -1171,15 +1174,22 @@ impl Session {
                 } => self.on_connected(home, key_type, fingerprint),
                 Msg::Failed(e) => self.on_connect_failed(e),
                 Msg::Done { id, result } => self.on_done(id, result),
-                Msg::Closed => {
+                Msg::Closed | Msg::Lost(_) => {
                     if self.tab.worker.is_some() {
                         let was_online = self.is_online();
-                        self.drop_connection();
+                        // Log first, while the line can still name the server.
                         if was_online {
-                            let msg = tr("The connection was closed").to_string();
+                            let msg = match &m {
+                                Msg::Lost(detail) => trf(
+                                    "The server closed the connection ({detail}). Reconnect with Ctrl+R.",
+                                    &[("detail", detail)],
+                                ),
+                                _ => tr("The connection was closed").to_string(),
+                            };
                             self.log(LogKind::Error, msg.clone());
                             self.events.push(Event::Error { message: msg });
                         }
+                        self.drop_connection();
                     }
                     return;
                 }
