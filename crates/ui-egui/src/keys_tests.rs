@@ -73,6 +73,42 @@ fn every_widget_has_an_accessible_name() {
     }
 }
 
+/// Issue #4: Ctrl+Shift+N is "New folder", Ctrl+N "New server"; Ctrl+Shift+C compares
+/// (and does not copy a path).
+#[test]
+fn shift_shortcuts_are_not_taken_by_their_plain_variant() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
+    steps(&mut h, 2);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::NewFolder { .. })),
+        "{:?}",
+        h.state().dialog
+    );
+    h.state_mut().dialog = None;
+    steps(&mut h, 1);
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    steps(&mut h, 2);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::SiteEditor(_))),
+        "{:?}",
+        h.state().dialog
+    );
+    h.state_mut().dialog = None;
+    steps(&mut h, 1);
+
+    select(&mut h, Side::Local, &["robots.txt"]);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::C);
+    steps(&mut h, 2);
+    assert!(h.state().s.compare, "Ctrl+Shift+C switches comparing on");
+    assert!(
+        !h.state().notice.as_ref().is_some_and(|(n, _)| n.starts_with("Copied")),
+        "and copies no path"
+    );
+}
+
 /// A pointer click at `pos` (real events, so egui decides which widget gets it).
 fn click_at(h: &mut Harness<'static, App>, pos: egui::Pos2, button: egui::PointerButton) {
     h.event(egui::Event::PointerMoved(pos));
