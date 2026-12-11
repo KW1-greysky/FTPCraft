@@ -1,83 +1,104 @@
 # FTPCraft
 
-Ein nativer, quelloffener FTP-, FTPS- und SFTP-Client in reinem Rust, für Linux und Windows.
-Die Bedienung ist vertraut (zwei Fenster, Warteschlange), die Oberfläche schlicht und modern, mit Dark- und Lightmode.
-Alles, was die Oberfläche kann, geht auch per CLI und MCP, also für Skripte und KI-Agenten.
+**English** | [Deutsch](README.de.md)
+
+A native, open-source FTP, FTPS and SFTP client written in pure Rust, for Linux and Windows.
+Familiar to use (two panes, a transfer queue), with a clean, modern interface in dark and light mode.
+Everything the interface can do also works from the command line and over MCP, for scripts and AI agents.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-dark.png">
-  <img alt="FTPCraft: lokales Fenster und Server-Fenster nebeneinander, links die Server-Liste, unten die Warteschlange mit laufenden Übertragungen" src="docs/images/main-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-en-dark.png">
+  <img alt="FTPCraft: local pane and server pane side by side, the server list on the left, the transfer queue with running transfers at the bottom" src="docs/images/main-en-light.png">
 </picture>
 
-## Funktionen
+## Download
 
-- **SFTP** (Passwort, Schlüsseldatei mit oder ohne Passphrase, SSH-Agent), **FTP** und **FTPS** (explizit und implizit).
-- **Sicher per Default:**
-  - Host-Keys und selbst signierte Zertifikate werden beim ersten Mal per Fingerprint bestätigt und danach festgehalten. Ein geänderter Schlüssel wird immer abgelehnt.
-  - Passwörter liegen im Schlüsselbund des Systems, nie in Dateien.
-- **Übertragungen:** Dateien und ganze Ordner, mehrere gleichzeitig. Mit Fortschritt, Pausieren und Fortsetzen ab der Abbruchstelle. Konfliktdialog, Drag & Drop, auch aus dem Datei-Explorer.
-- **Tabs:** mehrere Verbindungen gleichzeitig, jede mit eigenem lokalen und Server-Fenster. Die Warteschlange ist gemeinsam; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
-- **Server-Dateien bearbeiten** (F4): Die Datei öffnet sich im Standardprogramm oder einem Editor deiner Wahl. Nach dem Speichern lädt FTPCraft sie automatisch hoch, überschreibt aber nie eine Änderung, die jemand anderes inzwischen auf dem Server gemacht hat.
-- **Ordner vergleichen** (Strg+Umschalt+C): markiert in beiden Fenstern, was nur auf einer Seite liegt, neuer, älter oder anders groß ist; auf Wunsch nur die Unterschiede.
-- **Synchronisieren** (Übertragung → Synchronisieren …): lokal → Server oder Server → lokal, rekursiv, mit Vorschau zum Abhaken. Löschen nur auf Wunsch und mit zweiter Bestätigung.
-- **Rechte** setzen, auch rekursiv (alle, nur Dateien, nur Ordner), per Kästchen oder Zahlenwert.
-- **Server-Manager** mit Gruppen, Schnellverbindung, Command-Palette (Strg+K), Deutsch und Englisch.
-- **Für Agenten:**
-  - `ftpcraft-cli mcp` ist ein MCP-Server mit festen Grenzen (siehe [docs/MCP.md](docs/MCP.md)).
-  - `ftpcraft --control PORT` erlaubt die Fernsteuerung der laufenden App über einen lokalen Port mit Token-Schutz.
+Get the latest version from the [Releases page](https://github.com/KW1-greysky/FTPCraft/releases/latest).
 
-## Tastatur
+- **Windows:** download `ftpcraft-windows-x86_64.zip`, unzip it and start `ftpcraft.exe`.
+  On first start Windows may show "Windows protected your PC", because the program is not signed (yet).
+  Click "More info" → "Run anyway".
+- **Linux:** download `ftpcraft-<version>-linux-x86_64.tar.gz`, unpack it and run `./install.sh` in the unpacked
+  folder (installs to `~/.local/bin`, no root needed).
 
-| Taste | Wirkung |
+The interface is in English and German (Settings → Language).
+
+## Features
+
+- **SFTP** (password, key file with or without passphrase, SSH agent), **FTP** and **FTPS** (explicit and implicit).
+- **Secure by default:**
+  - Host keys and self-signed certificates are confirmed by fingerprint the first time and pinned afterwards. A changed key is always refused.
+  - Passwords are kept in the system keychain or, if you prefer, in FTPCraft's own vault, encrypted with a master password (Argon2id, XChaCha20-Poly1305). Never in plain text.
+- **Transfers:** files and whole folders, several at once, with progress, pause and resume from where they stopped. Conflict dialog, drag & drop, also from your file manager.
+- **Tabs:** several connections at once, each with its own local and server pane. One shared queue; transfers keep running when their tab is closed.
+- **Edit server files** (F4): the file opens in your default program or an editor of your choice. When you save, FTPCraft uploads it, but never overwrites a change someone else made on the server in the meantime.
+- **Compare folders** (Ctrl+Shift+C): both panes show what exists on one side only, what is newer, older or a different size; optionally only the differences.
+- **Synchronize** (Transfer → Synchronize…): local → server or server → local, including subfolders, with a preview where you tick what should happen. Deleting only if you ask for it, with a second confirmation.
+- **Permissions**, also recursively (all, files only, folders only), by checkbox or number.
+- **Server manager** with groups, quick connect and a command palette (Ctrl+K).
+- **The connection is watched:** if a server drops an idle connection, FTPCraft shows it instead of pretending to be connected.
+- **For agents and scripts:**
+  - `ftpcraft-cli mcp` is an MCP server with strict limits (see [docs/MCP.md](docs/MCP.md), German).
+  - `ftpcraft --control PORT` lets you remote-control the running app over a local, token-protected port.
+
+## Keyboard
+
+| Key | Action |
 |---|---|
-| ↑ ↓, Pos1, Ende, Bild ↑/↓ | Auswahl bewegen (mit Umschalt: erweitern) |
-| Enter | Ordner öffnen bzw. Auswahl übertragen |
-| Rücktaste, Alt+↑ | eine Ebene höher |
-| Alt+← / Alt+→ | zurück / vor |
-| Entf | Löschen (mit Rückfrage; Enter bestätigt) |
-| F2 / F5 / F7 | Umbenennen / Aktualisieren / Neuer Ordner |
-| F4 | Server-Datei bearbeiten |
-| Strg+Umschalt+C | Ordner vergleichen (an/aus) |
-| Tab | zwischen lokal und Server wechseln |
-| Esc | Auswahl aufheben bzw. Dialog schließen |
-| Strg+A / Strg+C | alles auswählen / Pfad kopieren |
-| Buchstaben tippen | zur passenden Datei springen |
-| Strg+K | Command-Palette |
-| Strg+T / Strg+W | neuer Tab / Tab schließen |
-| Strg+Tab / Strg+Umschalt+Tab | nächster / vorheriger Tab |
+| ↑ ↓, Home, End, Page ↑/↓ | move the selection (with Shift: extend it) |
+| Enter | open folder or transfer the selection |
+| Backspace, Alt+↑ | one level up |
+| Alt+← / Alt+→ | back / forward |
+| Del | delete (asks first; Enter confirms) |
+| F2 / F5 / F7 | rename / refresh / new folder |
+| F4 | open / edit a server file |
+| Tab | switch between local and server |
+| Esc | clear the selection or close a dialog |
+| Ctrl+A / Ctrl+C | select all / copy path |
+| typing letters | jump to the matching file |
+| Ctrl+K | command palette |
+| Ctrl+N / Ctrl+Shift+N | new server / new folder |
+| Ctrl+R / Ctrl+D | reconnect / disconnect |
+| Ctrl+Shift+C | compare folders (on/off) |
+| Ctrl+T / Ctrl+W | new tab / close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | next / previous tab |
+| Ctrl+B / Ctrl+J / Ctrl+H | server list / transfer queue / hidden files (on/off) |
+| Ctrl+, | settings |
 
-## Starten
+A right click on a file or on the empty space of a pane opens a context menu.
+
+## Build from source
 
 ```bash
-cargo run --release -p ftpcraft             # App
-cargo run --release -p ftpcraft -- --demo   # mit Demo-Servern, ohne echte Verbindungen
+cargo run --release -p ftpcraft             # the app
+cargo run --release -p ftpcraft -- --demo   # with demo servers, no real connections
 cargo run --release -p ftpcraft-cli -- --help
 ```
 
-Unter Linux werden die Entwicklerpakete für X11/Wayland gebraucht, z. B. unter Debian/Ubuntu:
+On Linux you need the development packages for X11/Wayland, e.g. on Debian/Ubuntu:
 
 ```bash
 sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
   libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev
 ```
 
-Ein Linux-Paket baut `script/package-linux.sh` nach `dist/`.
+`script/package-linux.sh` builds a Linux package into `dist/`.
 
-## Fernsteuerung der laufenden App
+## Remote control of the running app
 
 ```bash
-ftpcraft --control 7979                     # schreibt einen Token in den Config-Ordner (nur für dich lesbar)
+ftpcraft --control 7979                     # writes a token into the config folder (readable only by you)
 ftpcraft-cli control 7979 ui.state
 ftpcraft-cli control 7979 engine.execute '{"command":"pane.refresh","params":{"side":"remote"}}'
 ftpcraft-cli control 7979 ui.screenshot '{"path":"/tmp/ftpcraft.png"}'
 ```
 
-Methoden: `commands`, `engine.execute`, `ui.run`, `ui.state`, `ui.screenshot`. Die erste Zeile jeder Verbindung muss
-`{"id":0,"method":"auth","params":{"token":"…"}}` sein. Der Port lauscht nur auf 127.0.0.1.
+Methods: `commands`, `engine.execute`, `ui.run`, `ui.state`, `ui.screenshot`. The first line of every connection must
+be `{"id":0,"method":"auth","params":{"token":"…"}}`. The port listens on 127.0.0.1 only.
 
-## Dokumentation
+## Documentation
 
-- Agenten (MCP): [docs/MCP.md](docs/MCP.md)
-- Änderungen: [CHANGELOG.md](CHANGELOG.md)
+- Agents (MCP): [docs/MCP.md](docs/MCP.md) (German)
+- Changes: [CHANGELOG.md](CHANGELOG.md) (German)
 
-Lizenz: [MIT](LICENSE-MIT) oder [Apache-2.0](LICENSE-APACHE), nach Wahl.
+License: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

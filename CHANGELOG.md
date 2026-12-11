@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- **README zweisprachig:** `README.md` auf Englisch, `README.de.md` auf Deutsch, mit Sprachumschalter; beide auch im Download-Paket. Neu: Download-Abschnitt, vollständige Tastenkürzel, Passwort-Tresor korrekt beschrieben, Screenshots je Sprache.
 - **Tastenkürzel (#4):** Strg+Umschalt+N öffnete „Neuer Server“ statt „Neuer Ordner“. egui erkennt Strg+N auch, wenn Umschalt gedrückt ist; Kürzel mit Umschalt werden jetzt immer zuerst geprüft.
 
 ## 0.3.1 (2026-12-11)
