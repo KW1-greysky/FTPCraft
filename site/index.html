@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>FTPCraft – fast, native SFTP and FTP/FTPS client</title>
-  <meta name="description" content="FTPCraft is a fast, native SFTP and FTP/FTPS client written in Rust for Linux and Windows: two panes, tabs, folder sync with preview, editing server files in your own editor, FileZilla import, automatic reconnect, and a CLI and MCP server for scripts and AI agents. Open source.">
+  <meta name="description" content="FTPCraft is a fast, native SFTP and FTP/FTPS client written in Rust for Linux and Windows: two panes, tabs, folder sync with preview, editing server files in your own editor, quick preview, FileZilla import, automatic reconnect, and a CLI and MCP server for scripts and AI agents. Open source.">
   <link rel="canonical" href="https://ftpcraft.maximilian-franz.de/">
   <link rel="alternate" hreflang="en" href="https://ftpcraft.maximilian-franz.de/">
   <link rel="alternate" hreflang="de" href="https://ftpcraft.maximilian-franz.de/de/">
@@ -72,7 +72,9 @@
       <div class="tour">
         <fieldset>
           <legend>Show a feature</legend>
-          <label><input type="radio" name="tour" id="t-tabs" checked><strong>Tabs</strong><kbd>Ctrl+T</kbd>
+          <label><input type="radio" name="tour" id="t-preview" checked><strong>Quick preview</strong><span class="new">New</span>
+            <small>Space shows a text file or picture</small></label>
+          <label><input type="radio" name="tour" id="t-tabs"><strong>Tabs</strong><kbd>Ctrl+T</kbd>
             <small>Several servers at once, one queue</small></label>
           <label><input type="radio" name="tour" id="t-edit"><strong>Edit in your editor</strong><kbd>F4</kbd>
             <small>Save, and it is on the server</small></label>
@@ -80,17 +82,32 @@
             <small>Newer, older, only on one side</small></label>
           <label><input type="radio" name="tour" id="t-sync"><strong>Sync with a preview</strong>
             <small>Every action with a checkbox first</small></label>
-          <label><input type="radio" name="tour" id="t-import"><strong>Import from FileZilla</strong><span class="new">New</span>
+          <label><input type="radio" name="tour" id="t-import"><strong>Import from FileZilla</strong>
             <small>Bring your servers and passwords along</small></label>
-          <label><input type="radio" name="tour" id="t-reconnect"><strong>Automatic reconnect</strong><span class="new">New</span>
+          <label><input type="radio" name="tour" id="t-reconnect"><strong>Automatic reconnect</strong>
             <small>Dropped connections come back</small></label>
         </fieldset>
 
         <div class="panels">
+          <figure class="panel" id="p-preview">
+            <picture class="shot">
+              <source media="(prefers-color-scheme: dark)" srcset="/img/preview-en-dark.png">
+              <img src="/img/preview-en-light.png" width="1440" height="900"
+                   alt="Quick preview of index.html over the file list, with line numbers">
+            </picture>
+            <figcaption>
+              <h3>Look inside without opening an editor</h3>
+              <p>Press Space on a file, local or on the server: text appears with line numbers, pictures as they
+                are. Arrow keys go to the next file, Space or Esc closes the preview.</p>
+              <p>Of a big text file only the first 512 KB are fetched. PNG, JPEG, GIF, WebP, BMP and ICO pictures
+                up to 20 MB are shown.</p>
+            </figcaption>
+          </figure>
+
           <figure class="panel" id="p-tabs">
             <picture class="shot">
               <source media="(prefers-color-scheme: dark)" srcset="/img/tabs-en-dark.png">
-              <img src="/img/tabs-en-light.png" width="1440" height="900"
+              <img src="/img/tabs-en-light.png" width="1440" height="900" loading="lazy"
                    alt="Four tabs for four servers above the panes; one is still connecting, the log shows all of them">
             </picture>
             <figcaption>

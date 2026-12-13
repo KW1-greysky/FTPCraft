@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>FTPCraft – schneller, nativer SFTP- und FTP/FTPS-Client</title>
-  <meta name="description" content="FTPCraft ist ein schneller, nativer SFTP- und FTP/FTPS-Client in Rust für Linux und Windows: zwei Fenster, Tabs, Ordner-Sync mit Vorschau, Server-Dateien im eigenen Editor bearbeiten, Import aus FileZilla, automatisches Neuverbinden, dazu Kommandozeile und MCP-Server für Skripte und KI-Agenten. Open Source.">
+  <meta name="description" content="FTPCraft ist ein schneller, nativer SFTP- und FTP/FTPS-Client in Rust für Linux und Windows: zwei Fenster, Tabs, Ordner-Sync mit Vorschau, Server-Dateien im eigenen Editor bearbeiten, Schnellvorschau, Import aus FileZilla, automatisches Neuverbinden, dazu Kommandozeile und MCP-Server für Skripte und KI-Agenten. Open Source.">
   <link rel="canonical" href="https://ftpcraft.maximilian-franz.de/de/">
   <link rel="alternate" hreflang="en" href="https://ftpcraft.maximilian-franz.de/">
   <link rel="alternate" hreflang="de" href="https://ftpcraft.maximilian-franz.de/de/">
@@ -73,7 +73,9 @@
       <div class="tour">
         <fieldset>
           <legend>Funktion zeigen</legend>
-          <label><input type="radio" name="tour" id="t-tabs" checked><strong>Tabs</strong><kbd>Strg+T</kbd>
+          <label><input type="radio" name="tour" id="t-preview" checked><strong>Schnellvorschau</strong><span class="new">Neu</span>
+            <small>Leertaste zeigt Text oder Bild</small></label>
+          <label><input type="radio" name="tour" id="t-tabs"><strong>Tabs</strong><kbd>Strg+T</kbd>
             <small>Mehrere Server, eine Warteschlange</small></label>
           <label><input type="radio" name="tour" id="t-edit"><strong>Im eigenen Editor</strong><kbd>F4</kbd>
             <small>Speichern, und es liegt auf dem Server</small></label>
@@ -81,17 +83,32 @@
             <small>Neuer, älter, nur auf einer Seite</small></label>
           <label><input type="radio" name="tour" id="t-sync"><strong>Sync mit Vorschau</strong>
             <small>Erst jede Aktion mit Kästchen</small></label>
-          <label><input type="radio" name="tour" id="t-import"><strong>Import aus FileZilla</strong><span class="new">Neu</span>
+          <label><input type="radio" name="tour" id="t-import"><strong>Import aus FileZilla</strong>
             <small>Server und Passwörter mitnehmen</small></label>
-          <label><input type="radio" name="tour" id="t-reconnect"><strong>Automatisch neu verbinden</strong><span class="new">Neu</span>
+          <label><input type="radio" name="tour" id="t-reconnect"><strong>Automatisch neu verbinden</strong>
             <small>Abgebrochene Verbindungen kommen zurück</small></label>
         </fieldset>
 
         <div class="panels">
+          <figure class="panel" id="p-preview">
+            <picture class="shot">
+              <source media="(prefers-color-scheme: dark)" srcset="/img/preview-de-dark.png">
+              <img src="/img/preview-de-light.png" width="1440" height="900"
+                   alt="Schnellvorschau von index.html über der Dateiliste, mit Zeilennummern">
+            </picture>
+            <figcaption>
+              <h3>Reinschauen, ohne Editor</h3>
+              <p>Leertaste auf einer Datei, lokal oder auf dem Server: Text erscheint mit Zeilennummern, Bilder so,
+                wie sie sind. Pfeiltasten zeigen die nächste Datei, Leertaste oder Esc schließt die Vorschau.</p>
+              <p>Von großen Textdateien werden nur die ersten 512 KB geladen. Bilder in PNG, JPEG, GIF, WebP, BMP
+                und ICO bis 20 MB werden angezeigt.</p>
+            </figcaption>
+          </figure>
+
           <figure class="panel" id="p-tabs">
             <picture class="shot">
               <source media="(prefers-color-scheme: dark)" srcset="/img/tabs-de-dark.png">
-              <img src="/img/tabs-de-light.png" width="1440" height="900"
+              <img src="/img/tabs-de-light.png" width="1440" height="900" loading="lazy"
                    alt="Vier Tabs für vier Server über den Fenstern; einer verbindet noch, das Protokoll zeigt alle">
             </picture>
             <figcaption>
