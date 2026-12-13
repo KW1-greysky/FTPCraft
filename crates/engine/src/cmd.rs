@@ -85,7 +85,7 @@ fn connected_or_connecting(s: &Session) -> std::result::Result<(), String> {
 
 // ---- param helpers -----------------------------------------------------------------------
 
-fn side(s: &Session, p: &Json) -> Result<Side> {
+pub(crate) fn side(s: &Session, p: &Json) -> Result<Side> {
     match p.get("side") {
         None | Some(Json::Null) => Ok(s.tab.focus),
         Some(v) => serde_json::from_value(v.clone())
@@ -455,6 +455,33 @@ pub static COMMANDS: &[CommandSpec] = &[
         true,
         online,
         crate::edit::file_edit
+    ),
+    spec!(
+        "file.preview",
+        "Preview",
+        Some("Space"),
+        "{side?, name?}",
+        true,
+        always,
+        crate::preview::file_preview
+    ),
+    spec!(
+        "preview.show",
+        "Show preview content",
+        None,
+        "{}",
+        false,
+        always,
+        crate::preview::preview_show
+    ),
+    spec!(
+        "preview.close",
+        "Close preview",
+        None,
+        "{}",
+        false,
+        always,
+        crate::preview::preview_close
     ),
     spec!(
         "edit.open",

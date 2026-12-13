@@ -196,9 +196,15 @@ impl Client {
                         f.seek(SeekFrom::Start(std::mem::take(&mut self.rest)))?;
                         write!(out, "150 Sending\r\n")?;
                         let mut d = self.data()?;
-                        std::io::copy(&mut f, &mut d)?;
+                        // Closed early by the client (quick preview, pause): 426 like a real
+                        // server, the session goes on.
+                        let sent = std::io::copy(&mut f, &mut d).is_ok();
                         drop(d);
-                        "226 Done".to_string()
+                        if sent {
+                            "226 Done".to_string()
+                        } else {
+                            "426 Connection closed; transfer aborted".to_string()
+                        }
                     }
                     _ => "550 No such file".to_string(),
                 },

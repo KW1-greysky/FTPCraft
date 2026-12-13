@@ -61,7 +61,7 @@ fn delete_key_opens_the_delete_dialog_even_when_a_row_has_focus() {
 /// (it panics otherwise). Found the unnamed protocol box in the quick-connect bar.
 #[test]
 fn every_widget_has_an_accessible_name() {
-    for scene in ["empty", "main"] {
+    for scene in ["empty", "main", "preview"] {
         let mut app = App::new(ftpcraft_engine::demo::session(), ThemeMode::Dark, Lang::En);
         app.apply_scene(scene);
         app.s.transfers.clear();
@@ -71,6 +71,45 @@ fn every_widget_has_an_accessible_name() {
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         assert!(h.try_run().is_ok(), "{scene}: the UI should settle");
     }
+}
+
+/// Space opens the quick preview, arrow keys move it to the next file, Space and Esc close it.
+#[test]
+fn space_previews_and_the_preview_follows_the_cursor() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    let preview = |h: &Harness<'static, App>| h.state().s.preview.as_ref().map(|p| p.name.clone());
+    select(&mut h, Side::Local, &["kontakt.html"]);
+    h.key_press(Key::Space);
+    steps(&mut h, 2);
+    assert_eq!(preview(&h).as_deref(), Some("kontakt.html"));
+
+    h.key_press(Key::ArrowDown);
+    steps(&mut h, 2);
+    let next = h.state().s.tab.local.anchor.clone();
+    assert_ne!(next.as_deref(), Some("kontakt.html"));
+    assert_eq!(preview(&h), next, "the preview follows the cursor");
+
+    h.key_press(Key::Space);
+    steps(&mut h, 2);
+    assert_eq!(preview(&h), None);
+    assert_eq!(
+        selected(&h, Side::Local),
+        next.into_iter().collect::<Vec<_>>(),
+        "selection stays"
+    );
+
+    h.key_press(Key::Space);
+    steps(&mut h, 2);
+    assert!(preview(&h).is_some());
+    h.key_press(Key::Escape);
+    steps(&mut h, 2);
+    assert_eq!(preview(&h), None);
+    assert_eq!(
+        selected(&h, Side::Local).len(),
+        1,
+        "Esc closed the preview, not the selection"
+    );
 }
 
 /// Issue #4: Ctrl+Shift+N is "New folder", Ctrl+N "New server"; Ctrl+Shift+C compares

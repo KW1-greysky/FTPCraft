@@ -55,6 +55,7 @@ impl Session {
         }
         self.tab.worker = None;
         self.tab.pending.clear();
+        self.preview_connection_lost();
         self.tab.remote_fs = None;
         self.tab.remote = Pane::new(VPath::root());
         self.tab.conn = Conn::Off;
@@ -224,6 +225,7 @@ impl Session {
             return;
         };
         match (pending, result) {
+            (Pending::Preview { id }, result) => self.finish_preview(id, result),
             (
                 Pending::Navigate {
                     side,

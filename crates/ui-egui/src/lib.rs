@@ -6,6 +6,7 @@ pub mod app_icon;
 pub mod control;
 mod dialogs;
 pub mod icons;
+mod preview;
 pub mod theme;
 mod view;
 pub mod widgets;

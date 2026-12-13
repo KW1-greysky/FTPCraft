@@ -226,6 +226,7 @@ pub static MENUS: &[(&str, &[&str])] = &[
     (
         "File",
         &[
+            "file.preview",
             "file.edit",
             "-",
             "file.mkdir",
@@ -315,6 +316,7 @@ pub fn shortcut_text(s: &str) -> String {
             .replace("Shift", "Umschalt")
             .replace("Del", "Entf")
             .replace("Backspace", "Rücktaste")
+            .replace("Space", "Leertaste")
     } else {
         s.replace("Cmd", "Ctrl")
     }
@@ -356,6 +358,8 @@ pub struct App {
     pub saved_prefs: Json,
     /// Tab shown in the last frame; on a switch the per-pane UI state starts fresh.
     pub seen_tab: u32,
+    /// Text lines or picture of the open quick preview.
+    pub(crate) preview_view: Option<crate::preview::View>,
 }
 
 impl App {
@@ -392,6 +396,7 @@ impl App {
             clipboard: None,
             saved_prefs: Json::Null,
             seen_tab: 0,
+            preview_view: None,
         }
     }
 
@@ -404,6 +409,10 @@ impl App {
             self.scroll_to = None;
             self.scroll_off = [0.0, 0.0];
             self.drag = None;
+            // The preview shows a file of the tab that was left.
+            if self.s.preview.as_ref().is_some_and(|p| p.tab != self.s.active_tab) {
+                self.exec("preview.close", json!({}));
+            }
         }
     }
 
@@ -780,7 +789,7 @@ impl App {
         match id {
             "site.edit" => self.s.selected_site.is_some(),
             "sync.setup" => self.s.is_online() && !self.s.demo,
-            "file.rename" | "file.delete" | "file.chmod" | "file.copyPath" => pane_ok && has_sel,
+            "file.rename" | "file.delete" | "file.chmod" | "file.copyPath" | "file.preview" => pane_ok && has_sel,
             "file.mkdir" | "pane.refresh" | "pane.up" => pane_ok,
             "transfer.upload" => self.s.is_online() && !self.s.tab.local.selected.is_empty(),
             "transfer.download" => self.s.is_online() && !self.s.tab.remote.selected.is_empty(),
@@ -827,6 +836,10 @@ impl App {
         if let Some(o) = state.as_object_mut() {
             o.insert("dialog".into(), json!(dialog));
             o.insert("palette".into(), json!(self.palette.is_some()));
+            o.insert(
+                "preview".into(),
+                json!(self.s.preview.as_ref().map(|p| p.to_json(false))),
+            );
             o.insert("notice".into(), json!(self.notice.as_ref().map(|n| n.0.clone())));
             o.insert("focus".into(), json!(self.s.tab.focus));
             o.insert("ui".into(), self.prefs());

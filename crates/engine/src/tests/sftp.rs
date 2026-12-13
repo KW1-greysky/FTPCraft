@@ -616,5 +616,6 @@ fn a_connection_the_server_closed_does_not_stay_green() {
 }
 
 mod edit;
+mod preview;
 mod reconnect;
 mod sync;
