@@ -18,9 +18,11 @@ fn live(local: &std::path::Path, srv: &testing::TestServer) -> Session {
     s
 }
 
-/// Tick (advancing `dt` seconds of session time each round) until `done` or about 10 s passed.
+/// Tick (advancing `dt` seconds of session time each round) until `done` or 60 s passed.
+/// Generous: on Windows a connection attempt to a closed port takes about 2 s.
 fn tick_until(s: &mut Session, dt: f64, done: impl Fn(&Session) -> bool) -> bool {
-    for _ in 0..400 {
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < end {
         s.tick(dt);
         if done(s) {
             return true;
