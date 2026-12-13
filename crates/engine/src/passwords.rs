@@ -2,44 +2,64 @@
 
 use super::*;
 
+/// Where [`Session::store_password`] put a password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Stored {
+    Vault,
+    Keychain,
+    /// The vault is locked; saved once the user unlocks it.
+    WaitingForVault,
+    /// Not saved (tests and the demo keep passwords for the session only).
+    SessionOnly,
+    /// Not saved: the message (translated) says why; kept for this session only.
+    Failed(String),
+}
+
 impl Session {
+    /// Store a password where the settings say, without telling the user (callers report).
+    pub(crate) fn store_password(&mut self, account: &str, password: &str) -> Stored {
+        if self.settings.password_store == "vault" {
+            return match self.vault.as_mut() {
+                Some(v) if v.unlocked() => match v.set(account, password) {
+                    Ok(()) => Stored::Vault,
+                    Err(e) => Stored::Failed(e.to_string()),
+                },
+                Some(v) if v.exists() => {
+                    self.vault_queue.retain(|(a, _)| a != account);
+                    self.vault_queue.push((account.to_string(), password.to_string()));
+                    Stored::WaitingForVault
+                }
+                _ => Stored::Failed(
+                    tr("Create the password vault in the settings first; the password is kept for this session only.")
+                        .into(),
+                ),
+            };
+        }
+        if !self.use_keychain {
+            return Stored::SessionOnly;
+        }
+        match store::keychain::set(account, password) {
+            Ok(()) => Stored::Keychain,
+            Err(e) => Stored::Failed(trf(
+                "Keychain not available ({detail}); the password is kept for this session only.",
+                &[("detail", &e)],
+            )),
+        }
+    }
+
     /// Store a password where the settings say (system keychain or FTPCraft vault).
     /// Reports problems as events; never fails the calling command.
     pub(crate) fn save_password(&mut self, account: &str, password: &str) {
-        if self.settings.password_store == "vault" {
-            match self.vault.as_mut() {
-                Some(v) if v.unlocked() => match v.set(account, password) {
-                    Ok(()) => self.log(LogKind::Info, tr("Password saved in the FTPCraft vault").to_string()),
-                    Err(e) => self.events.push(Event::Error { message: e.to_string() }),
-                },
-                Some(v) if v.exists() => {
-                    // Save after the user unlocked the vault.
-                    self.vault_queue.retain(|(a, _)| a != account);
-                    self.vault_queue.push((account.to_string(), password.to_string()));
-                    self.events.push(Event::VaultLocked {
-                        command: None,
-                        params: Json::Null,
-                    });
-                }
-                _ => self.events.push(Event::Notice {
-                    message: tr(
-                        "Create the password vault in the settings first; the password is kept for this session only.",
-                    )
-                    .into(),
-                }),
-            }
-            return;
-        }
-        if !self.use_keychain {
-            return;
-        }
-        match store::keychain::set(account, password) {
-            Ok(()) => self.log(LogKind::Info, tr("Password saved in the system keychain").to_string()),
-            Err(e) => {
-                let msg = trf(
-                    "Keychain not available ({detail}); the password is kept for this session only.",
-                    &[("detail", &e)],
-                );
+        match self.store_password(account, password) {
+            Stored::Vault => self.log(LogKind::Info, tr("Password saved in the FTPCraft vault").to_string()),
+            Stored::Keychain => self.log(LogKind::Info, tr("Password saved in the system keychain").to_string()),
+            // Save after the user unlocked the vault.
+            Stored::WaitingForVault => self.events.push(Event::VaultLocked {
+                command: None,
+                params: Json::Null,
+            }),
+            Stored::SessionOnly => {}
+            Stored::Failed(msg) => {
                 self.log(LogKind::Error, msg.clone());
                 self.events.push(Event::Notice { message: msg });
             }

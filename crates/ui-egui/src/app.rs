@@ -133,6 +133,42 @@ pub enum Dialog {
         /// Second step when deletions are ticked.
         confirm_delete: bool,
     },
+    /// Import servers from FileZilla: file, preview with boxes, passwords yes/no.
+    Import(ImportDraft),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ImportDraft {
+    /// Path as typed.
+    pub path: String,
+    /// Site manager files found on this computer.
+    pub found: Vec<String>,
+    /// Rows from `site.importPreview` (`None` = not loaded yet).
+    pub rows: Option<Vec<Json>>,
+    pub chosen: Vec<bool>,
+    pub passwords: bool,
+    pub error: Option<String>,
+}
+
+impl ImportDraft {
+    /// Load the preview of `path` (errors are shown in the dialog).
+    pub fn load(&mut self, s: &mut ftpcraft_engine::Session) {
+        self.rows = None;
+        self.error = None;
+        match s.execute("site.importPreview", &json!({ "path": self.path.trim() })) {
+            Ok(v) => self.show(v["servers"].as_array().cloned().unwrap_or_default()),
+            Err(e) => self.error = Some(e.0),
+        }
+    }
+
+    /// Show these rows, with the importable ones that are not there yet ticked.
+    pub fn show(&mut self, rows: Vec<Json>) {
+        self.chosen = rows
+            .iter()
+            .map(|r| r["supported"] == true && r["duplicate"] == false)
+            .collect();
+        self.rows = Some(rows);
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -174,6 +210,7 @@ pub static UI_COMMANDS: &[UiCommand] = &[
     u("app.quit", "Quit", Some("Cmd+Q")),
     u("site.new", "New server…", Some("Cmd+N")),
     u("site.edit", "Edit server…", None),
+    u("site.importFileZilla", "Import from FileZilla…", None),
     u("file.copyPath", "Copy path", None),
     u("sync.setup", "Synchronize…", None),
     u("view.toggleSidebar", "Toggle server list", Some("Cmd+B")),
@@ -204,7 +241,14 @@ pub static MENUS: &[(&str, &[&str])] = &[
     ),
     (
         "Server",
-        &["site.new", "site.edit", "-", "site.reconnect", "site.disconnect"],
+        &[
+            "site.new",
+            "site.edit",
+            "site.importFileZilla",
+            "-",
+            "site.reconnect",
+            "site.disconnect",
+        ],
     ),
     (
         "Transfer",
@@ -609,6 +653,25 @@ impl App {
             "app.settings" => self.dialog = Some(Dialog::Settings),
             "app.about" => self.dialog = Some(Dialog::About),
             "app.quit" => self.quit_requested = true,
+            "site.importFileZilla" => {
+                let found: Vec<String> = self
+                    .exec("site.importFind", json!({}))
+                    .and_then(|v| v["files"].as_array().cloned())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|f| f.as_str().map(String::from))
+                    .collect();
+                let mut d = ImportDraft {
+                    path: found.first().cloned().unwrap_or_default(),
+                    found,
+                    passwords: true,
+                    ..ImportDraft::default()
+                };
+                if !d.path.is_empty() {
+                    d.load(&mut self.s);
+                }
+                self.dialog = Some(Dialog::Import(d));
+            }
             "sync.setup" => {
                 self.dialog = Some(Dialog::SyncSetup {
                     upload: true,
@@ -758,6 +821,7 @@ impl App {
             Dialog::QuitUnsaved { .. } => "quitUnsaved",
             Dialog::SyncSetup { .. } => "syncSetup",
             Dialog::SyncPreview { .. } => "syncPreview",
+            Dialog::Import(_) => "import",
         });
         let mut state = self.s.execute_readonly_state();
         if let Some(o) = state.as_object_mut() {
@@ -865,6 +929,17 @@ impl App {
                 self.tab = BottomTab::Log;
             }
             "log" => self.tab = BottomTab::Log,
+            "import" => {
+                // Example data only: never the real site manager of this computer.
+                let found = ftpcraft_engine::filezilla::parse(ftpcraft_engine::filezilla::DEMO_XML).unwrap_or_default();
+                let mut d = ImportDraft {
+                    path: "~/.config/filezilla/sitemanager.xml".into(),
+                    passwords: true,
+                    ..ImportDraft::default()
+                };
+                d.show(ftpcraft_engine::filezilla::preview(&found, &self.s.sites));
+                self.dialog = Some(Dialog::Import(d));
+            }
             "reconnect" => {
                 ftpcraft_engine::reconnect::demo_lost(&mut self.s);
                 self.tab = BottomTab::Log;

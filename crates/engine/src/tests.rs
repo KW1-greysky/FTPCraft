@@ -193,3 +193,58 @@ fn command_ids_are_unique() {
 mod chmod_tree;
 mod sftp;
 mod tabs;
+
+#[test]
+fn filezilla_import_adds_servers_and_never_shows_passwords() {
+    let Ok(dir) = tempfile::tempdir() else { return };
+    let file = dir.path().join("sitemanager.xml");
+    let _ = std::fs::write(&file, crate::filezilla::DEMO_XML);
+    let path = file.display().to_string();
+    let local = ftpcraft_vfs::MemoryFs::new("t", VPath::root(), vec![]);
+    let mut s = Session::with(Box::new(local), VPath::root(), vec![], false);
+
+    let preview = s.execute("site.importPreview", &json!({ "path": path }));
+    let text = preview.as_ref().map(|v| v.to_string()).unwrap_or_default();
+    assert!(text.contains("Shop & Blog") && !text.contains("secret"), "{text}");
+    assert!(s.sites.is_empty(), "the preview changes nothing");
+
+    let r = s.execute("site.import", &json!({ "path": path })).unwrap_or_default();
+    assert_eq!(r["imported"], 3, "S3 is skipped: {r}");
+    assert!(!r.to_string().contains("secret"));
+    let shop = s.sites.iter().find(|x| x.host == "shop.example.com");
+    assert_eq!(shop.map(|x| x.group.as_str()), Some("Customers"));
+    assert_eq!(
+        s.secrets.get("deploy@shop.example.com:22").map(String::as_str),
+        Some("secret"),
+        "the password is there for this session (keychain is off in tests)"
+    );
+    assert!(s.log.iter().all(|l| !l.text.contains("secret")));
+    let ids: BTreeSet<u32> = s.sites.iter().map(|x| x.id).collect();
+    assert_eq!(ids.len(), 3, "every server gets its own id");
+
+    // Again: everything is there already, nothing is added twice.
+    let again = s.execute("site.import", &json!({ "path": path })).unwrap_or_default();
+    assert_eq!(again["imported"], 0);
+    assert_eq!(s.sites.len(), 3);
+
+    // Without passwords, only the chosen entry.
+    let mut t = Session::with(
+        Box::new(ftpcraft_vfs::MemoryFs::new("t", VPath::root(), vec![])),
+        VPath::root(),
+        vec![],
+        false,
+    );
+    let r = t
+        .execute(
+            "site.import",
+            &json!({ "path": path, "items": [0], "passwords": false }),
+        )
+        .unwrap_or_default();
+    assert_eq!(r["imported"], 1);
+    assert!(t.secrets.is_empty());
+
+    assert!(
+        s.execute("site.importPreview", &json!({ "path": "/no/such/file.xml" }))
+            .is_err()
+    );
+}

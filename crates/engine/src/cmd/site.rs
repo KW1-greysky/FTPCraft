@@ -268,11 +268,11 @@ pub(super) fn site_duplicate(s: &mut Session, p: &Json) -> Result<Json> {
     Ok(json!({"id": site.id}))
 }
 
-pub(super) fn secret_key(site: &Site) -> String {
+pub(crate) fn secret_key(site: &Site) -> String {
     format!("{}@{}:{}", site.user, site.host.to_ascii_lowercase(), site.port)
 }
 
-pub(super) fn persist_sites(s: &mut Session) {
+pub(crate) fn persist_sites(s: &mut Session) {
     if s.demo {
         return;
     }

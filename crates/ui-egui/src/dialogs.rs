@@ -57,6 +57,7 @@ impl App {
                 Dialog::QuitUnsaved { .. } => self.quit_unsaved(ui, t, &d),
                 Dialog::SyncSetup { .. } => self.sync_setup(ui, t, &mut d),
                 Dialog::SyncPreview { .. } => self.sync_preview(ui, t, &mut d),
+                Dialog::Import(_) => self.import(ui, t, &mut d),
             };
         });
         if resp.should_close() {
@@ -1037,6 +1038,162 @@ impl App {
         out
     }
 
+    /// Import servers from FileZilla: choose the file, tick servers, passwords yes/no.
+    fn import(&mut self, ui: &mut Ui, t: &Tokens, d: &mut Dialog) -> Outcome {
+        let Dialog::Import(draft) = d else {
+            return Outcome::Close;
+        };
+        ui.set_width(720.0);
+        header(ui, t, Icon::Server, t.accent, tr("Import servers from FileZilla"));
+        ui.label(widgets::muted(
+            t,
+            tr("FileZilla keeps its servers in sitemanager.xml; an exported file works too."),
+        ));
+        ui.add_space(8.0);
+        let mut load = false;
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                TextEdit::singleline(&mut draft.path)
+                    .hint_text(tr("Path to sitemanager.xml"))
+                    .desired_width(560.0),
+            );
+            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                load = true;
+            }
+            if widgets::secondary(ui, t, tr("Load")).clicked() {
+                load = true;
+            }
+        });
+        if draft.found.len() > 1 {
+            // Several Windows users under WSL, or Linux and Windows FileZilla.
+            ui.horizontal_wrapped(|ui| {
+                ui.label(widgets::muted(t, tr("Found:")).size(12.0));
+                for f in draft.found.clone() {
+                    if ui.link(RichText::new(&f).size(12.0)).clicked() {
+                        draft.path = f;
+                        load = true;
+                    }
+                }
+            });
+        } else if draft.found.is_empty() && draft.rows.is_none() && draft.error.is_none() {
+            ui.label(
+                widgets::muted(
+                    t,
+                    tr("No FileZilla server list found on this computer; enter the path."),
+                )
+                .size(12.0),
+            );
+        }
+        if load {
+            draft.load(&mut self.s);
+        }
+        if let Some(e) = &draft.error {
+            ui.add_space(6.0);
+            notice(ui, t, Icon::Warning, t.danger, e);
+        }
+        let mut out = Outcome::Keep;
+        let Some(rows) = draft.rows.clone() else {
+            footer(ui, |ui| {
+                if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                    out = Outcome::Close;
+                }
+            });
+            return out;
+        };
+        draft.chosen.resize(rows.len(), false);
+        ui.add_space(8.0);
+        if rows.is_empty() {
+            notice(ui, t, Icon::Warning, t.warning, tr("The file contains no servers."));
+        } else {
+            ui.horizontal(|ui| {
+                if widgets::secondary(ui, t, tr("Select all")).clicked() {
+                    for (c, r) in draft.chosen.iter_mut().zip(&rows) {
+                        *c = r["supported"] == true;
+                    }
+                }
+                if widgets::secondary(ui, t, tr("Select none")).clicked() {
+                    draft.chosen.iter_mut().for_each(|c| *c = false);
+                }
+            });
+            ui.add_space(4.0);
+            let row_h = 40.0;
+            egui::Frame::new()
+                .fill(t.surface_alt)
+                .corner_radius(t.r_small())
+                .inner_margin(Margin::same(6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .max_height(330.0)
+                        .auto_shrink([false, true])
+                        .show_rows(ui, row_h, rows.len(), |ui, range| {
+                            for i in range {
+                                let (Some(r), Some(c)) = (rows.get(i), draft.chosen.get_mut(i)) else {
+                                    continue;
+                                };
+                                import_row(ui, t, r, c, row_h);
+                            }
+                        });
+                });
+        }
+        let n = rows
+            .iter()
+            .zip(&draft.chosen)
+            .filter(|(r, c)| **c && r["supported"] == true)
+            .count();
+        let with_pw = rows
+            .iter()
+            .zip(&draft.chosen)
+            .filter(|(r, c)| **c && r["password"] == "available")
+            .count();
+        if with_pw > 0 {
+            ui.add_space(8.0);
+            let place = if self.s.settings.password_store == "vault" {
+                tr("FTPCraft vault")
+            } else {
+                tr("System keychain")
+            };
+            ui.checkbox(
+                &mut draft.passwords,
+                trf(
+                    "Also import saved passwords ({count}) into: {place}",
+                    &[("count", &with_pw.to_string()), ("place", place)],
+                ),
+            );
+        }
+        let mut import = false;
+        footer(ui, |ui| {
+            if ui
+                .add_enabled_ui(n > 0, |ui| {
+                    widgets::primary(ui, t, &trf("Import ({count})", &[("count", &n.to_string())]))
+                })
+                .inner
+                .clicked()
+            {
+                import = true;
+            }
+            if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        if import {
+            let items: Vec<usize> = draft
+                .chosen
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| **c)
+                .map(|(i, _)| i)
+                .collect();
+            let params = json!({"path": draft.path.trim(), "items": items, "passwords": draft.passwords});
+            if let Some(r) = self.exec("site.import", params) {
+                let count = r["imported"].as_u64().unwrap_or(0).to_string();
+                self.notify(trf("Imported {count} servers from FileZilla", &[("count", &count)]));
+                out = Outcome::Close;
+            }
+        }
+        out
+    }
+
     /// Stop editing a file whose changes are not on the server.
     fn edit_stop(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
         let Dialog::EditStop { id, name } = d else {
@@ -1590,6 +1747,55 @@ fn about(ui: &mut Ui, t: &Tokens) -> Outcome {
         }
     });
     out
+}
+
+/// One server in the import preview: box, name, where it connects, and what to know.
+fn import_row(ui: &mut Ui, t: &Tokens, r: &serde_json::Value, chosen: &mut bool, height: f32) {
+    let supported = r["supported"] == true;
+    let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
+    ui.horizontal(|ui| {
+        ui.set_height(height);
+        ui.add_enabled_ui(supported, |ui| ui.checkbox(chosen, ""));
+        ui.vertical(|ui| {
+            ui.add_space(2.0);
+            let group = s("group");
+            let name = if group.is_empty() {
+                s("name")
+            } else {
+                format!("{group} / {}", s("name"))
+            };
+            ui.label(RichText::new(name).strong());
+            let proto = s("protocol").to_uppercase();
+            let user = s("user");
+            // Not importable: no protocol or port of ours to show, only where it pointed.
+            let target = if !supported {
+                s("host")
+            } else if user.is_empty() {
+                format!("{proto} · {}:{}", s("host"), r["port"])
+            } else {
+                format!("{proto} · {user}@{}:{}", s("host"), r["port"])
+            };
+            ui.label(widgets::muted(t, target).size(12.0));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // Text, not colour alone, says why a row is special.
+            if !supported {
+                ui.label(RichText::new(s("reason")).size(12.0).color(t.text_muted));
+            } else if r["duplicate"] == true {
+                ui.label(widgets::muted(t, tr("already in your list")).size(12.0));
+            } else {
+                match r["password"].as_str() {
+                    Some("available") => ui.label(widgets::muted(t, tr("with password")).size(12.0)),
+                    Some("encrypted") => ui.label(widgets::muted(t, tr("password encrypted")).size(12.0)),
+                    _ => ui.label(""),
+                };
+            }
+            if let Some(note) = r["note"].as_str() {
+                let resp = icons::show(ui, Icon::Warning, 14.0, t.warning);
+                resp.on_hover_text(note);
+            }
+        });
+    });
 }
 
 fn header(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, title: &str) {

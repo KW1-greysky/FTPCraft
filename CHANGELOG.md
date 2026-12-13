@@ -2,6 +2,12 @@
 
 ## Unveröffentlicht
 
+- **Server aus FileZilla importieren** (Menü Server → „Aus FileZilla importieren …“): FTPCraft findet `sitemanager.xml` von selbst (Linux, Windows, unter WSL auch die Windows-Seite) oder nimmt einen Pfad, auch eine exportierte Datei.
+  - Vorschau mit Kästchen; FileZilla-Ordner werden zu Gruppen, Server-Ordner und Anmeldeart werden übernommen. Was es schon gibt, ist nicht angehakt; nicht unterstützte Protokolle (z. B. S3) werden nur angezeigt.
+  - Gespeicherte Passwörter wahlweise in Schlüsselbund oder Tresor, nie in eine Datei, nie in Ausgaben oder Protokoll. Mit FileZillas Master-Passwort verschlüsselte Passwörter lassen sich nicht lesen; FTPCraft fragt beim Verbinden.
+  - FileZillas „FTP, TLS wenn verfügbar“ wird als FTPS übernommen (mit Hinweis).
+  - Die Datei wird wie fremde Eingabe behandelt: Größe, Verschachtelung, Textlänge und Anzahl begrenzt, externe Verweise (XXE) werden nie aufgelöst.
+  - Befehle `site.importFind`, `site.importPreview {path}`, `site.import {path, items?, passwords?}`.
 - **Automatisch neu verbinden:** Trennt der Server eine Verbindung (Zeitüberschreitung, Neustart, Netzwerk), verbindet FTPCraft von selbst neu: nach 2, 5, 15, 30 und 60 Sekunden, danach Hinweis mit Strg+R. Der Tab öffnet wieder denselben Server-Ordner.
   - Unterbrochene Übertragungen laufen danach an der Abbruchstelle weiter, auch solche, die wegen der getrennten Verbindung fehlgeschlagen waren.
   - Während des Wartens zeigen Tab, Statusleiste und Server-Fenster den Countdown, mit „Jetzt verbinden“ und „Nicht mehr versuchen“. Trennen beendet die Versuche.

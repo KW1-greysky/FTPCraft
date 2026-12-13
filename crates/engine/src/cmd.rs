@@ -136,7 +136,7 @@ mod settings;
 mod site;
 mod tabs;
 
-pub(crate) use site::connect_site;
+pub(crate) use site::{connect_site, persist_sites, secret_key};
 
 use files::*;
 use pane::*;
@@ -247,6 +247,33 @@ pub static COMMANDS: &[CommandSpec] = &[
     ),
     spec!("site.select", "Select server", None, "{id}", false, always, site_select),
     spec!("site.list", "List servers", None, "{}", false, always, site_list),
+    spec!(
+        "site.importFind",
+        "Find FileZilla server lists",
+        None,
+        "{}",
+        false,
+        always,
+        crate::filezilla::import_find
+    ),
+    spec!(
+        "site.importPreview",
+        "Preview FileZilla import",
+        None,
+        "{path}",
+        false,
+        always,
+        crate::filezilla::import_preview
+    ),
+    spec!(
+        "site.import",
+        "Import servers from FileZilla",
+        None,
+        "{path, items?: [index], passwords?: bool}",
+        false,
+        always,
+        crate::filezilla::import
+    ),
     spec!(
         "pane.open",
         "Open folder",
