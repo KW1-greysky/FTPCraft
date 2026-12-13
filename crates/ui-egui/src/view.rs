@@ -305,7 +305,7 @@ impl App {
         if tab {
             let other = self.s.tab.focus.other();
             if other == Side::Local || self.s.is_online() {
-                self.s.tab.focus = other;
+                self.focus(other);
             }
             return;
         }
@@ -942,7 +942,7 @@ impl App {
             .rect(rect, t.r(), t.surface, border, egui::StrokeKind::Inside);
         // Clicking anywhere in a pane focuses it.
         if ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))) {
-            self.s.tab.focus = side;
+            self.focus(side);
         }
 
         let inner = rect.shrink(1.0);
@@ -983,7 +983,7 @@ impl App {
                 ui.add_space(6.0);
                 let tip = format!("{} ({})", tr("New folder"), shortcut_text("Cmd+Shift+N"));
                 if icons::button_ex(ui, t, Icon::NewFolder, &tip, false, usable).clicked() {
-                    self.s.tab.focus = side;
+                    self.focus(side);
                     self.run("file.mkdir");
                 }
                 let tip = format!("{} (F5)", tr("Refresh"));
@@ -1278,7 +1278,7 @@ impl App {
             self.transfer(side, names);
         }
         if let Some(id) = run_cmd {
-            self.s.tab.focus = side;
+            self.focus(side);
             self.run(id);
         }
         if let Some(name) = edit_file {
@@ -1346,7 +1346,7 @@ impl App {
     /// folder menu (new folder, refresh, select all, copy path, view switches, sync).
     fn list_background(&mut self, bg: &egui::Response, side: Side, entries: &[Entry]) {
         if bg.clicked() {
-            self.s.tab.focus = side;
+            self.focus(side);
             self.exec("pane.select", json!({"side": side, "names": []}));
         }
         let online = self.s.is_online();
@@ -1355,7 +1355,10 @@ impl App {
         bg.context_menu(|ui| {
             ui.set_min_width(220.0);
             if !usable {
-                ui.label(widgets::muted(&Tokens::for_theme(ui.ctx().theme()), tr("Not connected")));
+                ui.label(widgets::muted(
+                    &Tokens::for_theme(ui.ctx().theme()),
+                    tr("Not connected"),
+                ));
                 return;
             }
             let item = |ui: &mut Ui, id: &'static str, label: &str| {
@@ -1392,7 +1395,7 @@ impl App {
             }
         });
         let Some(id) = action else { return };
-        self.s.tab.focus = side;
+        self.focus(side);
         match id {
             "ui.selectAll" => {
                 let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
