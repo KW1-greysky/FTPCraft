@@ -22,6 +22,8 @@ pub struct Tab {
     pub(crate) pool_key: Option<String>,
     /// Last folder comparison, keyed by the generations of both panes.
     pub(crate) compare_cache: std::cell::RefCell<Option<compare::Cached>>,
+    /// After a lost connection: server and folder to connect to again (see [`reconnect`]).
+    pub reconnect: Option<reconnect::Reconnect>,
 }
 
 impl Tab {
@@ -38,27 +40,38 @@ impl Tab {
             connect_ctx: None,
             pool_key: None,
             compare_cache: std::cell::RefCell::new(None),
+            reconnect: None,
         }
     }
 
     /// Server name, or "Not connected".
     pub fn title(&self) -> String {
         match &self.conn {
-            Conn::Off => tr("Not connected").to_string(),
+            Conn::Off => match self.waiting_reconnect() {
+                Some(r) => r.site.name.clone(),
+                None => tr("Not connected").to_string(),
+            },
             Conn::Connecting { site, .. } | Conn::Online { site } => site.name.clone(),
         }
     }
 
+    /// `off`, `reconnecting` (waiting for the next automatic attempt), `connecting` or `online`.
     pub fn state(&self) -> &'static str {
         match self.conn {
+            Conn::Off if self.waiting_reconnect().is_some() => "reconnecting",
             Conn::Off => "off",
             Conn::Connecting { .. } => "connecting",
             Conn::Online { .. } => "online",
         }
     }
 
+    /// The planned automatic reconnect, if one is still to come.
+    pub fn waiting_reconnect(&self) -> Option<&reconnect::Reconnect> {
+        self.reconnect.as_ref().filter(|r| r.at.is_some())
+    }
+
     pub(crate) fn busy(&self) -> bool {
-        matches!(self.conn, Conn::Connecting { .. }) || !self.pending.is_empty()
+        matches!(self.conn, Conn::Connecting { .. }) || !self.pending.is_empty() || self.waiting_reconnect().is_some()
     }
 }
 
@@ -67,7 +80,7 @@ impl Tab {
 pub struct TabInfo {
     pub id: u32,
     pub title: String,
-    /// `off`, `connecting` or `online`.
+    /// `off`, `reconnecting`, `connecting` or `online`.
     pub state: &'static str,
     pub active: bool,
 }
@@ -232,6 +245,8 @@ impl Session {
             self.log(LogKind::Info, trf("Disconnected from {host}", &[("host", &host)]));
         }
         self.drop_connection();
+        // Disconnecting on purpose also ends automatic reconnecting.
+        self.tab.reconnect = None;
         let id = self.tab.id;
         for t in &mut self.transfers {
             if t.tab == id && t.payload.is_some() && t.state == TState::Running {

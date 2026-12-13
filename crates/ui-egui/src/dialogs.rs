@@ -1372,6 +1372,7 @@ impl App {
         let mut edit_max = st.edit_max_mb;
         let mut exclude_changed = false;
         let mut mcp_run = st.mcp_sync_run;
+        let mut reconnect = st.auto_reconnect;
         egui::Grid::new("settings")
             .num_columns(2)
             .spacing(vec2(18.0, 12.0))
@@ -1417,6 +1418,9 @@ impl App {
                 ui.end_row();
                 ui.label(tr("Hidden files"));
                 ui.checkbox(&mut hidden, tr("show"));
+                ui.end_row();
+                ui.label(tr("Lost connection"));
+                ui.checkbox(&mut reconnect, tr("reconnect automatically"));
                 ui.end_row();
                 ui.label(tr("Editor for server files"));
                 ui.vertical(|ui| {
@@ -1526,6 +1530,9 @@ impl App {
         }
         if mcp_run != st.mcp_sync_run {
             self.exec("settings.set", json!({ "mcpSyncRun": mcp_run }));
+        }
+        if reconnect != st.auto_reconnect {
+            self.exec("settings.set", json!({ "autoReconnect": reconnect }));
         }
         if store != st.password_store {
             self.exec("settings.set", json!({ "passwordStore": store }));

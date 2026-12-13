@@ -605,8 +605,8 @@ fn a_connection_the_server_closed_does_not_stay_green() {
     }
     assert!(!s.is_online(), "the tab notices that the server is gone");
     assert!(
-        s.take_events().iter().any(|e| matches!(e, Event::Error { .. })),
-        "and the user is told"
+        s.take_events().iter().any(|e| matches!(e, Event::Notice { .. })),
+        "and the user is told (it reconnects on its own: reconnect.rs)"
     );
     assert!(
         s.log
@@ -616,4 +616,5 @@ fn a_connection_the_server_closed_does_not_stay_green() {
 }
 
 mod edit;
+mod reconnect;
 mod sync;

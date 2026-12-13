@@ -823,6 +823,7 @@ impl App {
                     for tab in &tabs {
                         let label = match tab.state {
                             "connecting" => trf("{name} – connecting …", &[("name", &tab.title)]),
+                            "reconnecting" => trf("{name} – reconnecting …", &[("name", &tab.title)]),
                             _ => tab.title.clone(),
                         };
                         // Long server names are shortened, the state text ("connecting …") is kept.
@@ -833,6 +834,7 @@ impl App {
                         };
                         let shown = match tab.state {
                             "connecting" => trf("{name} – connecting …", &[("name", &name)]),
+                            "reconnecting" => trf("{name} – reconnecting …", &[("name", &name)]),
                             _ => name,
                         };
                         let font = FontId::proportional(12.5);
@@ -865,7 +867,7 @@ impl App {
                         }
                         let dot = match tab.state {
                             "online" => t.success,
-                            "connecting" => t.warning,
+                            "connecting" | "reconnecting" => t.warning,
                             _ => t.text_muted,
                         };
                         ui.painter()
@@ -1532,6 +1534,27 @@ impl App {
             ));
             return;
         }
+        if let Some(r) = self.s.tab.waiting_reconnect() {
+            // Lost and waiting for the next automatic attempt: say when, offer now or stop.
+            let host = r.site.host.clone();
+            let status = reconnect_status(&self.s).unwrap_or_default();
+            ui.add(egui::Spinner::new().size(28.0).color(t.warning));
+            ui.add_space(10.0);
+            ui.label(RichText::new(trf("Connection to {host} lost", &[("host", &host)])).size(15.0));
+            ui.label(widgets::muted(t, status));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                // Centre the two buttons.
+                ui.add_space((ui.available_width() - 230.0).max(0.0) / 2.0);
+                if widgets::primary(ui, t, tr("Reconnect now")).clicked() {
+                    self.exec("site.reconnect", json!({}));
+                }
+                if widgets::secondary(ui, t, tr("Stop trying")).clicked() {
+                    self.exec("site.disconnect", json!({}));
+                }
+            });
+            return;
+        }
         icons::show(ui, Icon::Plug, 40.0, t.text_muted.gamma_multiply(0.7));
         ui.add_space(10.0);
         ui.label(RichText::new(tr("Not connected")).size(16.0).strong());
@@ -2008,7 +2031,10 @@ impl App {
     fn status_bar(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let (dot, text, lock) = match &self.s.tab.conn {
-                Conn::Off => (t.text_muted, tr("Not connected").to_string(), None),
+                Conn::Off => match reconnect_status(&self.s) {
+                    Some(text) => (t.warning, text, None),
+                    None => (t.text_muted, tr("Not connected").to_string(), None),
+                },
                 Conn::Connecting { site, .. } => {
                     (t.warning, trf("Connecting to {host} …", &[("host", &site.host)]), None)
                 }
@@ -2258,6 +2284,23 @@ struct PaletteItem {
     hint: Option<String>,
     command: Option<&'static str>,
     site: Option<u32>,
+}
+
+/// "Connection lost · next attempt in 5 s (2 of 5)" while an automatic reconnect is planned
+/// for the current tab.
+fn reconnect_status(s: &ftpcraft_engine::Session) -> Option<String> {
+    let r = s.tab.waiting_reconnect()?;
+    let secs = r.wait(s.now).unwrap_or_default().ceil() as u64;
+    let n = r.attempt + 1;
+    let max = ftpcraft_engine::reconnect::RECONNECT_DELAYS.len();
+    Some(trf(
+        "Connection lost · next attempt in {seconds} s ({n} of {max})",
+        &[
+            ("seconds", &secs.to_string()),
+            ("n", &n.to_string()),
+            ("max", &max.to_string()),
+        ],
+    ))
 }
 
 fn segs_empty(p: &ftpcraft_core::VPath) -> bool {

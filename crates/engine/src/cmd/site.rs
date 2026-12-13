@@ -2,10 +2,12 @@
 
 use super::*;
 
-pub(super) fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<Json> {
+pub(crate) fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str) -> Result<Json> {
     if site.host.trim().is_empty() {
         return err(tr("Please enter a host"));
     }
+    // Connecting (also to another server) ends a planned automatic reconnect.
+    s.tab.reconnect = None;
     s.selected_site = if site.id == 0 { s.selected_site } else { Some(site.id) };
     // Params for a retry, without anything secret or one-off.
     let mut retry = p.clone();
@@ -135,6 +137,7 @@ pub(super) fn connect_site(s: &mut Session, site: Site, p: &Json, command: &str)
         remember: trust == Some("remember"),
         save_password: p.get("savePassword").and_then(Json::as_bool) == Some(true) && site.auth == AuthKind::Password,
         spec,
+        reconnect: None,
     });
     s.tab.conn = Conn::Connecting { site, since: s.now };
     Ok(json!({"status": "connecting"}))
@@ -180,7 +183,25 @@ pub(super) fn disconnect(s: &mut Session, _: &Json) -> Result<Json> {
     Ok(json!({}))
 }
 
-pub(super) fn reconnect(s: &mut Session, _: &Json) -> Result<Json> {
+pub(super) fn reconnect(s: &mut Session, p: &Json) -> Result<Json> {
+    // After a lost connection: the same server and folder, right now (also while an
+    // automatic attempt is still planned). `p` may carry a password or host-key answer.
+    if matches!(s.tab.conn, Conn::Off)
+        && let Some(r) = s.tab.reconnect.take()
+    {
+        let r = crate::reconnect::Reconnect {
+            // A manual attempt does not start another automatic round.
+            attempt: crate::reconnect::RECONNECT_DELAYS.len(),
+            at: None,
+            ..r
+        };
+        let out = connect_site(s, r.site.clone(), p, "site.reconnect")?;
+        match s.tab.connect_ctx.as_mut() {
+            Some(ctx) => ctx.reconnect = Some(r),
+            None => s.tab.reconnect = Some(r),
+        }
+        return Ok(out);
+    }
     let site = match &s.tab.conn {
         Conn::Online { site } | Conn::Connecting { site, .. } => Some(site.clone()),
         Conn::Off => s.selected_site.and_then(|id| s.site(id).cloned()),

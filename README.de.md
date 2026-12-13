@@ -30,6 +30,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
   - Host-Keys und selbst signierte Zertifikate werden beim ersten Mal per Fingerprint bestätigt und danach festgehalten. Ein geänderter Schlüssel wird immer abgelehnt.
   - Passwörter liegen im Schlüsselbund des Systems oder, wenn du willst, im FTPCraft-Tresor, verschlüsselt mit einem Master-Passwort (Argon2id, XChaCha20-Poly1305). Nie im Klartext.
 - **Übertragungen:** Dateien und ganze Ordner, mehrere gleichzeitig. Mit Fortschritt, Pausieren und Fortsetzen ab der Abbruchstelle. Konfliktdialog, Drag & Drop, auch aus dem Datei-Explorer.
+- **Verbindet selbst neu:** Trennt der Server die Verbindung (Zeitüberschreitung, Neustart, Netzwerk), verbindet FTPCraft von allein neu, öffnet denselben Ordner und setzt unterbrochene Übertragungen fort. In den Einstellungen abschaltbar.
 - **Tabs:** mehrere Verbindungen gleichzeitig, jede mit eigenem lokalen und Server-Fenster. Die Warteschlange ist gemeinsam; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
 - **Server-Dateien bearbeiten** (F4): Die Datei öffnet sich im Standardprogramm oder einem Editor deiner Wahl. Nach dem Speichern lädt FTPCraft sie automatisch hoch, überschreibt aber nie eine Änderung, die jemand anderes inzwischen auf dem Server gemacht hat.
 - **Ordner vergleichen** (Strg+Umschalt+C): markiert in beiden Fenstern, was nur auf einer Seite liegt, neuer, älter oder anders groß ist; auf Wunsch nur die Unterschiede.

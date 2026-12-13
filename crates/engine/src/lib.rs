@@ -15,6 +15,7 @@ pub mod cmd;
 pub mod compare;
 pub mod demo;
 pub mod edit;
+pub mod reconnect;
 pub mod remote;
 pub mod store;
 pub mod sync;
@@ -313,6 +314,8 @@ pub struct Settings {
     pub sync_exclude: Vec<String>,
     /// AI agents (MCP) may run syncs, not only preview them. Never deletions.
     pub mcp_sync_run: bool,
+    /// Connect again on our own when the server drops the connection.
+    pub auto_reconnect: bool,
 }
 
 impl Default for Settings {
@@ -328,6 +331,7 @@ impl Default for Settings {
             edit_max_mb: 50,
             sync_exclude: sync::default_excludes(),
             mcp_sync_run: false,
+            auto_reconnect: true,
         }
     }
 }
@@ -387,6 +391,8 @@ pub struct Session {
     pub compare_only_diff: bool,
     /// Finished sync comparisons, newest last (a few are kept).
     pub sync_plans: Vec<sync::SyncPlan>,
+    /// Failed transfers whose server connection was gone; they continue after a reconnect.
+    pub(crate) lost_transfers: BTreeSet<u64>,
 }
 
 /// Something the UI (or CLI) should react to.
@@ -485,6 +491,9 @@ pub(crate) struct ConnectCtx {
     pub remember: bool,
     pub save_password: bool,
     pub spec: ConnectSpec,
+    /// Set when this connects again after a lost connection: open that folder, and on a
+    /// network error plan the next attempt.
+    pub reconnect: Option<reconnect::Reconnect>,
 }
 
 /// A listing generation no other pane ever had: caches keyed by generations (the comparison
@@ -579,6 +588,7 @@ impl Session {
             compare: false,
             compare_only_diff: false,
             sync_plans: Vec::new(),
+            lost_transfers: BTreeSet::new(),
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -948,6 +958,7 @@ impl Session {
         self.for_each_tab(|s| {
             let first_event = s.events.len();
             s.poll_worker();
+            s.poll_reconnect();
             if let Conn::Connecting { site, since } = &s.tab.conn
                 && s.tab.worker.is_none()
                 && s.now - since > 0.9

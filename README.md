@@ -30,6 +30,7 @@ The interface is in English and German (Settings → Language).
   - Host keys and self-signed certificates are confirmed by fingerprint the first time and pinned afterwards. A changed key is always refused.
   - Passwords are kept in the system keychain or, if you prefer, in FTPCraft's own vault, encrypted with a master password (Argon2id, XChaCha20-Poly1305). Never in plain text.
 - **Transfers:** files and whole folders, several at once, with progress, pause and resume from where they stopped. Conflict dialog, drag & drop, also from your file manager.
+- **Reconnects on its own:** if the server drops the connection (idle timeout, restart, network), FTPCraft connects again, opens the same folder and continues interrupted transfers. Can be switched off in the settings.
 - **Tabs:** several connections at once, each with its own local and server pane. One shared queue; transfers keep running when their tab is closed.
 - **Edit server files** (F4): the file opens in your default program or an editor of your choice. When you save, FTPCraft uploads it, but never overwrites a change someone else made on the server in the meantime.
 - **Compare folders** (Ctrl+Shift+C): both panes show what exists on one side only, what is newer, older or a different size; optionally only the differences.
