@@ -15,6 +15,7 @@ pub mod cmd;
 pub mod compare;
 pub mod demo;
 pub mod edit;
+pub mod filezilla;
 pub mod reconnect;
 pub mod remote;
 pub mod store;

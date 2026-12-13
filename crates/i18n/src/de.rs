@@ -731,6 +731,69 @@ pub static TABLE: &[(&str, &str)] = &[
     ("Stop trying", "Nicht mehr versuchen"),
     ("Lost connection", "Verbindung abgebrochen"),
     ("reconnect automatically", "automatisch neu verbinden"),
+    // ---- FileZilla import ----
+    (
+        "Could not read {path}: {detail}",
+        "{path} konnte nicht gelesen werden: {detail}",
+    ),
+    (
+        "FileZilla keeps its servers in sitemanager.xml; an exported file works too.",
+        "FileZilla speichert seine Server in sitemanager.xml; eine exportierte Datei geht auch.",
+    ),
+    (
+        "FileZilla used TLS only if available; imported as FTPS. If the server has no TLS, switch to FTP.",
+        "FileZilla nutzte TLS nur, wenn verfügbar; importiert als FTPS. Kann der Server kein TLS, auf FTP umstellen.",
+    ),
+    ("Find FileZilla server lists", "FileZilla-Serverlisten suchen"),
+    ("Found:", "Gefunden:"),
+    ("Import ({count})", "Importieren ({count})"),
+    ("Import from FileZilla…", "Aus FileZilla importieren …"),
+    ("Import servers from FileZilla", "Server aus FileZilla importieren"),
+    (
+        "Also import saved passwords ({count}) into: {place}",
+        "Gespeicherte Passwörter mit übernehmen ({count}) in: {place}",
+    ),
+    (
+        "Imported {count} servers from FileZilla",
+        "{count} Server aus FileZilla importiert",
+    ),
+    ("Load", "Laden"),
+    (
+        "Login with a cloud profile is not supported",
+        "Anmeldung über ein Cloud-Profil wird nicht unterstützt",
+    ),
+    (
+        "No FileZilla server list found on this computer; enter the path.",
+        "Keine FileZilla-Serverliste auf diesem Computer gefunden; bitte den Pfad eingeben.",
+    ),
+    ("No host", "Kein Host"),
+    ("Not a file: {path}", "Keine Datei: {path}"),
+    (
+        "Not a valid FileZilla file: {detail}",
+        "Keine gültige FileZilla-Datei: {detail}",
+    ),
+    (
+        "Password is protected by FileZilla's master password; FTPCraft asks when connecting.",
+        "Das Passwort ist mit dem FileZilla-Master-Passwort geschützt; FTPCraft fragt beim Verbinden danach.",
+    ),
+    ("Path to sitemanager.xml", "Pfad zu sitemanager.xml"),
+    ("Preview FileZilla import", "FileZilla-Import ansehen"),
+    (
+        "Protocol not supported (FileZilla type {n})",
+        "Protokoll wird nicht unterstützt (FileZilla-Typ {n})",
+    ),
+    ("The file contains no servers.", "Die Datei enthält keine Server."),
+    (
+        "The file has more than {max} servers",
+        "Die Datei enthält mehr als {max} Server",
+    ),
+    (
+        "The file is too large for a FileZilla server list",
+        "Die Datei ist zu groß für eine FileZilla-Serverliste",
+    ),
+    ("already in your list", "schon in deiner Liste"),
+    ("password encrypted", "Passwort verschlüsselt"),
+    ("with password", "mit Passwort"),
     // ---- synchronising (M9) ----
     ("AI agents (MCP)", "KI-Agenten (MCP)"),
     (
