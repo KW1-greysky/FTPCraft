@@ -14,18 +14,15 @@ impl Session {
                 } => self.on_connected(home, key_type, fingerprint),
                 Msg::Failed(e) => self.on_connect_failed(e),
                 Msg::Done { id, result } => self.on_done(id, result),
+                Msg::Lost(detail) if self.tab.worker.is_some() && self.is_online() => {
+                    // Logs while the line can still name the server, then plans a reconnect.
+                    self.on_lost(&detail);
+                    return;
+                }
                 Msg::Closed | Msg::Lost(_) => {
                     if self.tab.worker.is_some() {
-                        let was_online = self.is_online();
-                        // Log first, while the line can still name the server.
-                        if was_online {
-                            let msg = match &m {
-                                Msg::Lost(detail) => trf(
-                                    "The server closed the connection ({detail}). Reconnect with Ctrl+R.",
-                                    &[("detail", detail)],
-                                ),
-                                _ => tr("The connection was closed").to_string(),
-                            };
+                        if self.is_online() {
+                            let msg = tr("The connection was closed").to_string();
                             self.log(LogKind::Error, msg.clone());
                             self.events.push(Event::Error { message: msg });
                         }
@@ -113,10 +110,16 @@ impl Session {
         self.pools
             .entry(key.clone())
             .or_insert_with(|| transfer::Pool::new(spec, 8));
+        self.resume_lost(&key);
         self.tab.pool_key = Some(key);
         self.log(LogKind::Reply, trf("Logged in as {user}", &[("user", &ctx.site.user)]));
-        let target = match VPath::parse(&ctx.site.remote_dir) {
-            Ok(p) if !ctx.site.remote_dir.trim().is_empty() => p,
+        let target = match (&ctx.reconnect, VPath::parse(&ctx.site.remote_dir)) {
+            // Connected again after a loss: back to the folder the tab showed.
+            (Some(r), _) => {
+                self.log(LogKind::Info, tr("Reconnected").to_string());
+                r.dir.clone()
+            }
+            (None, Ok(p)) if !ctx.site.remote_dir.trim().is_empty() => p,
             _ => home.clone(),
         };
         self.tab.remote = Pane::new(target.clone());
@@ -141,6 +144,19 @@ impl Session {
         self.drop_connection();
         let Some(ctx) = ctx else { return };
         let site = &ctx.site;
+        // An automatic attempt that failed on the network: try again later. Anything else
+        // (password, host key) needs the user and is handled below as usual.
+        if let Some(r) = &ctx.reconnect
+            && let ConnectError::Timeout | ConnectError::Network(_) | ConnectError::Protocol(_) = &e
+        {
+            self.log_from(LogKind::Error, e.to_string(), site.name.clone());
+            self.reconnect_failed(r.clone());
+            return;
+        }
+        if let Some(r) = &ctx.reconnect {
+            // Keep server and folder: answering the question reruns `site.reconnect`.
+            self.tab.reconnect = Some(reconnect::Reconnect { at: None, ..r.clone() });
+        }
         match e {
             ConnectError::HostKeyUnknown { key_type, fingerprint } => {
                 self.log(

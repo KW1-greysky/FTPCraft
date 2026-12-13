@@ -2,6 +2,12 @@
 
 ## Unveröffentlicht
 
+- **Automatisch neu verbinden:** Trennt der Server eine Verbindung (Zeitüberschreitung, Neustart, Netzwerk), verbindet FTPCraft von selbst neu: nach 2, 5, 15, 30 und 60 Sekunden, danach Hinweis mit Strg+R. Der Tab öffnet wieder denselben Server-Ordner.
+  - Unterbrochene Übertragungen laufen danach an der Abbruchstelle weiter, auch solche, die wegen der getrennten Verbindung fehlgeschlagen waren.
+  - Während des Wartens zeigen Tab, Statusleiste und Server-Fenster den Countdown, mit „Jetzt verbinden“ und „Nicht mehr versuchen“. Trennen beendet die Versuche.
+  - Falsches Passwort oder geänderter Host-Key beenden die Versuche sofort und fragen wie gewohnt nach.
+  - Strg+R nach einem Abbruch verbindet mit genau diesem Server und Ordner (vorher: mit dem in der Liste gewählten Server).
+  - Einstellung „Verbindung abgebrochen: automatisch neu verbinden“ (Standard an; `settings.set {autoReconnect}`). MCP-`status` meldet `reconnecting`.
 - **README zweisprachig:** `README.md` auf Englisch, `README.de.md` auf Deutsch, mit Sprachumschalter; beide auch im Download-Paket. Neu: Download-Abschnitt, vollständige Tastenkürzel, Passwort-Tresor korrekt beschrieben, Screenshots je Sprache.
 - **Tastenkürzel (#4):** Strg+Umschalt+N öffnete „Neuer Server“ statt „Neuer Ordner“. egui erkennt Strg+N auch, wenn Umschalt gedrückt ist; Kürzel mit Umschalt werden jetzt immer zuerst geprüft.
 - **Windows-Icon:** `ftpcraft.exe` trägt jetzt das App-Icon; Explorer, Taskleiste und Verknüpfungen zeigen es statt des Standard-Programmsymbols. `ftpcraft --write-icon datei.ico` schreibt das Icon als `.ico` (7 Größen von 16 bis 256 Pixel).

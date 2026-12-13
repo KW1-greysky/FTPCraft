@@ -347,7 +347,14 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
     match name {
         "status" => {
             let conn = match &s.tab.conn {
-                Conn::Off => json!({"state": "disconnected"}),
+                Conn::Off => match s.tab.waiting_reconnect() {
+                    Some(r) => json!({
+                        "state": "reconnecting",
+                        "server": r.site.name,
+                        "next_attempt_in_s": r.wait(s.now).map(f64::ceil),
+                    }),
+                    None => json!({"state": "disconnected"}),
+                },
                 Conn::Connecting { site, .. } => json!({"state": "connecting", "server": site.name}),
                 Conn::Online { site } => json!({"state": "connected", "server": site.name, "protocol": site.protocol, "host": site.host}),
             };

@@ -110,6 +110,9 @@ pub enum XMsg {
     Failed {
         id: u64,
         error: String,
+        /// The connection to the server is gone (not a problem with this file). Such
+        /// transfers continue by themselves once the tab has reconnected.
+        lost: bool,
     },
     /// A permission job finished (possibly with some entries that could not be changed).
     Changed {
@@ -202,12 +205,35 @@ impl Pool {
     }
 }
 
-fn open(target: &Target) -> Result<Box<dyn Vfs>, String> {
+/// Open a connection. On failure: the error, and whether the server could not be reached at
+/// all (network, timeout) rather than refusing us (login, host key).
+fn open(target: &Target) -> Result<Box<dyn Vfs>, (String, bool)> {
     match target {
-        Target::Server(spec) => ftpcraft_protocol::connect(spec)
-            .map(|c| c.fs)
-            .map_err(|e| e.to_string()),
+        Target::Server(spec) => ftpcraft_protocol::connect(spec).map(|c| c.fs).map_err(|e| {
+            let unreachable = matches!(
+                e,
+                ftpcraft_protocol::ConnectError::Network(_)
+                    | ftpcraft_protocol::ConnectError::Timeout
+                    | ftpcraft_protocol::ConnectError::Protocol(_)
+            );
+            (e.to_string(), unreachable)
+        }),
         Target::Local => Ok(Box::new(ftpcraft_vfs::LocalFs::new())),
+    }
+}
+
+/// After a failed job: is the connection still alive? If not, drop it (the next job opens a
+/// fresh one) and mark the failure as `lost`, so the transfer continues after a reconnect.
+fn check_lost(msg: XMsg, conn: &mut Option<Box<dyn Vfs>>) -> XMsg {
+    match msg {
+        XMsg::Failed { id, error, lost: false } => {
+            let dead = conn.as_mut().is_none_or(|fs| fs.keepalive().is_err());
+            if dead {
+                *conn = None;
+            }
+            XMsg::Failed { id, error, lost: dead }
+        }
+        m => m,
     }
 }
 
@@ -218,6 +244,7 @@ fn run_chmod(fs: &mut dyn Vfs, job: &Job, mode: u32, scope: ChmodScope, out: &Se
         return XMsg::Failed {
             id,
             error: format!("{}: not a folder", job.remote),
+            lost: false,
         };
     };
     let mut last = Instant::now();
@@ -246,6 +273,7 @@ fn run_chmod(fs: &mut dyn Vfs, job: &Job, mode: u32, scope: ChmodScope, out: &Se
         Err(e) => XMsg::Failed {
             id,
             error: e.to_string(),
+            lost: false,
         },
     }
 }
@@ -278,6 +306,7 @@ fn run_sync(remote: &mut dyn Vfs, job: &Job, sj: &crate::sync::SyncJob, out: &Se
         Err(e) => XMsg::Failed {
             id,
             error: e.to_string(),
+            lost: false,
         },
     }
 }
@@ -309,81 +338,69 @@ fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
         if conn.is_none() {
             match open(&target) {
                 Ok(fs) => conn = Some(fs),
-                Err(error) => {
-                    let _ = out.send(XMsg::Failed { id: job.id, error });
+                Err((error, lost)) => {
+                    let _ = out.send(XMsg::Failed {
+                        id: job.id,
+                        error,
+                        lost,
+                    });
                     continue;
                 }
             }
         }
-        let Some(fs) = conn.as_mut() else { continue };
-        let id = job.id;
-        if let Some((mode, scope)) = job.chmod {
-            if out.send(run_chmod(fs.as_mut(), &job, mode, scope, &out)).is_err() {
-                return;
-            }
-            continue;
-        }
-        if let Some(sj) = &job.sync {
-            let msg = run_sync(fs.as_mut(), &job, sj, &out);
-            if matches!(&msg, XMsg::Failed { .. }) {
-                conn = None; // may be broken; the next job opens a fresh one
-            }
-            if out.send(msg).is_err() {
-                return;
-            }
-            continue;
-        }
-        // Edited files: never overwrite a change someone else made in the meantime.
-        if let Some(expected) = &job.expect {
-            match fresh_stamp(fs.as_mut(), &job.remote) {
-                Ok(Some(now)) if !expected.differs(&now) => {}
-                Ok(now) => {
-                    if out.send(XMsg::Conflict { id, now }).is_err() {
-                        return;
-                    }
-                    continue;
-                }
-                Err(e) => {
-                    if matches!(e, VfsError::Io(_)) {
-                        conn = None;
-                    }
-                    if out
-                        .send(XMsg::Failed {
-                            id,
-                            error: e.to_string(),
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                    continue;
-                }
-            }
-        }
-        let msg = match run(fs.as_mut(), &job, &out) {
-            Ok(()) => {
-                if job.report
-                    && let Ok(Some(stamp)) = fresh_stamp(fs.as_mut(), &job.remote)
-                {
-                    let _ = out.send(XMsg::Stat { id, stamp });
-                }
-                XMsg::Done { id }
-            }
-            Err((VfsError::Aborted, done)) => XMsg::Stopped { id, done },
-            Err((e, _)) => {
-                // The connection may be broken; open a fresh one for the next job.
-                if matches!(e, VfsError::Io(_)) {
-                    conn = None;
-                }
-                XMsg::Failed {
-                    id,
-                    error: e.to_string(),
-                }
-            }
-        };
-        if out.send(msg).is_err() {
+        let msg = run_job(&mut conn, &job, &out);
+        // A failure may mean the connection is gone: then the next job opens a fresh one.
+        if out.send(check_lost(msg, &mut conn)).is_err() {
             return;
         }
+    }
+}
+
+/// One job on an open connection: permissions, sync comparison or a transfer.
+fn run_job(conn: &mut Option<Box<dyn Vfs>>, job: &Job, out: &Sender<XMsg>) -> XMsg {
+    let id = job.id;
+    let Some(fs) = conn.as_mut() else {
+        return XMsg::Failed {
+            id,
+            error: "not connected".into(),
+            lost: true,
+        };
+    };
+    if let Some((mode, scope)) = job.chmod {
+        return run_chmod(fs.as_mut(), job, mode, scope, out);
+    }
+    if let Some(sj) = &job.sync {
+        return run_sync(fs.as_mut(), job, sj, out);
+    }
+    // Edited files: never overwrite a change someone else made in the meantime.
+    if let Some(expected) = &job.expect {
+        match fresh_stamp(fs.as_mut(), &job.remote) {
+            Ok(Some(now)) if !expected.differs(&now) => {}
+            Ok(now) => return XMsg::Conflict { id, now },
+            Err(e) => {
+                return XMsg::Failed {
+                    id,
+                    error: e.to_string(),
+                    lost: false,
+                };
+            }
+        }
+    }
+    match run(fs.as_mut(), job, out) {
+        Ok(()) => {
+            if job.report
+                && let Ok(Some(stamp)) = fresh_stamp(fs.as_mut(), &job.remote)
+            {
+                let _ = out.send(XMsg::Stat { id, stamp });
+            }
+            XMsg::Done { id }
+        }
+        Err((VfsError::Aborted, done)) => XMsg::Stopped { id, done },
+        Err((e, _)) => XMsg::Failed {
+            id,
+            error: e.to_string(),
+            lost: false,
+        },
     }
 }
 

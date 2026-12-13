@@ -865,6 +865,10 @@ impl App {
                 self.tab = BottomTab::Log;
             }
             "log" => self.tab = BottomTab::Log,
+            "reconnect" => {
+                ftpcraft_engine::reconnect::demo_lost(&mut self.s);
+                self.tab = BottomTab::Log;
+            }
             "compare" => {
                 self.exec("compare.toggle", json!({"on": true}));
             }

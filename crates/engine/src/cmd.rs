@@ -74,8 +74,9 @@ fn online(s: &Session) -> std::result::Result<(), String> {
     }
 }
 
+/// Also while an automatic reconnect is planned (disconnecting cancels it).
 fn connected_or_connecting(s: &Session) -> std::result::Result<(), String> {
-    if matches!(s.tab.conn, Conn::Off) {
+    if matches!(s.tab.conn, Conn::Off) && s.tab.waiting_reconnect().is_none() {
         Err(tr("Not connected").into())
     } else {
         Ok(())
@@ -126,12 +127,16 @@ fn log_remote(s: &mut Session, side: Side, line: String) {
     }
 }
 
+// ---- handlers, one file per area -----------------------------------------------------------
+
 mod files;
 mod pane;
 mod queue;
 mod settings;
 mod site;
 mod tabs;
+
+pub(crate) use site::connect_site;
 
 use files::*;
 use pane::*;

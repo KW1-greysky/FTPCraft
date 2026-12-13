@@ -141,12 +141,16 @@ impl Session {
                         t.state = TState::Queued;
                     }
                 }
-                transfer::XMsg::Failed { error, .. } => {
+                transfer::XMsg::Failed { error, lost, .. } => {
                     t.speed = 0.0;
                     t.ctl = None;
                     t.resume = true;
                     t.state = TState::Failed(error.clone());
                     failed.push(format!("{}: {error}", t.name));
+                    // Edited files have their own state and are not restarted behind their back.
+                    if lost && t.edit.is_none() {
+                        self.lost_transfers.insert(id);
+                    }
                 }
             }
         }

@@ -39,6 +39,17 @@ pub(super) fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
     if let Some(b) = p.get("mcpSyncRun").and_then(Json::as_bool) {
         s.settings.mcp_sync_run = b;
     }
+    if let Some(b) = p.get("autoReconnect").and_then(Json::as_bool) {
+        s.settings.auto_reconnect = b;
+        if !b {
+            // Stop planned attempts in every tab; server and folder stay known for Ctrl+R.
+            s.for_each_tab(|s| {
+                if let Some(r) = s.tab.reconnect.as_mut() {
+                    r.at = None;
+                }
+            });
+        }
+    }
     if let Some(n) = p.get("parallel").and_then(Json::as_u64) {
         s.settings.parallel = (n as usize).clamp(1, 8);
     }

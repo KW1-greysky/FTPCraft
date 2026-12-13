@@ -702,6 +702,35 @@ pub static TABLE: &[(&str, &str)] = &[
         "The server closed the connection ({detail}). Reconnect with Ctrl+R.",
         "Der Server hat die Verbindung getrennt ({detail}). Neu verbinden mit Strg+R.",
     ),
+    // ---- automatic reconnect ----
+    (
+        "The server closed the connection ({detail}). Reconnecting …",
+        "Der Server hat die Verbindung getrennt ({detail}). Verbinde neu …",
+    ),
+    (
+        "Reconnect attempt {n} of {max}",
+        "Neuer Verbindungsversuch {n} von {max}",
+    ),
+    ("Trying again in {seconds} s", "Nächster Versuch in {seconds} s"),
+    (
+        "Could not reconnect to {host}. Reconnect with Ctrl+R.",
+        "Neu verbinden mit {host} ist fehlgeschlagen. Erneut versuchen mit Strg+R.",
+    ),
+    ("Reconnected", "Wieder verbunden"),
+    (
+        "Continuing {count} interrupted transfers",
+        "{count} unterbrochene Übertragungen laufen weiter",
+    ),
+    ("{name} – reconnecting …", "{name} – verbinde neu …"),
+    ("Connection to {host} lost", "Verbindung zu {host} abgebrochen"),
+    (
+        "Connection lost · next attempt in {seconds} s ({n} of {max})",
+        "Verbindung abgebrochen · nächster Versuch in {seconds} s ({n} von {max})",
+    ),
+    ("Reconnect now", "Jetzt verbinden"),
+    ("Stop trying", "Nicht mehr versuchen"),
+    ("Lost connection", "Verbindung abgebrochen"),
+    ("reconnect automatically", "automatisch neu verbinden"),
     // ---- synchronising (M9) ----
     ("AI agents (MCP)", "KI-Agenten (MCP)"),
     (
