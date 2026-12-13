@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.0 (2026-12-13)
 
 - **Schnellvorschau** (Leertaste, auch im Kontextmenü und im Menü Datei): zeigt eine Textdatei oder ein Bild direkt in FTPCraft, lokal und auf dem Server. Pfeiltasten wandern zur nächsten Datei, Leertaste oder Esc schließt.
   - Text mit Zeilennummern, UTF-8 oder Latin-1; von großen Dateien werden nur die ersten 512 KB geladen (der Rest wird gar nicht erst übertragen). Binärdateien werden erkannt und nicht angezeigt.
