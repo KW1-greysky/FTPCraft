@@ -194,6 +194,28 @@ impl Vfs for LocalFs {
         r.map_err(|e| map_err(e, &p.to_string()))
     }
 
+    /// Regular files only: opening a named pipe or device would block or never end.
+    fn download(
+        &mut self,
+        from: &VPath,
+        offset: u64,
+        dst: &mut dyn std::io::Write,
+        progress: crate::Progress<'_>,
+    ) -> Result<u64> {
+        use std::io::{Seek, SeekFrom};
+        let p = from.to_string();
+        let os = Self::os_checked(from)?;
+        let meta = fs::metadata(&os).map_err(|e| map_err(e, &p))?;
+        if !meta.is_file() {
+            return Err(VfsError::Invalid(format!("not a file: {p}")));
+        }
+        let mut f = fs::File::open(&os).map_err(|e| map_err(e, &p))?;
+        if offset > 0 {
+            f.seek(SeekFrom::Start(offset)).map_err(|e| map_err(e, &p))?;
+        }
+        crate::copy_with_progress(&mut f, dst, progress)
+    }
+
     #[cfg(unix)]
     fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
@@ -251,6 +273,23 @@ mod tests {
         assert!(fs.mkdir(&inner, r"C:\escaped").is_err());
         assert!(!guard.path().join("escaped").exists());
         assert!(LocalFs::os_checked(&inner.join("nul.txt").unwrap_or_default()).is_err());
+    }
+
+    #[test]
+    fn download_reads_files_but_not_folders() {
+        let Some((guard, dir)) = tmp() else { return };
+        let _ = std::fs::write(guard.path().join("a.txt"), b"hello");
+        let _ = std::fs::create_dir(guard.path().join("sub"));
+        let mut fs = LocalFs::new();
+        let mut out = Vec::new();
+        let file = dir.join("a.txt").unwrap_or_default();
+        assert_eq!(fs.download(&file, 1, &mut out, &mut |_| true).ok(), Some(4));
+        assert_eq!(out, b"ello");
+        let sub = dir.join("sub").unwrap_or_default();
+        assert!(matches!(
+            fs.download(&sub, 0, &mut Vec::new(), &mut |_| true),
+            Err(VfsError::Invalid(_))
+        ));
     }
 
     #[test]

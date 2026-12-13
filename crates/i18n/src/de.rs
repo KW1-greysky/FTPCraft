@@ -917,4 +917,27 @@ pub static TABLE: &[(&str, &str)] = &[
         "{count} server names are not allowed on this computer and are skipped.",
         "{count} Namen vom Server sind auf diesem Computer nicht erlaubt und werden ausgelassen.",
     ),
+    // ---- quick preview ----
+    ("Preview", "Vorschau"),
+    ("Close preview", "Vorschau schließen"),
+    ("Show preview content", "Inhalt der Vorschau zeigen"),
+    ("Select one file to preview", "Eine Datei für die Vorschau auswählen"),
+    ("Loading …", "Wird geladen …"),
+    ("Folders have no preview", "Ordner haben keine Vorschau"),
+    ("No preview for this file type", "Keine Vorschau für diesen Dateityp"),
+    ("The file is empty", "Die Datei ist leer"),
+    (
+        "Only the first {size} are shown",
+        "Nur die ersten {size} werden gezeigt",
+    ),
+    (
+        "Too large for a preview ({size}; at most {max})",
+        "Zu groß für die Vorschau ({size}; höchstens {max})",
+    ),
+    ("Could not read the image: {detail}", "Bild nicht lesbar: {detail}"),
+    ("Unexpected answer from the server", "Unerwartete Antwort vom Server"),
+    (
+        "{close} or Esc closes · arrow keys show the next file",
+        "{close} oder Esc schließt · Pfeiltasten zeigen die nächste Datei",
+    ),
 ];

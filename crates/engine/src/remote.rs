@@ -17,6 +17,8 @@ pub enum Op {
     Chmod(VPath, String, u32),
     /// Set the mode on a folder and everything below it (see [`chmod_tree`]).
     ChmodTree(VPath, String, u32, ChmodScope),
+    /// Read the start of a file, at most this many bytes (quick preview).
+    Read(VPath, u64),
 }
 
 /// Which entries a recursive permission change touches.
@@ -68,6 +70,11 @@ pub enum OpOut {
         skipped: usize,
         errors: Vec<String>,
     },
+    /// File content from [`Op::Read`]; `truncated` when the file was longer.
+    Bytes {
+        data: Vec<u8>,
+        truncated: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -105,6 +112,7 @@ pub fn run_op(fs: &mut dyn Vfs, op: Op) -> Result<OpOut, VfsError> {
         Op::Rename(d, a, b) => fs.rename(&d, &a, &b).map(|()| OpOut::Done),
         Op::Chmod(d, n, m) => fs.set_mode(&d, &n, m).map(|()| OpOut::Done),
         Op::ChmodTree(d, n, m, scope) => chmod_tree(fs, &d, &n, m, scope),
+        Op::Read(p, max) => crate::preview::read_head(fs, &p, max),
         Op::Remove(d, names) => {
             let mut deleted = 0;
             let mut errors = Vec::new();
@@ -300,8 +308,11 @@ impl Worker {
                         Ok((id, op)) => {
                             let result = run_op(fs.as_mut(), op);
                             // A broken connection shows up as an I/O error: look whether
-                            // the server still answers at all.
-                            let check = matches!(result, Err(VfsError::Io(_)));
+                            // the server still answers at all. Also after a read that was
+                            // cut off (FTP aborts the transfer; not every server takes that
+                            // well).
+                            let check =
+                                matches!(result, Err(VfsError::Io(_)) | Ok(OpOut::Bytes { truncated: true, .. }));
                             if msg_tx.send(Msg::Done { id, result }).is_err() {
                                 return;
                             }

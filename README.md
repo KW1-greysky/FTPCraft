@@ -34,6 +34,7 @@ The interface is in English and German (Settings → Language).
 - **Reconnects on its own:** if the server drops the connection (idle timeout, restart, network), FTPCraft connects again, opens the same folder and continues interrupted transfers. Can be switched off in the settings.
 - **Tabs:** several connections at once, each with its own local and server pane. One shared queue; transfers keep running when their tab is closed.
 - **Edit server files** (F4): the file opens in your default program or an editor of your choice. When you save, FTPCraft uploads it, but never overwrites a change someone else made on the server in the meantime.
+- **Quick preview** (Space): look into a text file or an image, local or on the server, without opening an editor. Arrow keys go to the next file. Only the first 512 KB of a text file are fetched.
 - **Compare folders** (Ctrl+Shift+C): both panes show what exists on one side only, what is newer, older or a different size; optionally only the differences.
 - **Synchronize** (Transfer → Synchronize…): local → server or server → local, including subfolders, with a preview where you tick what should happen. Deleting only if you ask for it, with a second confirmation.
 - **Permissions**, also recursively (all, files only, folders only), by checkbox or number.
@@ -53,6 +54,7 @@ The interface is in English and German (Settings → Language).
 | Alt+← / Alt+→ | back / forward |
 | Del | delete (asks first; Enter confirms) |
 | F2 / F5 / F7 | rename / refresh / new folder |
+| Space | quick preview (Space or Esc closes it) |
 | F4 | open / edit a server file |
 | Tab | switch between local and server |
 | Esc | clear the selection or close a dialog |

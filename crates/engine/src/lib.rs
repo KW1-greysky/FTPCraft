@@ -16,6 +16,7 @@ pub mod compare;
 pub mod demo;
 pub mod edit;
 pub mod filezilla;
+pub mod preview;
 pub mod reconnect;
 pub mod remote;
 pub mod store;
@@ -394,6 +395,9 @@ pub struct Session {
     pub sync_plans: Vec<sync::SyncPlan>,
     /// Failed transfers whose server connection was gone; they continue after a reconnect.
     pub(crate) lost_transfers: BTreeSet<u64>,
+    /// The file shown in the quick preview (see [`preview`]).
+    pub preview: Option<preview::Preview>,
+    pub(crate) preview_seq: u64,
 }
 
 /// Something the UI (or CLI) should react to.
@@ -480,6 +484,10 @@ pub(crate) enum Pending {
     Op {
         side: Side,
         after: After,
+    },
+    /// Data for the quick preview with this id.
+    Preview {
+        id: u64,
     },
 }
 
@@ -590,6 +598,8 @@ impl Session {
             compare_only_diff: false,
             sync_plans: Vec::new(),
             lost_transfers: BTreeSet::new(),
+            preview: None,
+            preview_seq: 0,
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -872,7 +882,7 @@ impl Session {
     fn send(&mut self, op: Op, pending: Pending) -> Result<()> {
         let loading_side = match &pending {
             Pending::Navigate { side, .. } | Pending::Reload { side, .. } => Some(*side),
-            Pending::Op { .. } => None,
+            Pending::Op { .. } | Pending::Preview { .. } => None,
         };
         let Some(id) = self.tab.worker.as_mut().and_then(|w| w.send(op)) else {
             return err(tr("The connection was lost"));

@@ -426,4 +426,7 @@ pub fn scene(s: &mut Session, name: &str) {
     if matches!(name, "edits" | "editconflict") {
         crate::edit::demo_edits(s);
     }
+    if name == "preview" {
+        crate::preview::demo_preview(s);
+    }
 }

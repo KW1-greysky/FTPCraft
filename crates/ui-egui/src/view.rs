@@ -131,6 +131,7 @@ impl App {
         self.handle_events();
         self.save_ui_prefs();
         self.palette_overlay(ui, &t);
+        self.preview_overlay(ui, &t);
         self.dialogs(ui, &t);
         self.drag_ghost(ui, &t);
 
@@ -253,12 +254,61 @@ impl App {
                     }
                 }
             });
+            self.preview_keys(ui);
             self.keyboard_selection(ui);
+            self.preview_follow();
         }
         for id in fire {
             if self.enabled(id) {
                 self.run(id);
             }
+        }
+    }
+
+    /// Space opens the quick preview of the file under the cursor; Space or Esc closes it.
+    /// While type-ahead is collecting letters, Space belongs to the name being typed.
+    fn preview_keys(&mut self, ui: &mut Ui) {
+        if self.s.preview.is_some() {
+            let close = ui.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Space) | i.consume_key(Modifiers::NONE, Key::Escape)
+            });
+            if close {
+                self.exec("preview.close", json!({}));
+            }
+            return;
+        }
+        if !ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+            return;
+        }
+        if !self.type_ahead.0.is_empty() && self.s.now - self.type_ahead.1 <= 1.0 {
+            self.type_ahead.0.push(' ');
+            self.type_ahead.1 = self.s.now;
+            return;
+        }
+        let side = self.s.tab.focus;
+        let pane = self.s.pane(side);
+        let params = match self.cursor[side as usize].clone().filter(|c| pane.selected.contains(c)) {
+            Some(name) => json!({"side": side, "name": name}),
+            None => json!({"side": side}),
+        };
+        self.exec("file.preview", params);
+    }
+
+    /// The preview follows the cursor (arrow keys, type-ahead) to the next single file.
+    fn preview_follow(&mut self) {
+        let Some(p) = &self.s.preview else { return };
+        let side = self.s.tab.focus;
+        let pane = self.s.pane(side);
+        if pane.selected.len() != 1 {
+            return;
+        }
+        let Some(cur) = pane.anchor.clone().filter(|a| pane.selected.contains(a)) else {
+            return;
+        };
+        if (p.side, p.name.as_str(), &p.dir) != (side, cur.as_str(), &pane.path)
+            && self.exec("file.preview", json!({"side": side, "name": cur})).is_none()
+        {
+            self.exec("preview.close", json!({}));
         }
     }
 
@@ -1087,6 +1137,7 @@ impl App {
         let mut transfer: Option<Vec<String>> = None;
         let mut run_cmd: Option<&'static str> = None;
         let mut edit_file: Option<String> = None;
+        let mut preview_file: Option<String> = None;
         let mut click: Option<(usize, Modifiers, bool)> = None;
         let mut go_up = false;
         let parent_row = usize::from(!self.s.pane(side).path.is_root());
@@ -1215,6 +1266,16 @@ impl App {
                             open_dir = Some(n.name.clone());
                             ui.close();
                         }
+                        if !n.is_dir() {
+                            let label = format!("{}    {}", tr("Preview"), shortcut_text("Space"));
+                            if ui
+                                .add_enabled(side == Side::Local || online, egui::Button::new(label))
+                                .clicked()
+                            {
+                                preview_file = Some(n.name.clone());
+                                ui.close();
+                            }
+                        }
                         if side == Side::Remote && !n.is_dir() {
                             // Issue #3: "Open" is what people look for; it is the edit function.
                             let label = format!("{}    {}", tr("Open / edit"), shortcut_text("F4"));
@@ -1285,6 +1346,10 @@ impl App {
         }
         if let Some(name) = edit_file {
             self.exec("file.edit", json!({ "name": name }));
+        }
+        if let Some(name) = preview_file {
+            self.focus(side);
+            self.exec("file.preview", json!({"side": side, "name": name}));
         }
         if go_up {
             self.exec("pane.up", json!({"side": side}));

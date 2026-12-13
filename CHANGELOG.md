@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Schnellvorschau** (Leertaste, auch im Kontextmenü und im Menü Datei): zeigt eine Textdatei oder ein Bild direkt in FTPCraft, lokal und auf dem Server. Pfeiltasten wandern zur nächsten Datei, Leertaste oder Esc schließt.
+  - Text mit Zeilennummern, UTF-8 oder Latin-1; von großen Dateien werden nur die ersten 512 KB geladen (der Rest wird gar nicht erst übertragen). Binärdateien werden erkannt und nicht angezeigt.
+  - Bilder: PNG, JPEG, GIF, WebP, BMP, ICO bis 20 MB; große Bilder werden verkleinert, die echte Größe steht im Kopf. Kaputte Bilder zeigen eine Meldung.
+  - Server-Dateien kommen über die bestehende Verbindung im Hintergrund, die Oberfläche wartet nie. Nach einem abgebrochenen FTP-Lesen wird die Verbindung geprüft (bei Bedarf greift das automatische Neuverbinden).
+  - Befehle `file.preview {side?, name?}`, `preview.show`, `preview.close`.
+
 ## 0.4.0 (2026-12-13)
 
 - **Server aus FileZilla importieren** (Menü Server → „Aus FileZilla importieren …“): FTPCraft findet `sitemanager.xml` von selbst (Linux, Windows, unter WSL auch die Windows-Seite) oder nimmt einen Pfad, auch eine exportierte Datei.
