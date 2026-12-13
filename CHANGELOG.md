@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.4.0 (2026-12-13)
 
 - **Server aus FileZilla importieren** (Menü Server → „Aus FileZilla importieren …“): FTPCraft findet `sitemanager.xml` von selbst (Linux, Windows, unter WSL auch die Windows-Seite) oder nimmt einen Pfad, auch eine exportierte Datei.
   - Vorschau mit Kästchen; FileZilla-Ordner werden zu Gruppen, Server-Ordner und Anmeldeart werden übernommen. Was es schon gibt, ist nicht angehakt; nicht unterstützte Protokolle (z. B. S3) werden nur angezeigt.
