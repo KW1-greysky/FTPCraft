@@ -51,8 +51,12 @@ pub enum EditState {
     Watching,
     Uploading,
     /// The server file changed (or was deleted) since we last saw it; nothing was uploaded.
-    Conflict { deleted: bool },
-    Failed { error: String },
+    Conflict {
+        deleted: bool,
+    },
+    Failed {
+        error: String,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -187,7 +191,8 @@ pub fn launch(path: &Path, editor: &str) -> std::result::Result<(), String> {
         } else {
             program
         };
-        let file = wslpath("-w", path.as_os_str()).ok_or_else(|| tr("Could not find the editor program").to_string())?;
+        let file =
+            wslpath("-w", path.as_os_str()).ok_or_else(|| tr("Could not find the editor program").to_string())?;
         (program, std::ffi::OsString::from(file))
     } else {
         (program, path.as_os_str().to_owned())
@@ -477,12 +482,7 @@ pub fn demo_edits(s: &mut Session) {
     let rows = [
         ("index.html", EditState::Watching, false, 3),
         ("style.css", EditState::Uploading, true, 1),
-        (
-            ".htaccess",
-            EditState::Conflict { deleted: false },
-            true,
-            0,
-        ),
+        (".htaccess", EditState::Conflict { deleted: false }, true, 0),
         ("config.php", EditState::Downloading, false, 0),
     ];
     for (name, state, dirty, uploads) in rows {
@@ -522,7 +522,9 @@ impl Drop for Session {
 
 pub(crate) fn file_edit(s: &mut Session, p: &Json) -> Result<Json> {
     if s.demo {
-        return err(tr("Editing server files works with real servers only, not in demo mode."));
+        return err(tr(
+            "Editing server files works with real servers only, not in demo mode.",
+        ));
     }
     let name = match p.get("name").and_then(Json::as_str) {
         Some(n) => n.to_string(),
@@ -567,13 +569,19 @@ pub(crate) fn file_edit(s: &mut Session, p: &Json) -> Result<Json> {
         return Ok(json!({"id": id, "status": "open"}));
     }
     if s.edits.len() >= MAX_EDITS {
-        return err(trf("At most {count} files can be edited at once", &[("count", &MAX_EDITS.to_string())]));
+        return err(trf(
+            "At most {count} files can be edited at once",
+            &[("count", &MAX_EDITS.to_string())],
+        ));
     }
     let root = match &s.edit_root {
         Some(r) => r.clone(),
         None => {
             let r = make_root().map_err(|e| {
-                EngineError(trf("Could not create a temporary folder: {detail}", &[("detail", &e.to_string())]))
+                EngineError(trf(
+                    "Could not create a temporary folder: {detail}",
+                    &[("detail", &e.to_string())],
+                ))
             })?;
             s.edit_root = Some(r.clone());
             r
@@ -582,8 +590,12 @@ pub(crate) fn file_edit(s: &mut Session, p: &Json) -> Result<Json> {
     let id = s.next_id;
     s.next_id += 1;
     let dir = root.join(id.to_string());
-    std::fs::create_dir(&dir)
-        .map_err(|e| EngineError(trf("Could not create a temporary folder: {detail}", &[("detail", &e.to_string())])))?;
+    std::fs::create_dir(&dir).map_err(|e| {
+        EngineError(trf(
+            "Could not create a temporary folder: {detail}",
+            &[("detail", &e.to_string())],
+        ))
+    })?;
     let server = s.online_site().map(|x| x.name.clone()).unwrap_or_default();
     s.edits.push(Edit {
         id,
@@ -610,7 +622,10 @@ pub(crate) fn file_edit(s: &mut Session, p: &Json) -> Result<Json> {
     });
     let idx = s.edits.len() - 1;
     s.queue_edit(idx, Direction::Download, None);
-    s.log(LogKind::Command, trf("Downloading for editing: {name}", &[("name", &name)]));
+    s.log(
+        LogKind::Command,
+        trf("Downloading for editing: {name}", &[("name", &name)]),
+    );
     Ok(json!({"id": id, "status": "downloading"}))
 }
 
@@ -759,6 +774,9 @@ mod tests {
             modified: t.checked_add(jiff::SignedDuration::from_secs(1)).ok(),
             ..a
         }));
-        assert!(!a.differs(&Stamp { modified: None, ..a }), "no time: only the size counts");
+        assert!(
+            !a.differs(&Stamp { modified: None, ..a }),
+            "no time: only the size counts"
+        );
     }
 }

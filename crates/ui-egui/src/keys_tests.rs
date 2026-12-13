@@ -142,7 +142,10 @@ fn right_click_on_empty_space_opens_the_folder_menu() {
     steps(&mut h, 2);
 
     click_at(&mut h, row.center(), egui::PointerButton::Secondary);
-    assert!(h.query_by_label_contains("Rename…").is_some(), "a file keeps its own menu");
+    assert!(
+        h.query_by_label_contains("Rename…").is_some(),
+        "a file keeps its own menu"
+    );
     assert!(h.query_by_label_contains("Copy folder path").is_none());
     // As in any desktop app, a click outside closes an open menu (and does nothing else).
     click_at(&mut h, empty, egui::PointerButton::Primary);
@@ -151,7 +154,10 @@ fn right_click_on_empty_space_opens_the_folder_menu() {
     select(&mut h, Side::Local, &["robots.txt"]);
     steps(&mut h, 1);
     click_at(&mut h, empty, egui::PointerButton::Primary);
-    assert!(selected(&h, Side::Local).is_empty(), "a click on empty space clears the selection");
+    assert!(
+        selected(&h, Side::Local).is_empty(),
+        "a click on empty space clears the selection"
+    );
 }
 
 /// Issue #3: a server file's menu offers "Open".
@@ -159,9 +165,12 @@ fn right_click_on_empty_space_opens_the_folder_menu() {
 fn server_files_can_be_opened_from_the_menu() {
     let mut h = harness();
     steps(&mut h, 3);
-    let row = h.get_all_by_label("index.html").map(|n| n.rect()).fold(None, |a: Option<egui::Rect>, r| {
-        Some(a.map_or(r, |a| if r.left() > a.left() { r } else { a }))
-    });
+    let row = h
+        .get_all_by_label("index.html")
+        .map(|n| n.rect())
+        .fold(None, |a: Option<egui::Rect>, r| {
+            Some(a.map_or(r, |a| if r.left() > a.left() { r } else { a }))
+        });
     let Some(row) = row else { return };
     click_at(&mut h, row.center(), egui::PointerButton::Secondary);
     assert!(h.query_by_label_contains("Open / edit").is_some());

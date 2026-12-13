@@ -60,8 +60,7 @@ impl Stamp {
     /// Someone else changed the file. Without a modification time (some FTP servers) only the
     /// size can tell.
     pub fn differs(&self, now: &Stamp) -> bool {
-        self.size != now.size
-            || matches!((self.modified, now.modified), (Some(a), Some(b)) if a != b)
+        self.size != now.size || matches!((self.modified, now.modified), (Some(a), Some(b)) if a != b)
     }
 }
 
@@ -348,7 +347,13 @@ fn worker(target: Target, jobs: Arc<Mutex<Receiver<Job>>>, out: Sender<XMsg>) {
                     if matches!(e, VfsError::Io(_)) {
                         conn = None;
                     }
-                    if out.send(XMsg::Failed { id, error: e.to_string() }).is_err() {
+                    if out
+                        .send(XMsg::Failed {
+                            id,
+                            error: e.to_string(),
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                     continue;

@@ -222,7 +222,8 @@ pub fn build_plan(
             return Err(VfsError::Aborted);
         }
         let join = |root: &VPath| -> std::result::Result<VPath, VfsError> {
-            rel.iter().try_fold(root.clone(), |p, n| p.join(n).map_err(VfsError::from))
+            rel.iter()
+                .try_fold(root.clone(), |p, n| p.join(n).map_err(VfsError::from))
         };
         let l = local.list(&join(local_root)?)?;
         let r = remote.list(&join(remote_root)?)?;
@@ -239,8 +240,7 @@ pub fn build_plan(
         };
         body.seen += src.len() + dst.len();
         let keep = |e: &Entry| e.kind != EntryKind::Symlink && !excluded(&e.name, &opt.exclude);
-        let dst_by_name: HashMap<&str, &Entry> =
-            dst.iter().filter(|e| keep(e)).map(|e| (e.name.as_str(), e)).collect();
+        let dst_by_name: HashMap<&str, &Entry> = dst.iter().filter(|e| keep(e)).map(|e| (e.name.as_str(), e)).collect();
         let path_of = |name: &str| {
             let mut v = rel.clone();
             v.push(name.to_string());
@@ -341,7 +341,10 @@ impl Session {
             done: false,
         };
         let n = plan.body.items.len().to_string();
-        self.log(LogKind::Info, trf("Comparison finished: {count} differences", &[("count", &n)]));
+        self.log(
+            LogKind::Info,
+            trf("Comparison finished: {count} differences", &[("count", &n)]),
+        );
         self.sync_plans.push(plan);
         if self.sync_plans.len() > MAX_PLANS {
             self.sync_plans.remove(0);
@@ -452,7 +455,10 @@ pub(crate) fn sync_plan(s: &mut Session, p: &Json) -> Result<Json> {
         Direction::Upload => (local_root.to_string(), remote_root.to_string()),
         Direction::Download => (remote_root.to_string(), local_root.to_string()),
     };
-    s.log(LogKind::Command, trf("Comparing {from} with {to}", &[("from", &from), ("to", &to)]));
+    s.log(
+        LogKind::Command,
+        trf("Comparing {from} with {to}", &[("from", &from), ("to", &to)]),
+    );
     s.transfers.push(Transfer {
         id,
         direction: options.direction,
@@ -538,8 +544,16 @@ pub(crate) fn sync_run(s: &mut Session, p: &Json) -> Result<Json> {
         let local_os = ftpcraft_vfs::LocalFs::os_checked(&local).map_err(EngineError::from)?;
         let name = rel.last().copied().unwrap_or_default().to_string();
         let (from, to, to_dir) = match plan.direction {
-            Direction::Upload => (local.to_string(), remote.to_string(), remote.parent().unwrap_or_default()),
-            Direction::Download => (remote.to_string(), local.to_string(), local.parent().unwrap_or_default()),
+            Direction::Upload => (
+                local.to_string(),
+                remote.to_string(),
+                remote.parent().unwrap_or_default(),
+            ),
+            Direction::Download => (
+                remote.to_string(),
+                local.to_string(),
+                local.parent().unwrap_or_default(),
+            ),
         };
         let tid = s.next_id;
         s.next_id += 1;
@@ -685,7 +699,10 @@ mod tests {
         );
         assert!(find(&b, ".git").is_none(), "excluded");
         assert_eq!(b.kind_conflicts, vec!["clash".to_string()]);
-        assert!(b.items.iter().all(|i| i.action != Action::Delete), "deleting was not asked for");
+        assert!(
+            b.items.iter().all(|i| i.action != Action::Delete),
+            "deleting was not asked for"
+        );
         assert!(!b.incomplete);
     }
 

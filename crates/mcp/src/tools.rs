@@ -328,7 +328,10 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
     let p = srv.policy.clone();
     let s = &mut srv.session;
     // Tools hidden by the policy are refused even if called directly.
-    if !definitions(&p, s.settings.mcp_sync_run).iter().any(|t| t["name"] == name) {
+    if !definitions(&p, s.settings.mcp_sync_run)
+        .iter()
+        .any(|t| t["name"] == name)
+    {
         return Err(match name {
             "upload" | "make_remote_dir" | "rename_remote" | "chmod_remote" => {
                 p.change(name).err().map(|d| d.0).unwrap_or_default()
