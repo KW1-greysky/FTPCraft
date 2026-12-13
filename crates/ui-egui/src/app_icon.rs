@@ -1,5 +1,6 @@
 //! The app icon, drawn in code: a rounded blue square with an upload arrow.
-//! Used for the window icon and exported as PNG for packages (`ftpcraft --write-icon`).
+//! Used for the window icon and exported for packages: PNG (`ftpcraft --write-icon x.png`) or
+//! Windows `.ico` (`--write-icon x.ico`, checked in as `apps/ftpcraft/assets/ftpcraft.ico`).
 
 /// RGBA pixels, `size`×`size`.
 pub fn rgba(size: u32) -> Vec<u8> {
@@ -56,4 +57,95 @@ pub fn icon_data() -> egui::IconData {
 pub fn write_png(path: &std::path::Path, size: u32) -> Result<(), String> {
     let img = image::RgbaImage::from_raw(size, size, rgba(size)).ok_or("invalid icon buffer")?;
     img.save(path).map_err(|e| e.to_string())
+}
+
+/// Sizes in the Windows `.ico` (Explorer, taskbar, Alt+Tab at 100–200 % scaling).
+pub const ICO_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+
+/// The icon as a Windows `.ico` file: one PNG-compressed image per size in [`ICO_SIZES`]
+/// (supported since Windows Vista).
+pub fn ico_bytes() -> Result<Vec<u8>, String> {
+    let mut pngs = Vec::with_capacity(ICO_SIZES.len());
+    for size in ICO_SIZES {
+        let img = image::RgbaImage::from_raw(size, size, rgba(size)).ok_or("invalid icon buffer")?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        pngs.push((size, png.into_inner()));
+    }
+    let count = u16::try_from(pngs.len()).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    // ICONDIR: reserved, type 1 = icon, image count.
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    let mut offset = 6 + 16 * pngs.len();
+    for (size, png) in &pngs {
+        // ICONDIRENTRY: width and height (0 means 256), no palette, 1 plane, 32 bits per pixel.
+        let side = u8::try_from(*size).unwrap_or(0);
+        out.extend_from_slice(&[side, side, 0, 0]);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        let len = u32::try_from(png.len()).map_err(|e| e.to_string())?;
+        let at = u32::try_from(offset).map_err(|e| e.to_string())?;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&at.to_le_bytes());
+        offset += png.len();
+    }
+    for (_, png) in pngs {
+        out.extend_from_slice(&png);
+    }
+    Ok(out)
+}
+
+/// Save the icon as PNG (`size`×`size`), or as a Windows `.ico` with all sizes if the path
+/// ends in `.ico`.
+pub fn write_icon(path: &std::path::Path, size: u32) -> Result<(), String> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ico")) {
+        std::fs::write(path, ico_bytes()?).map_err(|e| e.to_string())
+    } else {
+        write_png(path, size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn u16_at(b: &[u8], i: usize) -> Option<u16> {
+        Some(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?]))
+    }
+
+    fn u32_at(b: &[u8], i: usize) -> Option<u32> {
+        Some(u32::from_le_bytes([
+            *b.get(i)?,
+            *b.get(i + 1)?,
+            *b.get(i + 2)?,
+            *b.get(i + 3)?,
+        ]))
+    }
+
+    #[test]
+    fn ico_has_every_size_as_png() {
+        let b = ico_bytes().unwrap_or_default();
+        assert_eq!(u16_at(&b, 2), Some(1));
+        assert_eq!(u16_at(&b, 4), Some(ICO_SIZES.len() as u16));
+        for (i, size) in ICO_SIZES.iter().enumerate() {
+            let e = 6 + 16 * i;
+            let side = if *size == 256 { 0 } else { *size as u8 };
+            assert_eq!(b.get(e), Some(&side));
+            let len = u32_at(&b, e + 8).unwrap_or(0) as usize;
+            let at = u32_at(&b, e + 12).unwrap_or(0) as usize;
+            let png = b.get(at..at + len).unwrap_or_default();
+            assert!(png.starts_with(b"\x89PNG"), "entry {i} is not a PNG");
+        }
+    }
+
+    #[test]
+    fn checked_in_windows_icon_is_current() {
+        // apps/ftpcraft/assets/ftpcraft.ico is embedded into ftpcraft.exe. After changing the
+        // drawing, regenerate it: cargo run -p ftpcraft -- --write-icon apps/ftpcraft/assets/ftpcraft.ico
+        let file = include_bytes!("../../../apps/ftpcraft/assets/ftpcraft.ico");
+        assert!(ico_bytes().is_ok_and(|b| b == file), "ftpcraft.ico is outdated");
+    }
 }

@@ -4,6 +4,8 @@
 
 - **README zweisprachig:** `README.md` auf Englisch, `README.de.md` auf Deutsch, mit Sprachumschalter; beide auch im Download-Paket. Neu: Download-Abschnitt, vollständige Tastenkürzel, Passwort-Tresor korrekt beschrieben, Screenshots je Sprache.
 - **Tastenkürzel (#4):** Strg+Umschalt+N öffnete „Neuer Server“ statt „Neuer Ordner“. egui erkennt Strg+N auch, wenn Umschalt gedrückt ist; Kürzel mit Umschalt werden jetzt immer zuerst geprüft.
+- **Windows-Icon:** `ftpcraft.exe` trägt jetzt das App-Icon; Explorer, Taskleiste und Verknüpfungen zeigen es statt des Standard-Programmsymbols. `ftpcraft --write-icon datei.ico` schreibt das Icon als `.ico` (7 Größen von 16 bis 256 Pixel).
+- **Intern:** Engine aufgeräumt, ohne Änderung im Verhalten: Befehle nach Bereichen in eigenen Dateien (`cmd/site.rs`, `tabs.rs`, `pane.rs`, `files.rs`, `queue.rs`, `settings.rs`), Tabs, Hintergrundnachrichten, Übertragungsstart und Passwörter aus `lib.rs` ausgelagert, Tests nach Themen aufgeteilt. Die Oberfläche setzt den Fenster-Fokus jetzt über den Befehl `pane.focus`.
 
 ## 0.3.1 (2026-12-11)
 

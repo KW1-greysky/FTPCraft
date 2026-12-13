@@ -27,7 +27,7 @@ fn main() -> eframe::Result {
             "--demo" => opts.demo = true,
             "--write-icon" => {
                 let path = args.next().unwrap_or_else(|| "ftpcraft.png".into());
-                return match ftpcraft_ui_egui::app_icon::write_png(std::path::Path::new(&path), 512) {
+                return match ftpcraft_ui_egui::app_icon::write_icon(std::path::Path::new(&path), 512) {
                     Ok(()) => Ok(()),
                     Err(e) => {
                         eprintln!("{e}");
