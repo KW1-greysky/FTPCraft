@@ -125,7 +125,14 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
         Icon::Edit => {
             // Pencil from top right to bottom left, with its tip and a line to write on.
             p.add(Shape::line(
-                vec![at(10.5, 2.5), at(13.5, 5.5), at(5.5, 13.5), at(2.5, 13.5), at(2.5, 10.5), at(10.5, 2.5)],
+                vec![
+                    at(10.5, 2.5),
+                    at(13.5, 5.5),
+                    at(5.5, 13.5),
+                    at(2.5, 13.5),
+                    at(2.5, 10.5),
+                    at(10.5, 2.5),
+                ],
                 st,
             ));
             p.line_segment([at(9.0, 4.0), at(12.0, 7.0)], st);

@@ -8,6 +8,8 @@
 !/docs/MCP.md
 !/docs/images/
 /dist/
+# Local code knowledge graph (graphify)
+/graphify-out/
 
 # Never commit credentials or runtime config (the app keeps these in ~/.config)
 .env

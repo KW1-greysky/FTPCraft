@@ -752,14 +752,17 @@ impl App {
         header(ui, t, Icon::Refresh, t.accent, tr("Synchronize folders"));
         let local = self.s.tab.local.path.to_string();
         let remote = self.s.tab.remote.path.to_string();
-        egui::Grid::new("sync-folders").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
-            ui.label(widgets::muted(t, tr("Local")));
-            ui.label(&local);
-            ui.end_row();
-            ui.label(widgets::muted(t, tr("Server")));
-            ui.label(&remote);
-            ui.end_row();
-        });
+        egui::Grid::new("sync-folders")
+            .num_columns(2)
+            .spacing(vec2(12.0, 6.0))
+            .show(ui, |ui| {
+                ui.label(widgets::muted(t, tr("Local")));
+                ui.label(&local);
+                ui.end_row();
+                ui.label(widgets::muted(t, tr("Server")));
+                ui.label(&remote);
+                ui.end_row();
+            });
         ui.add_space(10.0);
         widgets::segmented(
             ui,
@@ -790,7 +793,10 @@ impl App {
         let ex = self.s.settings.sync_exclude.join(", ");
         ui.label(widgets::muted(
             t,
-            trf("Skipped: {names} (change in the settings)", &[("names", if ex.is_empty() { "—" } else { &ex })]),
+            trf(
+                "Skipped: {names} (change in the settings)",
+                &[("names", if ex.is_empty() { "—" } else { &ex })],
+            ),
         ));
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
@@ -798,7 +804,10 @@ impl App {
                 let direction = if *upload { "upload" } else { "download" };
                 let mode = if *sizes_only { "size" } else { "time" };
                 if self
-                    .exec("sync.plan", json!({"direction": direction, "mode": mode, "delete": *delete}))
+                    .exec(
+                        "sync.plan",
+                        json!({"direction": direction, "mode": mode, "delete": *delete}),
+                    )
                     .is_some()
                 {
                     out = Outcome::Close;
@@ -842,7 +851,9 @@ impl App {
                 t,
                 Icon::Warning,
                 t.warning,
-                tr("The comparison stopped at a limit (folder depth or number of entries). Some files were not looked at, so nothing can be deleted."),
+                tr(
+                    "The comparison stopped at a limit (folder depth or number of entries). Some files were not looked at, so nothing can be deleted.",
+                ),
             );
             ui.add_space(6.0);
         }
@@ -869,7 +880,13 @@ impl App {
         }
         if items.is_empty() {
             ui.add_space(8.0);
-            notice(ui, t, Icon::Check, t.success, tr("Nothing to do: the target is up to date."));
+            notice(
+                ui,
+                t,
+                Icon::Check,
+                t.success,
+                tr("Nothing to do: the target is up to date."),
+            );
             let mut out = Outcome::Keep;
             footer(ui, |ui| {
                 if widgets::primary(ui, t, tr("Close")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1006,12 +1023,7 @@ impl App {
             }
         });
         if run {
-            let picked: Vec<usize> = chosen
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| **c)
-                .map(|(i, _)| i)
-                .collect();
+            let picked: Vec<usize> = chosen.iter().enumerate().filter(|(_, c)| **c).map(|(i, _)| i).collect();
             if self
                 .exec(
                     "sync.run",

@@ -458,7 +458,8 @@ impl Vfs for SftpFs {
     /// keepalive configured at connect is not sent between operations on its own.)
     fn keepalive(&mut self) -> ftpcraft_vfs::Result<()> {
         let sftp = &self.sftp;
-        self.run("keepalive", async { sftp.canonicalize(".").await }).map(|_| ())
+        self.run("keepalive", async { sftp.canonicalize(".").await })
+            .map(|_| ())
     }
 
     fn upload(

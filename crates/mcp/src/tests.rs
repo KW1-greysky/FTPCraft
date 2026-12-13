@@ -151,7 +151,11 @@ fn sync_preview_always_running_only_when_the_user_allows_it() {
         .as_array()
         .map(|a| a.iter().filter_map(|i| i["path"].as_str()).collect())
         .unwrap_or_default();
-    assert_eq!(paths, vec!["upload.txt"], "index.html is only on the server: never planned for deletion");
+    assert_eq!(
+        paths,
+        vec!["upload.txt"],
+        "index.html is only on the server: never planned for deletion"
+    );
     assert_eq!(v["can_run"], json!(false));
     let id = v["plan_id"].as_u64().unwrap_or(0);
 
@@ -179,7 +183,10 @@ fn sync_preview_always_running_only_when_the_user_allows_it() {
     let (ok, v) = call(s, "sync_run", json!({"plan_id": id}));
     assert!(ok, "{v}");
     assert_eq!(v["copied"], json!(1));
-    assert_eq!(std::fs::read(remote_file("upload.txt")).ok(), Some(b"from agent".to_vec()));
+    assert_eq!(
+        std::fs::read(remote_file("upload.txt")).ok(),
+        Some(b"from agent".to_vec())
+    );
     assert!(remote_file("index.html").exists());
 
     // A changed file would replace the server's: not without --allow-destructive.
@@ -188,8 +195,14 @@ fn sync_preview_always_running_only_when_the_user_allows_it() {
     assert!(ok, "{v}");
     let (ok, v) = call(s, "sync_run", json!({"plan_id": v["plan_id"]}));
     assert!(ok, "{v}");
-    assert_eq!((v["copied"].clone(), v["skipped_overwrites"].clone()), (json!(0), json!(1)));
-    assert_eq!(std::fs::read(remote_file("upload.txt")).ok(), Some(b"from agent".to_vec()));
+    assert_eq!(
+        (v["copied"].clone(), v["skipped_overwrites"].clone()),
+        (json!(0), json!(1))
+    );
+    assert_eq!(
+        std::fs::read(remote_file("upload.txt")).ok(),
+        Some(b"from agent".to_vec())
+    );
     let _ = (&e.srv, &e.write);
 }
 

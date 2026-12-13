@@ -430,6 +430,13 @@ impl App {
         self.notice = Some((text.into(), self.s.now + 5.0));
     }
 
+    /// Focus a pane through the `pane.focus` command, so the CLI and MCP see the same state.
+    pub(crate) fn focus(&mut self, side: Side) {
+        if self.s.tab.focus != side {
+            self.exec("pane.focus", json!({ "side": side }));
+        }
+    }
+
     /// Run an engine command. Errors are shown in the status bar; results that need a
     /// follow-up (host key, conflicts) open the matching dialog.
     pub fn exec(&mut self, id: &str, params: Json) -> Option<Json> {
@@ -787,7 +794,7 @@ impl App {
             "site" => self.run("site.edit"),
             "settings" => self.dialog = Some(Dialog::Settings),
             "delete" => {
-                self.s.tab.focus = Side::Local;
+                self.focus(Side::Local);
                 self.run("file.delete");
             }
             "permissions" => {

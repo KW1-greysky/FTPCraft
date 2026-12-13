@@ -103,9 +103,7 @@ fn pair(a: &Entry, b: &Entry, times: bool) -> (Cmp, Cmp) {
         (true, false) | (false, true) => return (Cmp::Kind, Cmp::Kind),
         _ => {}
     }
-    if times
-        && let (Some(ta), Some(tb)) = (a.modified, b.modified)
-    {
+    if times && let (Some(ta), Some(tb)) = (a.modified, b.modified) {
         let diff = ta.as_second() - tb.as_second();
         if diff > TIME_TOLERANCE_SECS {
             return (Cmp::Newer, Cmp::Older);
@@ -241,8 +239,14 @@ mod tests {
         let get = |m: &HashMap<String, Cmp>, n: &str| m.get(n).copied();
         assert_eq!(get(&l, "same.html"), Some(Cmp::Same));
         assert_eq!(get(&l, "close.html"), Some(Cmp::Same), "within the tolerance");
-        assert_eq!((get(&l, "newer.css"), get(&r, "newer.css")), (Some(Cmp::Newer), Some(Cmp::Older)));
-        assert_eq!((get(&l, "older.js"), get(&r, "older.js")), (Some(Cmp::Older), Some(Cmp::Newer)));
+        assert_eq!(
+            (get(&l, "newer.css"), get(&r, "newer.css")),
+            (Some(Cmp::Newer), Some(Cmp::Older))
+        );
+        assert_eq!(
+            (get(&l, "older.js"), get(&r, "older.js")),
+            (Some(Cmp::Older), Some(Cmp::Newer))
+        );
         assert_eq!(get(&r, "size.txt"), Some(Cmp::Size));
         assert_eq!(get(&l, "only-local.md"), Some(Cmp::Only));
         assert_eq!(get(&r, "only-remote.php"), Some(Cmp::Only));
@@ -256,7 +260,11 @@ mod tests {
         let local = vec![file("a", 10, Some(5_000)), file("b", 10, None)];
         let remote = vec![file("a", 10, Some(1_000)), file("b", 11, Some(1_000))];
         let (l, _) = compare(&local, &remote, false);
-        assert_eq!(l.get("a"), Some(&Cmp::Same), "an hour apart, but times are not comparable");
+        assert_eq!(
+            l.get("a"),
+            Some(&Cmp::Same),
+            "an hour apart, but times are not comparable"
+        );
         assert_eq!(l.get("b"), Some(&Cmp::Size));
         // With times but one side missing one: sizes decide.
         let (l, _) = compare(&local, &remote, true);
