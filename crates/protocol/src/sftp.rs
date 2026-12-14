@@ -419,6 +419,28 @@ impl Vfs for SftpFs {
         self.run(&p, async { sftp.create_dir(p.clone()).await })
     }
 
+    fn create_file(&mut self, dir: &VPath, name: &str) -> ftpcraft_vfs::Result<()> {
+        validate_name(name)?;
+        let p = dir.join(name)?.to_string();
+        let sftp = &self.sftp;
+        // Checked first for a clear message; EXCLUDE makes the server refuse a file that
+        // appeared in between.
+        if self.run(&p, async { sftp.try_exists(p.clone()).await })? {
+            return Err(VfsError::AlreadyExists(p));
+        }
+        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
+        self.rt.block_on(async {
+            let mut file = tokio::time::timeout(OP_TIMEOUT, sftp.open_with_flags(p.clone(), flags))
+                .await
+                .map_err(|_| VfsError::Io(format!("{p}: timed out")))?
+                .map_err(|e| map_sftp(e, &p))?;
+            tokio::time::timeout(OP_TIMEOUT, file.shutdown())
+                .await
+                .map_err(|_| VfsError::Io(format!("{p}: timed out")))?
+                .map_err(|e| VfsError::Io(format!("{p}: {e}")))
+        })
+    }
+
     fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> ftpcraft_vfs::Result<()> {
         let a = dir.join(from)?.to_string();
         let b = dir.join(to)?.to_string();

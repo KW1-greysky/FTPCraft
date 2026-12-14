@@ -48,7 +48,9 @@ impl App {
                 Dialog::DeleteSite { .. } => self.delete_site(ui, t, &d),
                 Dialog::Conflict { .. } => self.conflict(ui, t, &mut d),
                 Dialog::Delete { .. } => self.delete(ui, t, &d),
-                Dialog::Rename { .. } | Dialog::NewFolder { .. } => self.name_prompt(ui, t, &mut d),
+                Dialog::Rename { .. } | Dialog::NewFolder { .. } | Dialog::NewFile { .. } => {
+                    self.name_prompt(ui, t, &mut d)
+                }
                 Dialog::Permissions { .. } => self.permissions(ui, t, &mut d),
                 Dialog::Settings => self.settings_dialog(ui, t),
                 Dialog::About => about(ui, t),
@@ -1320,19 +1322,18 @@ impl App {
         let (side, title, is_rename) = match d {
             Dialog::Rename { side, .. } => (*side, tr("Rename"), true),
             Dialog::NewFolder { side, .. } => (*side, tr("New folder"), false),
+            Dialog::NewFile { side, .. } => (*side, tr("New file"), false),
             _ => return Outcome::Close,
         };
         ui.set_width(W_SMALL);
-        header(
-            ui,
-            t,
-            if is_rename { Icon::File } else { Icon::NewFolder },
-            t.accent,
-            title,
-        );
+        let icon = match d {
+            Dialog::NewFolder { .. } => Icon::NewFolder,
+            _ => Icon::File,
+        };
+        header(ui, t, icon, t.accent, title);
         let text = match d {
             Dialog::Rename { new, .. } => new,
-            Dialog::NewFolder { name, .. } => name,
+            Dialog::NewFolder { name, .. } | Dialog::NewFile { name, .. } => name,
             _ => return Outcome::Close,
         };
         let r = ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY));
@@ -1356,11 +1357,23 @@ impl App {
             );
         }
         let error = match d {
-            Dialog::Rename { error, .. } | Dialog::NewFolder { error, .. } => error.clone(),
+            Dialog::Rename { error, .. } | Dialog::NewFolder { error, .. } | Dialog::NewFile { error, .. } => {
+                error.clone()
+            }
             _ => None,
         };
         if let Some(e) = &error {
             ui.label(RichText::new(e).color(t.danger).size(12.0));
+        }
+        if let Dialog::NewFile { open, .. } = d {
+            let label = match side {
+                Side::Remote => tr("Open for editing afterwards"),
+                Side::Local => tr("Open afterwards"),
+            };
+            // Neither exists for real in demo mode.
+            if !self.s.demo {
+                ui.checkbox(open, label);
+            }
         }
         let ok_enabled = !invalid && (!exists || unchanged);
         let mut out = Outcome::Keep;
@@ -1386,12 +1399,17 @@ impl App {
                 Dialog::NewFolder { name, .. } => self
                     .s
                     .execute("file.mkdir", &json!({"side": side, "name": name.trim()})),
+                Dialog::NewFile { name, open, .. } => self.s.execute(
+                    "file.create",
+                    &json!({"side": side, "name": name.trim(), "open": *open}),
+                ),
                 _ => return Outcome::Close,
             };
             match r {
                 Ok(_) => out = Outcome::Close,
                 Err(e) => {
-                    if let Dialog::Rename { error, .. } | Dialog::NewFolder { error, .. } = d {
+                    if let Dialog::Rename { error, .. } | Dialog::NewFolder { error, .. } | Dialog::NewFile { error, .. } = d
+                    {
                         *error = Some(e.0);
                     }
                 }

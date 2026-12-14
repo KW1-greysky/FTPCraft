@@ -273,10 +273,14 @@ impl Session {
                     },
                 );
             }
-            (Pending::Reload { side, select }, Ok(OpOut::Listing(l))) => self.set_listing(side, l, select),
-            (Pending::Op { side, after }, Ok(out)) => {
+            (Pending::Reload { side, select, then }, Ok(OpOut::Listing(l))) => {
+                self.set_listing(side, l, select);
+                self.run_then(then);
+            }
+            (Pending::Op { side, mut after }, Ok(out)) => {
+                let then = after.then.take();
                 let (_, select) = self.finish_op(side, out, after);
-                let _ = self.reload_select(side, select);
+                let _ = self.reload_then(side, select, then);
             }
             (Pending::Navigate { side, .. } | Pending::Reload { side, .. }, Err(e)) => {
                 self.pane_mut(side).loading = false;

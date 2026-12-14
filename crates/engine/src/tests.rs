@@ -248,3 +248,35 @@ fn filezilla_import_adds_servers_and_never_shows_passwords() {
             .is_err()
     );
 }
+
+#[test]
+fn new_files_are_empty_selected_and_never_overwrite() {
+    let mut s = online();
+    for side in ["local", "remote"] {
+        let r = s.execute("file.create", &json!({"side": side, "name": "neu.txt", "open": true}));
+        assert!(r.is_ok(), "{side}: {r:?}");
+        let pane = if side == "local" { &s.tab.local } else { &s.tab.remote };
+        let e = pane.listing.iter().find(|e| e.name == "neu.txt");
+        assert!(e.is_some_and(|e| e.size == 0 && !e.is_dir()), "{side}");
+        assert!(pane.selected.contains("neu.txt"), "{side}: selected");
+        let again = s.execute("file.create", &json!({"side": side, "name": "neu.txt"}));
+        assert!(again.is_err(), "{side}: must not overwrite");
+    }
+    // Demo: "open afterwards" does nothing (no editor, no real file), and says nothing either.
+    assert!(!s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
+    for bad in ["", "a/b", ".."] {
+        assert!(s.execute("file.create", &json!({"side": "local", "name": bad})).is_err(), "{bad:?}");
+    }
+    assert!(s.execute("file.create", &json!({"side": "local", "name": "x", "open": "yes"})).is_err());
+}
+
+#[test]
+fn open_and_reveal_need_real_local_files() {
+    let mut s = online();
+    for id in ["file.open", "file.reveal"] {
+        let r = s.execute(id, &json!({"side": "local", "name": "robots.txt"}));
+        assert!(r.is_err_and(|e| e.0.contains("demo")), "{id} in demo mode");
+        let r = s.execute(id, &json!({"side": "remote", "name": "index.html"}));
+        assert!(r.is_err(), "{id} on the server");
+    }
+}

@@ -87,6 +87,13 @@ pub enum Dialog {
         name: String,
         error: Option<String>,
     },
+    /// New empty file; `open` opens it afterwards (server: editor, local: default program).
+    NewFile {
+        side: Side,
+        name: String,
+        open: bool,
+        error: Option<String>,
+    },
     Permissions {
         side: Side,
         name: String,
@@ -228,8 +235,11 @@ pub static MENUS: &[(&str, &[&str])] = &[
         &[
             "file.preview",
             "file.edit",
+            "file.open",
+            "file.reveal",
             "-",
             "file.mkdir",
+            "file.create",
             "file.rename",
             "file.delete",
             "file.chmod",
@@ -295,6 +305,7 @@ pub fn command_meta(id: &str) -> Option<(&'static str, Option<&'static str>)> {
     // Menu wording differs from the API label where the menu opens a dialog.
     let label = match c.id {
         "file.mkdir" => "New folder…",
+        "file.create" => "New file…",
         "file.rename" => "Rename…",
         "file.delete" => "Delete…",
         "file.chmod" => "Change permissions…",
@@ -736,6 +747,14 @@ impl App {
                     error: None,
                 })
             }
+            "file.create" => {
+                self.dialog = Some(Dialog::NewFile {
+                    side,
+                    name: tr("new.txt").into(),
+                    open: true,
+                    error: None,
+                })
+            }
             "file.rename" => {
                 if let Some(old) = selection.first() {
                     self.dialog = Some(Dialog::Rename {
@@ -790,7 +809,18 @@ impl App {
             "site.edit" => self.s.selected_site.is_some(),
             "sync.setup" => self.s.is_online() && !self.s.demo,
             "file.rename" | "file.delete" | "file.chmod" | "file.copyPath" | "file.preview" => pane_ok && has_sel,
-            "file.mkdir" | "pane.refresh" | "pane.up" => pane_ok,
+            "file.mkdir" | "file.create" | "pane.refresh" | "pane.up" => pane_ok,
+            // Local only, real files only.
+            "file.open" => {
+                let sel = &self.s.tab.local.selected;
+                side == Side::Local
+                    && !self.s.demo
+                    && sel.len() == 1
+                    && sel.iter().next().is_some_and(|n| {
+                        self.s.tab.local.listing.iter().any(|e| &e.name == n && !e.is_dir())
+                    })
+            }
+            "file.reveal" => side == Side::Local && !self.s.demo && self.s.tab.local.selected.len() <= 1,
             "transfer.upload" => self.s.is_online() && !self.s.tab.local.selected.is_empty(),
             "transfer.download" => self.s.is_online() && !self.s.tab.remote.selected.is_empty(),
             // One file on the server (also by F4 while the local pane has the focus).
@@ -822,6 +852,7 @@ impl App {
             Dialog::Delete { .. } => "delete",
             Dialog::Rename { .. } => "rename",
             Dialog::NewFolder { .. } => "newFolder",
+            Dialog::NewFile { .. } => "newFile",
             Dialog::Permissions { .. } => "permissions",
             Dialog::Settings => "settings",
             Dialog::About => "about",
@@ -869,6 +900,13 @@ impl App {
                 })
             }
             "site" => self.run("site.edit"),
+            "newfile" => {
+                self.focus(Side::Remote);
+                self.run("file.create");
+                if let Some(Dialog::NewFile { name, .. }) = &mut self.dialog {
+                    *name = "robots.txt".into();
+                }
+            }
             "settings" => self.dialog = Some(Dialog::Settings),
             "delete" => {
                 self.focus(Side::Local);
