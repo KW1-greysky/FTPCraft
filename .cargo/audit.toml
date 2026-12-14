@@ -1,13 +1,9 @@
 # cargo audit configuration. Every ignored advisory needs a reason that can be checked, and
-# should be looked at again whenever eframe, keyring or russh are updated.
+# should be looked at again whenever eframe or keyring are updated.
 # Check with:  cargo audit   (must report no warnings that are not listed here)
 
 [advisories]
 ignore = [
-    # chrono is unmaintained. FTPCraft itself uses jiff since 30.11.2026. chrono is only in
-    # Cargo.lock because russh-util depends on it for wasm32, which we never build:
-    #   cargo tree -i chrono --target x86_64-unknown-linux-gnu   (and windows/macos) -> empty
-    "RUSTSEC-2026-0543",
     # zbus_names, zvariant, zvariant_derive are unmaintained because they were merged into
     # zbus 6. They come in on Linux only, through zbus 5:
     #   - eframe 0.37 -> accesskit_unix 0.24 (screen reader support; newest version, no zbus 6 yet)
