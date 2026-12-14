@@ -368,8 +368,7 @@ async fn connect_inner(
         Auth::Password(pw) => handle.authenticate_password(&spec.user, pw).await.map_err(proto)?,
         Auth::Agent => agent_auth(&mut handle, &spec.user).await?,
         Auth::KeyFile { path, passphrase } => {
-            let key = russh::keys::load_secret_key(path, passphrase.as_deref())
-                .map_err(|e| ConnectError::KeyFile(e.to_string()))?;
+            let key = crate::keys::load(path, passphrase.as_deref())?;
             let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
             handle
                 .authenticate_publickey(&spec.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))

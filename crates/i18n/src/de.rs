@@ -377,9 +377,12 @@ pub static TABLE: &[(&str, &str)] = &[
     ),
     ("The connection was closed", "Die Verbindung wurde geschlossen"),
     ("The connection was lost", "Die Verbindung ist abgebrochen"),
+    ("Wrong passphrase. Please try again.", "Falsche Passphrase. Bitte noch einmal versuchen."),
+    ("The key file is protected by a passphrase", "Die Schlüsseldatei ist mit einer Passphrase geschützt"),
+    ("Wrong passphrase for the key file", "Falsche Passphrase für die Schlüsseldatei"),
     (
-        "The key file could not be opened. Wrong passphrase?",
-        "Die Schlüsseldatei ließ sich nicht öffnen. Falsche Passphrase?",
+        "OpenSSH or PuTTY (.ppk) private key",
+        "Privater Schlüssel im OpenSSH- oder PuTTY-Format (.ppk)",
     ),
     (
         "Warning: the server key of {host} has changed (stored {expected}, now {got}). This can mean an attack. Not connected.",

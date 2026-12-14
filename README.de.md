@@ -25,7 +25,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 
 ## Funktionen
 
-- **SFTP** (Passwort, Schlüsseldatei mit oder ohne Passphrase, SSH-Agent), **FTP** und **FTPS** (explizit und implizit).
+- **SFTP** (Passwort, Schlüsseldatei (OpenSSH oder PuTTY-`.ppk`, mit oder ohne Passphrase), SSH-Agent), **FTP** und **FTPS** (explizit und implizit).
 - **Sicher per Default:**
   - Host-Keys und selbst signierte Zertifikate werden beim ersten Mal per Fingerprint bestätigt und danach festgehalten. Ein geänderter Schlüssel wird immer abgelehnt.
   - Passwörter liegen im Schlüsselbund des Systems oder, wenn du willst, im FTPCraft-Tresor, verschlüsselt mit einem Master-Passwort (Argon2id, XChaCha20-Poly1305). Nie im Klartext.

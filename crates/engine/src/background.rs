@@ -181,23 +181,31 @@ impl Session {
                 self.log(LogKind::Error, msg.clone());
                 self.events.push(Event::Error { message: msg });
             }
-            ConnectError::AuthFailed { .. } | ConnectError::KeyFile(_) => {
+            ConnectError::AuthFailed { .. } | ConnectError::KeyPassphrase { .. } => {
                 self.secrets.remove(&ctx.secret_key);
-                let passphrase = matches!(e, ConnectError::KeyFile(_));
-                let msg = if passphrase {
-                    trf("Could not read the key file: {detail}", &[("detail", &e.to_string())])
-                } else {
-                    tr("Login failed: user or password wrong").to_string()
+                let (passphrase, failed, msg) = match e {
+                    ConnectError::KeyPassphrase { wrong: false } => {
+                        (true, false, tr("The key file is protected by a passphrase").to_string())
+                    }
+                    ConnectError::KeyPassphrase { wrong: true } => {
+                        (true, true, tr("Wrong passphrase for the key file").to_string())
+                    }
+                    _ => (false, true, tr("Login failed: user or password wrong").to_string()),
                 };
-                self.log(LogKind::Error, msg);
+                self.log(if failed { LogKind::Error } else { LogKind::Info }, msg);
                 self.events.push(Event::PasswordRequired {
                     command: ctx.command,
                     params: ctx.params,
                     host: site.host.clone(),
                     user: site.user.clone(),
-                    failed: true,
+                    failed,
                     passphrase,
                 });
+            }
+            ConnectError::KeyFile(d) => {
+                let msg = trf("Could not read the key file: {detail}", &[("detail", &d)]);
+                self.log(LogKind::Error, msg.clone());
+                self.events.push(Event::Error { message: msg });
             }
             ConnectError::Agent(d) => {
                 let msg = trf("SSH agent: {detail}", &[("detail", &d)]);

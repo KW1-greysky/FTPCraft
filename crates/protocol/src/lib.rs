@@ -11,6 +11,7 @@
 )]
 
 mod ftp;
+pub mod keys;
 mod known_hosts;
 mod sftp;
 #[cfg(any(test, feature = "test-server"))]
@@ -84,8 +85,12 @@ pub enum ConnectError {
     AuthFailed {
         methods: Vec<String>,
     },
-    /// The key file could not be read or decrypted.
+    /// The key file could not be read: missing, not a key, unsupported or unsafe.
     KeyFile(String),
+    /// The key is encrypted: the passphrase is missing (`wrong: false`) or wrong.
+    KeyPassphrase {
+        wrong: bool,
+    },
     /// The SSH agent is not running or has no usable key.
     Agent(String),
     Timeout,
@@ -100,6 +105,8 @@ impl fmt::Display for ConnectError {
             Self::HostKeyChanged { expected, got, .. } => write!(f, "host key changed: expected {expected}, got {got}"),
             Self::AuthFailed { methods } => write!(f, "authentication failed (server accepts: {})", methods.join(", ")),
             Self::KeyFile(m) => write!(f, "key file: {m}"),
+            Self::KeyPassphrase { wrong: false } => f.write_str("key file: passphrase needed"),
+            Self::KeyPassphrase { wrong: true } => f.write_str("key file: wrong passphrase"),
             Self::Agent(m) => write!(f, "SSH agent: {m}"),
             Self::Timeout => f.write_str("timed out"),
             Self::Network(m) => write!(f, "network: {m}"),

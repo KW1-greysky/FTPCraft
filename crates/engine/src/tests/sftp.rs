@@ -619,3 +619,62 @@ mod edit;
 mod preview;
 mod reconnect;
 mod sync;
+
+#[test]
+fn putty_key_asks_for_its_passphrase_and_a_missing_file_is_an_error() {
+    let Ok(dir) = tempfile::tempdir() else { return };
+    let Some(srv) = testing::start(dir.path()) else { return };
+    let mut s = real();
+    let _ = s
+        .known_hosts
+        .trust("127.0.0.1", srv.port, &srv.key_type, &srv.fingerprint);
+    let save = |s: &mut Session, key: &str| {
+        let mut x = ftpcraft_core::Site::new(0);
+        x.name = key.into();
+        x.host = "127.0.0.1".into();
+        x.port = srv.port;
+        x.user = testing::USER.into();
+        x.auth = ftpcraft_core::AuthKind::KeyFile;
+        x.key_file = testing::key_path(key).display().to_string();
+        let r = s.execute("site.save", &json!({ "site": x }));
+        r.ok().and_then(|v| v["id"].as_u64()).unwrap_or(0)
+    };
+
+    // Encrypted .ppk: first a plain question (not "wrong"), then wrong, then right.
+    let id = save(&mut s, "client_pp_ed25519.ppk");
+    let _ = s.execute("site.connect", &json!({ "id": id }));
+    wait(&mut s);
+    let ev = s.take_events();
+    assert!(
+        matches!(ev.as_slice(), [Event::PasswordRequired { passphrase: true, failed: false, .. }]),
+        "{ev:?}"
+    );
+    let _ = s.execute("site.connect", &json!({ "id": id, "password": "nope" }));
+    wait(&mut s);
+    let ev = s.take_events();
+    assert!(
+        matches!(ev.as_slice(), [Event::PasswordRequired { passphrase: true, failed: true, .. }]),
+        "{ev:?}"
+    );
+    let _ = s.execute("site.connect", &json!({ "id": id, "password": "geheim" }));
+    wait(&mut s);
+    assert!(s.is_online(), "events: {:?}", s.take_events());
+    let _ = s.execute("site.disconnect", &json!({}));
+    let _ = s.take_events();
+
+    // Unencrypted .ppk: connects straight away.
+    let id = save(&mut s, "client_ed25519.ppk");
+    let _ = s.execute("site.connect", &json!({ "id": id }));
+    wait(&mut s);
+    assert!(s.is_online(), "events: {:?}", s.take_events());
+    let _ = s.execute("site.disconnect", &json!({}));
+    let _ = s.take_events();
+
+    // Missing file: an error, no pointless passphrase question.
+    let id = save(&mut s, "no-such-key.ppk");
+    let _ = s.execute("site.connect", &json!({ "id": id }));
+    wait(&mut s);
+    let ev = s.take_events();
+    assert!(matches!(ev.as_slice(), [Event::Error { .. }]), "{ev:?}");
+    assert!(!s.is_online());
+}
