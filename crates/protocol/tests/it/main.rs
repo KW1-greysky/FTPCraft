@@ -70,8 +70,35 @@ fn key_file_login_with_and_without_passphrase() {
     };
     assert!(matches!(
         SftpFs::connect(&spec(srv.port, wrong, Some(srv.fingerprint.clone()), None)),
-        Err(ConnectError::KeyFile(_))
+        Err(ConnectError::KeyPassphrase { wrong: true })
     ));
+}
+
+#[test]
+fn putty_key_files_log_in() {
+    let Ok(dir) = tempfile::tempdir() else { return };
+    let Some(srv) = testing::start(dir.path()) else { return };
+    let connect = |name: &str, passphrase: Option<&str>| {
+        let auth = Auth::KeyFile {
+            path: testing::key_path(name),
+            passphrase: passphrase.map(Into::into),
+        };
+        SftpFs::connect(&spec(srv.port, auth, Some(srv.fingerprint.clone()), None))
+    };
+    for name in ["client_ed25519.ppk", "client_ed25519_v2.ppk"] {
+        assert!(connect(name, None).is_ok(), "{name}");
+    }
+    for name in ["client_pp_ed25519.ppk", "client_pp_ed25519_v2.ppk"] {
+        assert!(connect(name, Some("geheim")).is_ok(), "{name}");
+        assert!(
+            matches!(connect(name, None), Err(ConnectError::KeyPassphrase { wrong: false })),
+            "{name} without passphrase"
+        );
+        assert!(
+            matches!(connect(name, Some("nope")), Err(ConnectError::KeyPassphrase { wrong: true })),
+            "{name} wrong passphrase"
+        );
+    }
 }
 
 #[test]

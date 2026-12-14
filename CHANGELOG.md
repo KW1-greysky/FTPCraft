@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **PuTTY-Schlüssel (`.ppk`)** für SFTP: Schlüsseldateien aus PuTTYgen (Format 2 und 3, mit oder ohne Passphrase) funktionieren direkt, ohne Umwandeln. Das gilt auch für Server, die aus FileZilla importiert wurden.
+  - Klarere Rückfragen: Ist der Schlüssel geschützt, fragt FTPCraft nach der Passphrase (ohne gleich „falsch?“ zu melden); eine falsche Passphrase wird als solche benannt. Fehlt die Datei oder ist sie kein Schlüssel, gibt es eine Fehlermeldung statt einer Passphrase-Abfrage.
+  - Schlüsseldateien gelten als fremde Eingabe: höchstens 64 KB, und die Argon2-Parameter einer `.ppk` (Speicher, Durchläufe, Threads) sind begrenzt, damit eine präparierte Datei den Rechner nicht lahmlegt.
+
 ## 0.5.0 (2026-12-13)
 
 - **Schnellvorschau** (Leertaste, auch im Kontextmenü und im Menü Datei): zeigt eine Textdatei oder ein Bild direkt in FTPCraft, lokal und auf dem Server. Pfeiltasten wandern zur nächsten Datei, Leertaste oder Esc schließt.

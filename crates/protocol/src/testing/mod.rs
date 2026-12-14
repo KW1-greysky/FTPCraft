@@ -2,7 +2,8 @@
 //! accepts user `test` with password `secret` or the key in `client_ed25519`.
 //!
 //! The keys in this folder were generated with `ssh-keygen` for FTPCraft's tests only;
-//! they protect nothing.
+//! they protect nothing. The `.ppk` files are the same two client keys converted with
+//! PuTTYgen 0.83 (format 3, and `_v2` for format 2; passphrase `geheim` as above).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

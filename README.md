@@ -25,7 +25,7 @@ The interface is in English and German (Settings → Language).
 
 ## Features
 
-- **SFTP** (password, key file with or without passphrase, SSH agent), **FTP** and **FTPS** (explicit and implicit).
+- **SFTP** (password, key file (OpenSSH or PuTTY `.ppk`, with or without passphrase), SSH agent), **FTP** and **FTPS** (explicit and implicit).
 - **Secure by default:**
   - Host keys and self-signed certificates are confirmed by fingerprint the first time and pinned afterwards. A changed key is always refused.
   - Passwords are kept in the system keychain or, if you prefer, in FTPCraft's own vault, encrypted with a master password (Argon2id, XChaCha20-Poly1305). Never in plain text.

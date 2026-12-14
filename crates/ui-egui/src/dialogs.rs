@@ -180,7 +180,7 @@ impl App {
         ui.label(trf("{user} on {host}", &[("user", user), ("host", host)]));
         if *failed {
             let msg = if *passphrase {
-                tr("The key file could not be opened. Wrong passphrase?")
+                tr("Wrong passphrase. Please try again.")
             } else {
                 tr("Login failed. Please check user and password.")
             };
@@ -485,11 +485,14 @@ impl App {
                     }
                     AuthKind::KeyFile => {
                         ui.label(tr("Key file"));
-                        ui.add(
-                            TextEdit::singleline(&mut s.key_file)
-                                .hint_text("~/.ssh/id_ed25519")
-                                .desired_width(f32::INFINITY),
-                        );
+                        ui.vertical(|ui| {
+                            ui.add(
+                                TextEdit::singleline(&mut s.key_file)
+                                    .hint_text("~/.ssh/id_ed25519")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.label(widgets::muted(t, tr("OpenSSH or PuTTY (.ppk) private key")).size(11.5));
+                        });
                         ui.end_row();
                     }
                     AuthKind::Agent | AuthKind::AskEveryTime => {}
