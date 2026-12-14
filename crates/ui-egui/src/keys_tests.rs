@@ -314,3 +314,28 @@ fn f2_and_f7_open_their_dialogs() {
     steps(&mut h, 1);
     assert!(matches!(h.state().dialog, Some(Dialog::NewFolder { .. })));
 }
+
+#[test]
+fn shift_f4_opens_new_file_and_creates_it() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F4);
+    steps(&mut h, 2);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::NewFile { .. })),
+        "Shift+F4 is New file, not Edit: {:?}",
+        h.state().dialog
+    );
+    h.key_press(Key::Enter);
+    steps(&mut h, 2);
+    assert!(h.state().dialog.is_none(), "Enter creates and closes");
+    let local = &h.state().s.tab.local;
+    let name = ftpcraft_i18n::tr("new.txt");
+    assert!(local.listing.iter().any(|e| e.name == name && e.size == 0));
+    // The same name again: the dialog says so and creating is not possible.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F4);
+    steps(&mut h, 2);
+    h.key_press(Key::Enter);
+    steps(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(Dialog::NewFile { .. })), "still open");
+}

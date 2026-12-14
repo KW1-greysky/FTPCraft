@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+- **Neue Datei** (Umschalt+F4, Menü Datei, Rechtsklick): legt eine leere Datei an, lokal oder auf dem Server, z. B. eine `.htaccess` oder `robots.txt`. Auf Wunsch öffnet sie sich danach gleich: auf dem Server im Editor (wie F4), lokal im Standardprogramm. Eine vorhandene Datei wird nie überschrieben (SFTP legt exklusiv an, FTP prüft vorher die Ordnerliste).
+- **Lokale Dateien öffnen** mit dem Standardprogramm und **im Dateimanager zeigen** (Rechtsklick im lokalen Fenster, Menü Datei; auf der leeren Fläche zeigt es den Ordner). Windows: Explorer mit markierter Datei; Linux: Dateimanager über die freedesktop-Schnittstelle, sonst der Ordner; unter WSL der Windows-Explorer.
+- Befehle `file.create {side?, name, open?}`, `file.open {name?}`, `file.reveal {name?, folder?}`.
 - **PuTTY-Schlüssel (`.ppk`)** für SFTP: Schlüsseldateien aus PuTTYgen (Format 2 und 3, mit oder ohne Passphrase) funktionieren direkt, ohne Umwandeln. Das gilt auch für Server, die aus FileZilla importiert wurden.
   - Klarere Rückfragen: Ist der Schlüssel geschützt, fragt FTPCraft nach der Passphrase (ohne gleich „falsch?“ zu melden); eine falsche Passphrase wird als solche benannt. Fehlt die Datei oder ist sie kein Schlüssel, gibt es eine Fehlermeldung statt einer Passphrase-Abfrage.
   - Schlüsseldateien gelten als fremde Eingabe: höchstens 64 KB, und die Argon2-Parameter einer `.ppk` (Speicher, Durchläufe, Threads) sind begrenzt, damit eine präparierte Datei den Rechner nicht lahmlegt.

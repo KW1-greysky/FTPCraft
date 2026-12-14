@@ -15,7 +15,7 @@ mod memory;
 use std::fmt;
 use std::io::{Read, Write};
 
-use ftpcraft_core::{CoreError, Entry, VPath};
+use ftpcraft_core::{CoreError, Entry, VPath, validate_name};
 
 pub use local::LocalFs;
 pub use memory::{MemNode, MemoryFs};
@@ -105,6 +105,17 @@ pub trait Vfs: Send {
     fn home(&self) -> VPath;
     fn list(&mut self, dir: &VPath) -> Result<Listing>;
     fn mkdir(&mut self, dir: &VPath, name: &str) -> Result<()>;
+    /// Create an empty file; never overwrites ([`VfsError::AlreadyExists`]). The default
+    /// looks at the folder listing first, then uploads nothing; file systems that can create
+    /// a file exclusively in one step do so.
+    fn create_file(&mut self, dir: &VPath, name: &str) -> Result<()> {
+        validate_name(name)?;
+        if self.list(dir)?.entries.iter().any(|e| e.name == name) {
+            return Err(VfsError::AlreadyExists(dir.join(name)?.to_string()));
+        }
+        self.upload(&dir.join(name)?, 0, &mut std::io::empty(), &mut |_| true)
+            .map(|_| ())
+    }
     fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> Result<()>;
     /// Removes files and folders (recursively).
     fn remove(&mut self, dir: &VPath, name: &str) -> Result<()>;

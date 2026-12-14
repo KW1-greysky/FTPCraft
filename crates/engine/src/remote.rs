@@ -12,6 +12,8 @@ use ftpcraft_vfs::{Listing, Vfs, VfsError};
 pub enum Op {
     List(VPath),
     Mkdir(VPath, String),
+    /// Create an empty file; never overwrites.
+    CreateFile(VPath, String),
     Rename(VPath, String, String),
     Remove(VPath, Vec<String>),
     Chmod(VPath, String, u32),
@@ -109,6 +111,7 @@ pub fn run_op(fs: &mut dyn Vfs, op: Op) -> Result<OpOut, VfsError> {
     match op {
         Op::List(p) => fs.list(&p).map(OpOut::Listing),
         Op::Mkdir(d, n) => fs.mkdir(&d, &n).map(|()| OpOut::Done),
+        Op::CreateFile(d, n) => fs.create_file(&d, &n).map(|()| OpOut::Done),
         Op::Rename(d, a, b) => fs.rename(&d, &a, &b).map(|()| OpOut::Done),
         Op::Chmod(d, n, m) => fs.set_mode(&d, &n, m).map(|()| OpOut::Done),
         Op::ChmodTree(d, n, m, scope) => chmod_tree(fs, &d, &n, m, scope),

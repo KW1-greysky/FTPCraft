@@ -18,6 +18,7 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
 use crate::cmd::{req_str, req_u64};
+use crate::desktop::{in_wsl, spawn_quiet, wslpath};
 use crate::transfer::{Stamp, XMsg};
 use crate::{Direction, EngineError, Event, LogKind, Result, Session, TState, Transfer, err};
 
@@ -180,8 +181,7 @@ pub fn split_command(s: &str) -> Vec<String> {
 pub fn launch(path: &Path, editor: &str) -> std::result::Result<(), String> {
     let mut parts = split_command(editor).into_iter();
     let Some(program) = parts.next() else {
-        // Under WSL, Linux often has no program for a file type at all; Windows has.
-        return open::that_detached(path).or_else(|e| open_with_windows(path).map_err(|_| e.to_string()));
+        return crate::desktop::open_default(path);
     };
     // A Windows editor (`…\notepad++.exe`) set up while running under WSL: it needs Windows
     // paths, and its own path must be turned into one WSL can start.
@@ -198,45 +198,6 @@ pub fn launch(path: &Path, editor: &str) -> std::result::Result<(), String> {
         (program, path.as_os_str().to_owned())
     };
     spawn_quiet(std::process::Command::new(program).args(parts).arg(file))
-}
-
-fn spawn_quiet(cmd: &mut std::process::Command) -> std::result::Result<(), String> {
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-/// Running inside WSL (Linux on Windows).
-fn in_wsl() -> bool {
-    cfg!(target_os = "linux") && std::env::var_os("WSL_DISTRO_NAME").is_some()
-}
-
-/// Convert a path between WSL and Windows (`-w`: to Windows, `-u`: to WSL).
-fn wslpath(flag: &str, path: &std::ffi::OsStr) -> Option<String> {
-    let out = std::process::Command::new("wslpath")
-        .arg(flag)
-        .arg(path)
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !text.is_empty()).then_some(text)
-}
-
-/// WSL: let Windows Explorer open the file with the Windows default program. Found through
-/// `wslpath`, so it also works when Windows programs are not in `PATH`
-/// (`appendWindowsPath = false` in `/etc/wsl.conf`). Explorer's exit code means nothing, so
-/// starting it counts as success.
-fn open_with_windows(path: &Path) -> std::result::Result<(), String> {
-    if !in_wsl() {
-        return Err(String::new());
-    }
-    let explorer = wslpath("-u", r"C:\Windows\explorer.exe".as_ref()).ok_or_else(String::new)?;
-    let file = wslpath("-w", path.as_os_str()).ok_or_else(String::new)?;
-    spawn_quiet(std::process::Command::new(explorer).arg(file))
 }
 
 impl Session {

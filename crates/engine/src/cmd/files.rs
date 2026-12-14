@@ -1,4 +1,5 @@
-//! Commands that change files: new folder, rename, delete, permissions (also recursive as a queue job).
+//! Commands that change files: new folder, new file, rename, delete, permissions (also
+//! recursive as a queue job); and handing local files to the desktop (open, show in folder).
 
 use super::*;
 
@@ -11,8 +12,108 @@ pub(super) fn file_mkdir(s: &mut Session, p: &Json) -> Result<Json> {
     let after = After {
         logs: vec![format!("MKD {name}")],
         select: Some(name.clone()),
+        ..Default::default()
     };
     s.fs_op(side, Op::Mkdir(dir, name), after)
+}
+
+pub(super) fn file_create(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    need_side(s, side)?;
+    let name = req_str(p, "name")?.trim().to_string();
+    validate_name(&name)?;
+    let open = match p.get("open") {
+        None | Some(Json::Null) => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| crate::EngineError(tr("open must be true or false").into()))?,
+    };
+    // Open afterwards: server files in the editor (F4), local ones with their program.
+    // Not in demo mode, where neither exists for real.
+    let then = match side {
+        _ if !open || s.demo => None,
+        Side::Remote => Some(crate::Then {
+            command: "file.edit",
+            params: json!({ "name": name }),
+        }),
+        Side::Local if local_is_real(s) => Some(crate::Then {
+            command: "file.open",
+            params: json!({ "side": "local", "name": name }),
+        }),
+        Side::Local => None,
+    };
+    let dir = s.pane(side).path.clone();
+    let after = After {
+        logs: vec![format!("STOR {name} (empty)")],
+        select: Some(name.clone()),
+        then,
+    };
+    s.fs_op(side, Op::CreateFile(dir, name), after)
+}
+
+pub(super) fn file_open(s: &mut Session, p: &Json) -> Result<Json> {
+    let (path, _) = local_target(s, p, true)?;
+    if !s.launch_editor {
+        return Ok(json!({ "opened": path.display().to_string(), "launched": false }));
+    }
+    crate::desktop::open_default(&path).map_err(|e| {
+        let shown = path.display().to_string();
+        crate::EngineError(trf("Could not open {path}: {detail}", &[("path", &shown), ("detail", &e)]))
+    })?;
+    Ok(json!({ "opened": path.display().to_string() }))
+}
+
+pub(super) fn file_reveal(s: &mut Session, p: &Json) -> Result<Json> {
+    let (path, select) = local_target(s, p, false)?;
+    if !s.launch_editor {
+        return Ok(json!({ "shown": path.display().to_string(), "launched": false }));
+    }
+    crate::desktop::reveal(&path, select).map_err(|e| {
+        crate::EngineError(trf(
+            "Could not open the file manager: {detail}",
+            &[("detail", &e)],
+        ))
+    })?;
+    Ok(json!({ "shown": path.display().to_string() }))
+}
+
+/// The local file system is the real disk (not the demo's in-memory one).
+fn local_is_real(s: &mut Session) -> bool {
+    !s.demo && s.local_fs.as_memory_mut().is_none()
+}
+
+/// Real path of `name` in the local folder, or of the single selected item. Without either,
+/// `need_item` = false gives the folder itself. The flag says whether an item was picked.
+fn local_target(s: &mut Session, p: &Json, need_item: bool) -> Result<(std::path::PathBuf, bool)> {
+    if side(s, p)? != Side::Local {
+        return err(tr("Only for local files. On the server, use Open / edit (F4)."));
+    }
+    if !local_is_real(s) {
+        return err(tr("Works with real local files only, not in demo mode."));
+    }
+    let pane = &s.tab.local;
+    let folder = !need_item && p.get("folder").and_then(Json::as_bool) == Some(true);
+    let name = match p.get("name").and_then(Json::as_str) {
+        Some(n) => Some(n.to_string()),
+        None if folder => None,
+        None => match (pane.selected.len(), pane.selected.iter().next()) {
+            (1, Some(n)) => Some(n.clone()),
+            (0, _) if !need_item => None,
+            _ => return err(tr("Select one local file")),
+        },
+    };
+    let path = match &name {
+        Some(n) => {
+            validate_name(n)?;
+            if !pane.listing.iter().any(|e| &e.name == n) {
+                return err(trf("Not found: {path}", &[("path", n)]));
+            }
+            pane.path.join(n)?
+        }
+        None => pane.path.clone(),
+    };
+    let os = ftpcraft_vfs::LocalFs::os_checked(&path).map_err(crate::EngineError::from)?;
+    Ok((os, name.is_some()))
 }
 
 pub(super) fn file_rename(s: &mut Session, p: &Json) -> Result<Json> {
@@ -28,6 +129,7 @@ pub(super) fn file_rename(s: &mut Session, p: &Json) -> Result<Json> {
     let after = After {
         logs: vec![format!("RNFR {from}"), format!("RNTO {to}")],
         select: Some(to.clone()),
+        ..Default::default()
     };
     s.fs_op(side, Op::Rename(dir, from, to), after)
 }
@@ -43,6 +145,7 @@ pub(super) fn file_delete(s: &mut Session, p: &Json) -> Result<Json> {
     let after = After {
         logs: names.iter().map(|n| format!("DELE {n}")).collect(),
         select: None,
+        ..Default::default()
     };
     s.fs_op(side, Op::Remove(dir, names), after)
 }
@@ -87,6 +190,7 @@ pub(super) fn file_chmod(s: &mut Session, p: &Json) -> Result<Json> {
     let after = After {
         logs: vec![log],
         select: Some(name),
+        ..Default::default()
     };
     s.fs_op(side, op, after)
 }

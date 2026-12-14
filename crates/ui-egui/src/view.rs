@@ -239,6 +239,8 @@ impl App {
                 for (m, k, id) in [
                     (Modifiers::NONE, Key::F5, "pane.refresh"),
                     (Modifiers::NONE, Key::F2, "file.rename"),
+                    // Shift first: egui matches Shift loosely, F4 would also take Shift+F4.
+                    (Modifiers::SHIFT, Key::F4, "file.create"),
                     (Modifiers::NONE, Key::F4, "file.edit"),
                     (Modifiers::NONE, Key::F7, "file.mkdir"),
                     (Modifiers::NONE, Key::Delete, "file.delete"),
@@ -1138,6 +1140,7 @@ impl App {
         let mut run_cmd: Option<&'static str> = None;
         let mut edit_file: Option<String> = None;
         let mut preview_file: Option<String> = None;
+        let mut local_cmd: Option<(&'static str, String)> = None;
         let mut click: Option<(usize, Modifiers, bool)> = None;
         let mut go_up = false;
         let parent_row = usize::from(!self.s.pane(side).path.is_root());
@@ -1284,11 +1287,22 @@ impl App {
                                 ui.close();
                             }
                         }
+                        if side == Side::Local && !self.s.demo {
+                            if !n.is_dir() && ui.button(tr("Open with default program")).clicked() {
+                                local_cmd = Some(("file.open", n.name.clone()));
+                                ui.close();
+                            }
+                            if ui.button(tr("Show in file manager")).clicked() {
+                                local_cmd = Some(("file.reveal", n.name.clone()));
+                                ui.close();
+                            }
+                        }
                         for (id, label) in [
                             ("file.rename", tr("Rename…")),
                             ("file.chmod", tr("Change permissions…")),
                             ("file.copyPath", tr("Copy path")),
                             ("file.mkdir", tr("New folder…")),
+                            ("file.create", tr("New file…")),
                         ] {
                             if ui.button(label).clicked() {
                                 run_cmd = Some(id);
@@ -1346,6 +1360,10 @@ impl App {
         }
         if let Some(name) = edit_file {
             self.exec("file.edit", json!({ "name": name }));
+        }
+        if let Some((id, name)) = local_cmd {
+            self.focus(side);
+            self.exec(id, json!({"side": side, "name": name}));
         }
         if let Some(name) = preview_file {
             self.focus(side);
@@ -1436,11 +1454,15 @@ impl App {
                 ui.button(text).clicked().then_some(id)
             };
             let mut chosen = item(ui, "file.mkdir", tr("New folder…"));
+            chosen = chosen.or(item(ui, "file.create", tr("New file…")));
             chosen = chosen.or(item(ui, "pane.refresh", tr("Refresh")));
             if !entries.is_empty() {
                 chosen = chosen.or(item(ui, "ui.selectAll", tr("Select all")));
             }
             chosen = chosen.or(item(ui, "ui.copyFolderPath", tr("Copy folder path")));
+            if side == Side::Local && !self.s.demo {
+                chosen = chosen.or(item(ui, "ui.revealFolder", tr("Show in file manager")));
+            }
             ui.separator();
             let mut hidden = self.s.settings.show_hidden;
             if ui.checkbox(&mut hidden, tr("Show hidden files")).clicked() {
@@ -1464,6 +1486,9 @@ impl App {
         let Some(id) = action else { return };
         self.focus(side);
         match id {
+            "ui.revealFolder" => {
+                self.exec("file.reveal", json!({"side": "local", "folder": true}));
+            }
             "ui.selectAll" => {
                 let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
                 self.exec("pane.select", json!({"side": side, "names": names}));
@@ -2180,7 +2205,7 @@ impl App {
             .iter()
             .map(|c| c.id)
             .chain(ftpcraft_engine::COMMANDS.iter().filter(|c| c.palette).map(|c| c.id))
-            .chain(["file.mkdir", "file.rename", "file.delete", "file.chmod"]);
+            .chain(["file.mkdir", "file.create", "file.rename", "file.delete", "file.chmod"]);
         for id in ids {
             if !self.enabled(id) || id == "app.palette" {
                 continue;

@@ -367,6 +367,33 @@ pub static COMMANDS: &[CommandSpec] = &[
         file_mkdir
     ),
     spec!(
+        "file.create",
+        "New file",
+        Some("Shift+F4"),
+        "{side?, name, open?}",
+        false,
+        always,
+        file_create
+    ),
+    spec!(
+        "file.open",
+        "Open with default program",
+        None,
+        "{side?: local, name?}",
+        true,
+        always,
+        file_open
+    ),
+    spec!(
+        "file.reveal",
+        "Show in file manager",
+        None,
+        "{side?: local, name?, folder?}",
+        true,
+        always,
+        file_reveal
+    ),
+    spec!(
         "file.rename",
         "Rename",
         Some("F2"),

@@ -603,6 +603,7 @@ pub(crate) fn sync_run(s: &mut Session, p: &Json) -> Result<Json> {
         let after = crate::After {
             logs: Vec::new(),
             select: None,
+            ..Default::default()
         };
         s.fs_op(target_side, Op::Remove(dir, names), after)?;
     }

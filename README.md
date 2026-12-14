@@ -33,6 +33,7 @@ The interface is in English and German (Settings → Language).
 - **Coming from FileZilla?** Import your servers (folders, login type and saved passwords, which go into the keychain or vault) from FileZilla's site manager.
 - **Reconnects on its own:** if the server drops the connection (idle timeout, restart, network), FTPCraft connects again, opens the same folder and continues interrupted transfers. Can be switched off in the settings.
 - **Tabs:** several connections at once, each with its own local and server pane. One shared queue; transfers keep running when their tab is closed.
+- **New file** (Shift+F4), local or on the server, optionally opened right away. Local files open in their default program or show in the file manager (right-click).
 - **Edit server files** (F4): the file opens in your default program or an editor of your choice. When you save, FTPCraft uploads it, but never overwrites a change someone else made on the server in the meantime.
 - **Quick preview** (Space): look into a text file or an image, local or on the server, without opening an editor. Arrow keys go to the next file. Only the first 512 KB of a text file are fetched.
 - **Compare folders** (Ctrl+Shift+C): both panes show what exists on one side only, what is newer, older or a different size; optionally only the differences.
@@ -56,6 +57,7 @@ The interface is in English and German (Settings → Language).
 | F2 / F5 / F7 | rename / refresh / new folder |
 | Space | quick preview (Space or Esc closes it) |
 | F4 | open / edit a server file |
+| Shift+F4 | new file |
 | Tab | switch between local and server |
 | Esc | clear the selection or close a dialog |
 | Ctrl+A / Ctrl+C | select all / copy path |

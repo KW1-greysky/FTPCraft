@@ -170,6 +170,16 @@ impl Vfs for LocalFs {
         fs::create_dir(Self::os_checked(&p)?).map_err(|e| map_err(e, &p.to_string()))
     }
 
+    fn create_file(&mut self, dir: &VPath, name: &str) -> Result<()> {
+        let p = dir.join(name)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(Self::os_checked(&p)?)
+            .map(|_| ())
+            .map_err(|e| map_err(e, &p.to_string()))
+    }
+
     fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> Result<()> {
         let a = dir.join(from)?;
         let b = dir.join(to)?;

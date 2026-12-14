@@ -33,6 +33,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 - **Umstieg von FileZilla:** Server samt Ordnern, Anmeldeart und gespeicherten Passwörtern (diese landen im Schlüsselbund oder Tresor) aus dem FileZilla-Servermanager importieren.
 - **Verbindet selbst neu:** Trennt der Server die Verbindung (Zeitüberschreitung, Neustart, Netzwerk), verbindet FTPCraft von allein neu, öffnet denselben Ordner und setzt unterbrochene Übertragungen fort. In den Einstellungen abschaltbar.
 - **Tabs:** mehrere Verbindungen gleichzeitig, jede mit eigenem lokalen und Server-Fenster. Die Warteschlange ist gemeinsam; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
+- **Neue Datei** (Umschalt+F4), lokal oder auf dem Server, auf Wunsch gleich geöffnet. Lokale Dateien öffnen im Standardprogramm oder lassen sich im Dateimanager zeigen (Rechtsklick).
 - **Server-Dateien bearbeiten** (F4): Die Datei öffnet sich im Standardprogramm oder einem Editor deiner Wahl. Nach dem Speichern lädt FTPCraft sie automatisch hoch, überschreibt aber nie eine Änderung, die jemand anderes inzwischen auf dem Server gemacht hat.
 - **Schnellvorschau** (Leertaste): in eine Textdatei oder ein Bild schauen, lokal oder auf dem Server, ohne Editor. Pfeiltasten zeigen die nächste Datei. Von Textdateien werden nur die ersten 512 KB geladen.
 - **Ordner vergleichen** (Strg+Umschalt+C): markiert in beiden Fenstern, was nur auf einer Seite liegt, neuer, älter oder anders groß ist; auf Wunsch nur die Unterschiede.
@@ -56,6 +57,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 | F2 / F5 / F7 | Umbenennen / Aktualisieren / Neuer Ordner |
 | Leertaste | Schnellvorschau (Leertaste oder Esc schließt sie) |
 | F4 | Server-Datei öffnen / bearbeiten |
+| Umschalt+F4 | Neue Datei |
 | Tab | zwischen lokal und Server wechseln |
 | Esc | Auswahl aufheben bzw. Dialog schließen |
 | Strg+A / Strg+C | alles auswählen / Pfad kopieren |

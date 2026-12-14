@@ -134,6 +134,16 @@ impl Vfs for MemoryFs {
         Ok(())
     }
 
+    fn create_file(&mut self, dir: &VPath, name: &str) -> Result<()> {
+        validate_name(name)?;
+        let d = self.dir_mut(dir)?;
+        if d.children.iter().any(|c| c.entry.name == name) {
+            return Err(VfsError::AlreadyExists(name.into()));
+        }
+        d.children.push(MemNode::file(name, 0, Some(jiff::Timestamp::now())));
+        Ok(())
+    }
+
     fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> Result<()> {
         validate_name(to)?;
         let d = self.dir_mut(dir)?;

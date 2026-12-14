@@ -14,6 +14,7 @@
 pub mod cmd;
 pub mod compare;
 pub mod demo;
+pub mod desktop;
 pub mod edit;
 pub mod filezilla;
 pub mod preview;
@@ -381,7 +382,8 @@ pub struct Session {
     pub edits: Vec<edit::Edit>,
     /// Temporary folder for edited files (created on first use, only for this user).
     pub(crate) edit_root: Option<std::path::PathBuf>,
-    /// Open edited files in a program (off in tests and the demo).
+    /// Start programs: editor for edited files, default program, file manager (off in tests
+    /// and the demo).
     pub launch_editor: bool,
     /// Last time ([`Session::now`]) the edited files were looked at.
     pub(crate) edit_polled: f64,
@@ -462,10 +464,19 @@ pub(crate) enum Hist {
     Forward,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct After {
     pub logs: Vec<String>,
     pub select: Option<String>,
+    /// Command to run once the folder was reloaded (e.g. open the file just created).
+    pub then: Option<Then>,
+}
+
+/// A command run after an operation and the reload of its folder.
+#[derive(Debug)]
+pub(crate) struct Then {
+    pub command: &'static str,
+    pub params: Json,
 }
 
 #[derive(Debug)]
@@ -480,6 +491,7 @@ pub(crate) enum Pending {
     Reload {
         side: Side,
         select: Option<String>,
+        then: Option<Then>,
     },
     Op {
         side: Side,
@@ -727,13 +739,28 @@ impl Session {
     }
 
     pub(crate) fn reload_select(&mut self, side: Side, select: Option<String>) -> Result<()> {
+        self.reload_then(side, select, None)
+    }
+
+    /// Reload the folder of `side`, select `select`, then run `then`.
+    pub(crate) fn reload_then(&mut self, side: Side, select: Option<String>, then: Option<Then>) -> Result<()> {
         let path = self.pane(side).path.clone();
         if side == Side::Remote && self.tab.worker.is_some() {
-            return self.send(Op::List(path), Pending::Reload { side, select });
+            return self.send(Op::List(path), Pending::Reload { side, select, then });
         }
         let listing = self.fs_mut(side)?.list(&path)?;
         self.set_listing(side, listing, select);
+        self.run_then(then);
         Ok(())
+    }
+
+    /// Run a follow-up command; its failure is reported like any other error.
+    pub(crate) fn run_then(&mut self, then: Option<Then>) {
+        let Some(t) = then else { return };
+        if let Err(e) = self.execute(t.command, &t.params) {
+            self.log(LogKind::Error, e.0.clone());
+            self.events.push(Event::Error { message: e.0 });
+        }
     }
 
     fn set_listing(&mut self, side: Side, listing: Listing, select: Option<String>) {
@@ -809,14 +836,15 @@ impl Session {
 
     /// Run a file operation. Local and demo work immediately; a server connection runs it
     /// in the background and reports through [`Session::events`].
-    pub(crate) fn fs_op(&mut self, side: Side, op: Op, after: After) -> Result<Json> {
+    pub(crate) fn fs_op(&mut self, side: Side, op: Op, mut after: After) -> Result<Json> {
         if side == Side::Remote && self.tab.worker.is_some() {
             self.send(op, Pending::Op { side, after })?;
             return Ok(json!({"status": "pending"}));
         }
         let out = remote::run_op(self.fs_mut(side)?.as_mut(), op).map_err(EngineError::from)?;
+        let then = after.then.take();
         let result = self.finish_op(side, out, after);
-        self.reload_select(side, result.1)?;
+        self.reload_then(side, result.1, then)?;
         Ok(result.0)
     }
 

@@ -678,3 +678,77 @@ fn putty_key_asks_for_its_passphrase_and_a_missing_file_is_an_error() {
     assert!(matches!(ev.as_slice(), [Event::Error { .. }]), "{ev:?}");
     assert!(!s.is_online());
 }
+
+#[test]
+fn new_local_file_and_open_reveal_targets() {
+    let Ok(local) = tempfile::tempdir() else { return };
+    let _ = std::fs::write(local.path().join("keep.txt"), b"content");
+    let _ = std::fs::create_dir(local.path().join("sub"));
+    let mut s = real_local(local.path());
+    assert!(s.execute("file.create", &json!({"side": "local", "name": "new.txt", "open": true})).is_ok());
+    assert_eq!(std::fs::read(local.path().join("new.txt")).ok(), Some(Vec::new()));
+    // Never overwrites, the content stays.
+    assert!(s.execute("file.create", &json!({"side": "local", "name": "keep.txt"})).is_err());
+    assert_eq!(std::fs::read(local.path().join("keep.txt")).ok(), Some(b"content".to_vec()));
+    // "Open afterwards" ran file.open (no program is started in tests).
+    assert!(!s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
+
+    let shown = |r: Result<Json>, key: &str| r.ok().and_then(|v| v[key].as_str().map(String::from));
+    let file = local.path().join("keep.txt").display().to_string();
+    assert_eq!(shown(s.execute("file.open", &json!({"name": "keep.txt"})), "opened"), Some(file.clone()));
+    assert_eq!(shown(s.execute("file.reveal", &json!({"name": "keep.txt"})), "shown"), Some(file));
+    // Folder itself, also while something is selected.
+    let _ = s.execute("pane.select", &json!({"side": "local", "names": ["keep.txt"]}));
+    let here = shown(s.execute("file.reveal", &json!({"folder": true})), "shown");
+    assert!(here.is_some_and(|h| !h.ends_with("keep.txt")));
+    // Selection is used without a name; two selected is not one.
+    assert!(s.execute("file.open", &json!({})).is_ok());
+    let _ = s.execute("pane.select", &json!({"side": "local", "names": ["keep.txt", "new.txt"]}));
+    assert!(s.execute("file.open", &json!({})).is_err());
+    assert!(s.execute("file.open", &json!({"name": "missing.txt"})).is_err());
+    assert!(s.execute("file.open", &json!({"name": "../keep.txt"})).is_err());
+}
+
+#[test]
+fn new_server_file_over_sftp_and_ftp_never_overwrites() {
+    let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
+        return;
+    };
+    let _ = std::fs::write(remote.path().join("keep.txt"), b"server content");
+    // SFTP
+    let Some(srv) = testing::start(remote.path()) else { return };
+    let mut s = online_at(local.path(), &srv);
+    assert!(s.is_online());
+    let _ = s.execute("file.create", &json!({"side": "remote", "name": ".htaccess"}));
+    wait(&mut s);
+    assert_eq!(std::fs::read(remote.path().join(".htaccess")).ok(), Some(Vec::new()));
+    assert!(s.tab.remote.selected.contains(".htaccess"));
+    let _ = s.take_events();
+    let _ = s.execute("file.create", &json!({"side": "remote", "name": "keep.txt"}));
+    wait(&mut s);
+    assert!(s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
+    assert_eq!(std::fs::read(remote.path().join("keep.txt")).ok(), Some(b"server content".to_vec()));
+    // "Open for editing afterwards" starts the edit once the folder is reloaded.
+    let _ = s.execute("file.create", &json!({"side": "remote", "name": "edit-me.txt", "open": true}));
+    wait(&mut s);
+    assert!(s.edits.iter().any(|e| e.remote.to_string().ends_with("edit-me.txt")), "edit started");
+    let _ = s.execute("site.disconnect", &json!({}));
+
+    // FTP: no exclusive create, the listing is checked first.
+    let Some(ftp) = testing::ftp::start(remote.path(), true) else { return };
+    let mut s = real_local(local.path());
+    let _ = s.execute(
+        "site.quickConnect",
+        &json!({"host": "ftp://127.0.0.1", "port": ftp.port, "user": testing::USER, "password": testing::PASSWORD}),
+    );
+    wait(&mut s);
+    assert!(s.is_online(), "events: {:?}", s.take_events());
+    let _ = s.take_events();
+    let _ = s.execute("file.create", &json!({"side": "remote", "name": "robots.txt"}));
+    wait(&mut s);
+    assert_eq!(std::fs::read(remote.path().join("robots.txt")).ok(), Some(Vec::new()));
+    let _ = s.execute("file.create", &json!({"side": "remote", "name": "keep.txt"}));
+    wait(&mut s);
+    assert!(s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
+    assert_eq!(std::fs::read(remote.path().join("keep.txt")).ok(), Some(b"server content".to_vec()));
+}
