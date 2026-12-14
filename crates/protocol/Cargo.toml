@@ -26,7 +26,7 @@ ftpcraft-protocol = { path = ".", features = ["test-server"] }
 
 [features]
 # In-process SSH/SFTP server for tests of this crate and of the engine.
-test-server = []
+test-server = ["tokio/rt-multi-thread"]
 
 [[example]]
 name = "test-server"

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -27,7 +27,12 @@ eframe = { version = "0.37", default-features = false }
 # PNG for icon and screenshots; the others for the quick preview of server images.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 tempfile = "3"
-russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+# Default algorithm set of russh 0.66, with ring instead of aws-lc-rs (no C build). key-encryption
+# also brings PuTTY (.ppk) support.
+russh = { version = "0.66", default-features = false, features = [
+    "ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
+    "kex-mlkem", "kex-mlkem-nistp", "key-ecdsa", "key-mldsa", "key-rsa", "key-encryption", "hash-sha1",
+] }
 russh-sftp = "4"
 suppaftp = { version = "13", default-features = false, features = ["rustls-ring", "deprecated"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

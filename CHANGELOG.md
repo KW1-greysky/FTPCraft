@@ -1,7 +1,8 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.6.0 (2026-12-14)
 
+- **Sicherheit:** SSH-Bibliothek russh auf 0.66.1 aktualisiert. Sie behebt u. a. GHSA-x27v-4rm5-89m6 (Zertifikate vom falschen Typ wurden akzeptiert, auch als Server-Schlüssel). FTPCraft vergleicht Server-Schlüssel ohnehin per Fingerprint, das Update schließt die Lücke trotzdem an der Wurzel. Dazu alle kompatiblen Updates der übrigen Abhängigkeiten (u. a. tokio, accesskit). Die Liste der ausgenommenen Warnungen von `cargo audit` ist kürzer geworden (chrono ist ganz aus den Abhängigkeiten verschwunden).
 - **Neue Datei** (Umschalt+F4, Menü Datei, Rechtsklick): legt eine leere Datei an, lokal oder auf dem Server, z. B. eine `.htaccess` oder `robots.txt`. Auf Wunsch öffnet sie sich danach gleich: auf dem Server im Editor (wie F4), lokal im Standardprogramm. Eine vorhandene Datei wird nie überschrieben (SFTP legt exklusiv an, FTP prüft vorher die Ordnerliste).
 - **Lokale Dateien öffnen** mit dem Standardprogramm und **im Dateimanager zeigen** (Rechtsklick im lokalen Fenster, Menü Datei; auf der leeren Fläche zeigt es den Ordner). Windows: Explorer mit markierter Datei; Linux: Dateimanager über die freedesktop-Schnittstelle, sonst der Ordner; unter WSL der Windows-Explorer.
 - Befehle `file.create {side?, name, open?}`, `file.open {name?}`, `file.reveal {name?, folder?}`.
