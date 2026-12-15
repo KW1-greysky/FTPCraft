@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>FTPCraft – fast, native SFTP and FTP/FTPS client</title>
-  <meta name="description" content="FTPCraft is a fast, native SFTP and FTP/FTPS client written in Rust for Linux and Windows: two panes, tabs, folder sync with preview, editing server files in your own editor, quick preview, FileZilla import, automatic reconnect, and a CLI and MCP server for scripts and AI agents. Open source.">
+  <meta name="description" content="FTPCraft is a fast, native SFTP and FTP/FTPS client written in Rust for Linux and Windows: two panes, tabs, folder sync with preview, one-click publishing of folder pairs,editing server files in your own editor, quick preview, FileZilla import, automatic reconnect, and a CLI and MCP server for scripts and AI agents. Open source.">
   <link rel="canonical" href="https://ftpcraft.maximilian-franz.de/">
   <link rel="alternate" hreflang="en" href="https://ftpcraft.maximilian-franz.de/">
   <link rel="alternate" hreflang="de" href="https://ftpcraft.maximilian-franz.de/de/">
@@ -72,7 +72,9 @@
       <div class="tour">
         <fieldset>
           <legend>Show a feature</legend>
-          <label><input type="radio" name="tour" id="t-preview" checked><strong>Quick preview</strong><span class="new">New</span>
+          <label><input type="radio" name="tour" id="t-publish" checked><strong>Publish</strong><span class="new">New</span>
+            <small>A saved folder pair, one click to upload</small></label>
+          <label><input type="radio" name="tour" id="t-preview"><strong>Quick preview</strong><kbd>Space</kbd>
             <small>Space shows a text file or picture</small></label>
           <label><input type="radio" name="tour" id="t-tabs"><strong>Tabs</strong><kbd>Ctrl+T</kbd>
             <small>Several servers at once, one queue</small></label>
@@ -89,10 +91,26 @@
         </fieldset>
 
         <div class="panels">
+          <figure class="panel" id="p-publish">
+            <picture class="shot">
+              <source media="(prefers-color-scheme: dark)" srcset="/img/publish-en-dark.png">
+              <img src="/img/publish-en-light.png" width="1440" height="900"
+                   alt="Publishing a folder pair: newer local files are ticked for upload, files that are newer on the server are not">
+            </picture>
+            <figcaption>
+              <h3>Publish a website with one click</h3>
+              <p>Save a local folder and a server folder as a pair. The Publish button (Ctrl+Shift+P) compares them
+                and lists what would be uploaded. Nothing is uploaded before you confirm, and files that are newer on
+                the server stay unticked.</p>
+              <p>A server can have several pairs, a pair can be where a connection starts, and with synchronized
+                browsing (Ctrl+Y) both panes move through the pair's folders together.</p>
+            </figcaption>
+          </figure>
+
           <figure class="panel" id="p-preview">
             <picture class="shot">
               <source media="(prefers-color-scheme: dark)" srcset="/img/preview-en-dark.png">
-              <img src="/img/preview-en-light.png" width="1440" height="900"
+              <img src="/img/preview-en-light.png" width="1440" height="900" loading="lazy"
                    alt="Quick preview of index.html over the file list, with line numbers">
             </picture>
             <figcaption>
@@ -224,6 +242,7 @@
           <ul>
             <li>Arrows, type-ahead and F-keys, like a classic file manager</li>
             <li>Command palette (Ctrl+K) for every action</li>
+            <li>Synchronized browsing (Ctrl+Y); drag tabs to reorder them</li>
             <li>New file with Shift+F4; local files open in their program or show in the file manager</li>
             <li>Responsive with 100,000 files in a folder</li>
             <li>Dark and light mode, English and German</li>

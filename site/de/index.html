@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>FTPCraft – schneller, nativer SFTP- und FTP/FTPS-Client</title>
-  <meta name="description" content="FTPCraft ist ein schneller, nativer SFTP- und FTP/FTPS-Client in Rust für Linux und Windows: zwei Fenster, Tabs, Ordner-Sync mit Vorschau, Server-Dateien im eigenen Editor bearbeiten, Schnellvorschau, Import aus FileZilla, automatisches Neuverbinden, dazu Kommandozeile und MCP-Server für Skripte und KI-Agenten. Open Source.">
+  <meta name="description" content="FTPCraft ist ein schneller, nativer SFTP- und FTP/FTPS-Client in Rust für Linux und Windows: zwei Fenster, Tabs, Ordner-Sync mit Vorschau, Veröffentlichen per Ordnerpaar mit einem Klick,Server-Dateien im eigenen Editor bearbeiten, Schnellvorschau, Import aus FileZilla, automatisches Neuverbinden, dazu Kommandozeile und MCP-Server für Skripte und KI-Agenten. Open Source.">
   <link rel="canonical" href="https://ftpcraft.maximilian-franz.de/de/">
   <link rel="alternate" hreflang="en" href="https://ftpcraft.maximilian-franz.de/">
   <link rel="alternate" hreflang="de" href="https://ftpcraft.maximilian-franz.de/de/">
@@ -73,7 +73,9 @@
       <div class="tour">
         <fieldset>
           <legend>Funktion zeigen</legend>
-          <label><input type="radio" name="tour" id="t-preview" checked><strong>Schnellvorschau</strong><span class="new">Neu</span>
+          <label><input type="radio" name="tour" id="t-publish" checked><strong>Veröffentlichen</strong><span class="new">Neu</span>
+            <small>Gespeichertes Ordnerpaar, ein Klick zum Hochladen</small></label>
+          <label><input type="radio" name="tour" id="t-preview"><strong>Schnellvorschau</strong><kbd>Leertaste</kbd>
             <small>Leertaste zeigt Text oder Bild</small></label>
           <label><input type="radio" name="tour" id="t-tabs"><strong>Tabs</strong><kbd>Strg+T</kbd>
             <small>Mehrere Server, eine Warteschlange</small></label>
@@ -90,10 +92,26 @@
         </fieldset>
 
         <div class="panels">
+          <figure class="panel" id="p-publish">
+            <picture class="shot">
+              <source media="(prefers-color-scheme: dark)" srcset="/img/publish-de-dark.png">
+              <img src="/img/publish-de-light.png" width="1440" height="900"
+                   alt="Ordnerpaar veröffentlichen: neuere lokale Dateien sind zum Hochladen angehakt, auf dem Server neuere nicht">
+            </picture>
+            <figcaption>
+              <h3>Eine Website mit einem Klick veröffentlichen</h3>
+              <p>Speichere einen lokalen Ordner und einen Server-Ordner als Paar. Der Knopf Veröffentlichen
+                (Strg+Umschalt+P) vergleicht beide und zeigt, was hochgeladen würde. Hochgeladen wird erst nach deiner
+                Bestätigung, und Dateien, die auf dem Server neuer sind, bleiben ohne Haken.</p>
+              <p>Ein Server kann mehrere Paare haben, ein Paar kann der Start-Ordner einer Verbindung sein, und mit
+                synchronem Navigieren (Strg+Y) wandern beide Fenster gemeinsam durch die Ordner des Paars.</p>
+            </figcaption>
+          </figure>
+
           <figure class="panel" id="p-preview">
             <picture class="shot">
               <source media="(prefers-color-scheme: dark)" srcset="/img/preview-de-dark.png">
-              <img src="/img/preview-de-light.png" width="1440" height="900"
+              <img src="/img/preview-de-light.png" width="1440" height="900" loading="lazy"
                    alt="Schnellvorschau von index.html über der Dateiliste, mit Zeilennummern">
             </picture>
             <figcaption>
@@ -228,6 +246,7 @@
           <ul>
             <li>Pfeiltasten, Tippen zum Springen und F-Tasten wie in einem klassischen Dateimanager</li>
             <li>Command-Palette (Strg+K) für jede Aktion</li>
+            <li>Synchron navigieren (Strg+Y); Tabs per Ziehen umsortieren</li>
             <li>Neue Datei mit Umschalt+F4; lokale Dateien öffnen im passenden Programm oder im Dateimanager</li>
             <li>Flüssig auch mit 100 000 Dateien in einem Ordner</li>
             <li>Dark- und Lightmode, Deutsch und Englisch</li>

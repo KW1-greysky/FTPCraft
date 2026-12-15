@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.7.0 (2026-12-15)
 
 - **Ordnerpaare und „Veröffentlichen“:** Pro Server lokaler Ordner ↔ Server-Ordner speichern (Menü Server → „Aktuelle Ordner als Ordnerpaar speichern …“), mit eigenen Ausnahmen und Vergleichsart. Der Knopf **Veröffentlichen** im Server-Fenster (Strg+Umschalt+P) vergleicht lokal → Server und zeigt immer erst die Vorschau zum Abhaken; hochgeladen wird erst nach der Bestätigung.
   - Mehrere Paare pro Server (bis 50): der Knopf wird zur Auswahl; „Ordner öffnen“ springt in beide Ordner (Lesezeichen).
