@@ -109,6 +109,104 @@ fn server_list_has_a_menu_on_free_space_and_on_rows() {
     assert!(h.query_by_label("Import from FileZilla…").is_none());
 }
 
+/// Three tabs (one per server) with the first one active.
+fn three_tabs() -> (Harness<'static, App>, Vec<u32>) {
+    let mut h = harness();
+    h.state_mut().exec("tab.new", json!({"site": 3}));
+    h.state_mut().exec("tab.new", json!({"site": 4}));
+    let order = h.state().s.tab_order.clone();
+    h.state_mut().exec("tab.select", json!({"tab": order[0]}));
+    // Let the slide animations of the new tabs settle.
+    for _ in 0..20 {
+        h.step();
+    }
+    (h, order)
+}
+
+/// Screen rectangles of the tabs, left to right.
+fn tab_rects(h: &Harness<'static, App>) -> Vec<egui::Rect> {
+    let mut r: Vec<egui::Rect> = h.get_all_by_role(egui::accesskit::Role::Tab).map(|n| n.rect()).collect();
+    r.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    r
+}
+
+/// Press on `from`, move in small steps to `to` (a frame each), then release unless `hold`.
+fn drag_pointer(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2, hold: bool) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    h.event(button(from, true));
+    h.step();
+    for i in 1..=12 {
+        h.event(egui::Event::PointerMoved(from + (to - from) * (i as f32 / 12.0)));
+        h.step();
+    }
+    if !hold {
+        h.event(button(to, false));
+        h.step();
+    }
+}
+
+/// Tabs are reordered by dragging: the first tab dropped behind the last ends up last.
+#[test]
+fn dragging_a_tab_reorders_the_tabs() {
+    let (mut h, order) = three_tabs();
+    let r = tab_rects(&h);
+    assert_eq!(r.len(), 3);
+    drag_pointer(&mut h, r[0].center(), r[2].right_center() + egui::vec2(-4.0, 0.0), false);
+    assert_eq!(h.state().s.tab_order, vec![order[1], order[2], order[0]]);
+    assert_eq!(h.state().s.active_tab, order[0], "the dragged tab stays active");
+    assert!(h.state().tab_drag.is_none());
+
+    // Only a little to the right: not past the neighbour's middle, nothing changes.
+    for _ in 0..20 {
+        h.step();
+    }
+    let r = tab_rects(&h);
+    drag_pointer(&mut h, r[0].center(), r[0].center() + egui::vec2(20.0, 0.0), false);
+    assert_eq!(h.state().s.tab_order, vec![order[1], order[2], order[0]]);
+}
+
+/// Pressing a tab switches to it at once; dragging it past a neighbour and pressing Esc
+/// puts it back.
+#[test]
+fn pressing_switches_and_esc_cancels_a_tab_drag() {
+    let (mut h, order) = three_tabs();
+    let r = tab_rects(&h);
+    drag_pointer(&mut h, r[2].center(), r[0].left_center() + egui::vec2(6.0, 0.0), true);
+    assert_eq!(h.state().s.active_tab, order[2], "switched on press, before release");
+    h.key_press(Key::Escape);
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: r[0].left_center(),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    assert_eq!(h.state().s.tab_order, order, "Esc cancelled the move");
+    assert!(h.state().tab_drag.is_none());
+}
+
+/// Ctrl+Shift+Page Up/Down move the active tab without the mouse.
+#[test]
+fn keyboard_moves_the_active_tab() {
+    let (mut h, order) = three_tabs();
+    select(&mut h, Side::Local, &["index.html"]);
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::PageDown);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.tab_order, vec![order[1], order[0], order[2]]);
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::PageUp);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.tab_order, order);
+    assert_eq!(selected(&h, Side::Local), vec!["index.html"], "the file cursor did not page");
+}
+
 /// Ctrl+Y links the two folders; opening one then opens the other, Ctrl+Y again unlinks.
 #[test]
 fn ctrl_y_switches_synchronized_browsing() {

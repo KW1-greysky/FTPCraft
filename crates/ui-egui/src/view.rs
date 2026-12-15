@@ -222,6 +222,8 @@ impl App {
             ui.input_mut(|i| {
                 // With Shift first: the plain variant would match it too.
                 for (m, k, id) in [
+                    (ctrl | Modifiers::SHIFT, Key::PageUp, "tab.moveLeft"),
+                    (ctrl | Modifiers::SHIFT, Key::PageDown, "tab.moveRight"),
                     (ctrl | Modifiers::SHIFT, Key::Tab, "tab.previous"),
                     (ctrl, Key::Tab, "tab.next"),
                     (cmd, Key::T, "tab.new"),
@@ -325,6 +327,12 @@ impl App {
             By(isize),
             Home,
             End,
+        }
+        // Esc while a tab is dragged cancels the drag, nothing else.
+        if let Some(d) = &mut self.tab_drag
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            d.cancelled = true;
         }
         let mut mv: Option<(Move, bool)> = None;
         let (mut enter, mut all, mut tab, mut esc) = (false, false, false, false);
@@ -876,103 +884,258 @@ impl App {
         ui.allocate_rect(all, Sense::hover());
     }
 
-    /// One tab per connection, plus "+". Click switches, middle click or × closes.
-    /// The state is shown as a dot **and** in the text ("connecting …", "Not connected").
+    /// One tab per connection, plus "+". Pressing a tab switches to it, middle click or ×
+    /// closes. The state is shown as a dot **and** in the text ("connecting …").
+    ///
+    /// Tabs can be dragged to a new place, as in a browser: the held tab follows the
+    /// pointer, the others slide aside, the order changes on release; Esc puts it back.
     fn tab_bar(&mut self, ui: &mut Ui, t: &Tokens) {
+        const GAP: f32 = 4.0;
+        struct Item {
+            id: u32,
+            active: bool,
+            state: &'static str,
+            label: String,
+            galley: std::sync::Arc<egui::Galley>,
+            color: Color32,
+            w: f32,
+        }
         let tabs = self.s.tabs();
         let closable = tabs.len() > 1;
         let mut act: Option<(&str, u32)> = None;
-        // Many tabs scroll sideways (mouse wheel with Shift, or Ctrl+Tab).
+        let mut moved: Option<(u32, usize)> = None;
+
+        // A drag lives as long as the mouse button is held; Esc cancels it.
+        let (down, released) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
+        if !down && !released {
+            self.tab_drag = None;
+        }
+        if let Some(d) = &mut self.tab_drag
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            d.cancelled = true;
+        }
+
+        let font = FontId::proportional(12.5);
+        let items: Vec<Item> = tabs
+            .iter()
+            .map(|tab| {
+                let label = match tab.state {
+                    "connecting" => trf("{name} – connecting …", &[("name", &tab.title)]),
+                    "reconnecting" => trf("{name} – reconnecting …", &[("name", &tab.title)]),
+                    _ => tab.title.clone(),
+                };
+                // Long server names are shortened, the state text ("connecting …") is kept.
+                let name: String = if tab.title.chars().count() > 24 {
+                    format!("{}…", tab.title.chars().take(23).collect::<String>())
+                } else {
+                    tab.title.clone()
+                };
+                let shown = match tab.state {
+                    "connecting" => trf("{name} – connecting …", &[("name", &name)]),
+                    "reconnecting" => trf("{name} – reconnecting …", &[("name", &name)]),
+                    _ => name,
+                };
+                let color = if tab.active { t.text } else { t.text_muted };
+                let galley = ui.painter().layout_no_wrap(shown, font.clone(), color);
+                let close_w = if closable { 22.0 } else { 0.0 };
+                let w = (galley.size().x + 30.0 + close_w).max(96.0);
+                Item {
+                    id: tab.id,
+                    active: tab.active,
+                    state: tab.state,
+                    label,
+                    galley,
+                    color,
+                    w,
+                }
+            })
+            .collect();
+        let total = items.iter().map(|i| i.w).sum::<f32>() + GAP * items.len().saturating_sub(1) as f32;
+        let anim = ui.style().animation_time;
+
+        // Many tabs scroll sideways (mouse wheel with Shift, Ctrl+Tab, or dragging to an edge).
+        // Dragging never scrolls the bar itself, not even on touch screens: it moves tabs.
         egui::ScrollArea::horizontal()
             .id_salt("tab_bar")
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag: egui::scroll_area::DragScroll::Never,
+                ..Default::default()
+            })
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for tab in &tabs {
-                        let label = match tab.state {
-                            "connecting" => trf("{name} – connecting …", &[("name", &tab.title)]),
-                            "reconnecting" => trf("{name} – reconnecting …", &[("name", &tab.title)]),
-                            _ => tab.title.clone(),
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    let (strip, _) = ui.allocate_exact_size(vec2(total, TAB_H), Sense::hover());
+                    let pointer = ui.input(|i| i.pointer.latest_pos());
+
+                    // The held tab: its index, the slot it would drop into, its drawn left edge.
+                    let held = self.tab_drag.filter(|d| !d.cancelled).and_then(|d| {
+                        let from = items.iter().position(|i| i.id == d.id)?;
+                        let w = items[from].w;
+                        let left = (pointer?.x - d.grab - strip.left()).clamp(0.0, (total - w).max(0.0));
+                        let centre = left + w / 2.0;
+                        let (mut x, mut to) = (0.0, 0);
+                        for it in items.iter().filter(|i| i.id != d.id) {
+                            // Passed a neighbour once past the middle of its two possible places.
+                            if centre > x + it.w / 2.0 + (w + GAP) / 2.0 {
+                                to += 1;
+                            }
+                            x += it.w + GAP;
+                        }
+                        Some((from, to, left))
+                    });
+                    if held.is_some()
+                        && let Some(p) = pointer
+                    {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        let clip = ui.clip_rect();
+                        if p.x < clip.left() + 24.0 {
+                            ui.scroll_with_delta(vec2(12.0, 0.0));
+                        } else if p.x > clip.right() - 24.0 {
+                            ui.scroll_with_delta(vec2(-12.0, 0.0));
+                        }
+                    }
+
+                    // Where every tab stands: the held one moved to its slot.
+                    let mut order: Vec<usize> = (0..items.len()).collect();
+                    if let Some((from, to, _)) = held {
+                        let k = order.remove(from);
+                        order.insert(to.min(order.len()), k);
+                    }
+                    let mut slot = vec![0.0f32; items.len()];
+                    let mut x = 0.0;
+                    for &k in &order {
+                        slot[k] = x;
+                        x += items[k].w + GAP;
+                    }
+                    let held_k = held.map(|h| h.0);
+                    // The held tab comes last: drawn on top and first to get the pointer.
+                    let sequence: Vec<usize> = (0..items.len())
+                        .filter(|k| Some(*k) != held_k)
+                        .chain(held_k)
+                        .collect();
+
+                    for k in sequence {
+                        let it = &items[k];
+                        let lifted = Some(k) == held_k;
+                        let (target, time) = match held {
+                            Some((_, _, left)) if lifted => (left, 0.0),
+                            _ => (slot[k], anim),
                         };
-                        // Long server names are shortened, the state text ("connecting …") is kept.
-                        let name: String = if tab.title.chars().count() > 24 {
-                            format!("{}…", tab.title.chars().take(23).collect::<String>())
-                        } else {
-                            tab.title.clone()
-                        };
-                        let shown = match tab.state {
-                            "connecting" => trf("{name} – connecting …", &[("name", &name)]),
-                            "reconnecting" => trf("{name} – reconnecting …", &[("name", &name)]),
-                            _ => name,
-                        };
-                        let font = FontId::proportional(12.5);
-                        let color = if tab.active { t.text } else { t.text_muted };
-                        let galley = ui.painter().layout_no_wrap(shown, font, color);
-                        let close_w = if closable { 22.0 } else { 0.0 };
-                        let w = (galley.size().x + 30.0 + close_w).max(96.0);
-                        let (rect, resp) = ui.allocate_exact_size(vec2(w, TAB_H), Sense::click());
-                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, tab.active, &label));
-                        let fill = if tab.active {
+                        let x = ui
+                            .ctx()
+                            .animate_value_with_time(Id::unique(("tab_x", it.id)), target, time);
+                        let rect = Rect::from_min_size(pos2(strip.left() + x, strip.top()), vec2(it.w, TAB_H));
+                        let resp = ui.interact(rect, Id::unique(("tab", it.id)), Sense::click_and_drag());
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, it.active, &it.label));
+                        let cr = Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(18.0, 18.0));
+                        let on_close = closable && pointer.is_some_and(|p| cr.contains(p));
+
+                        let hovered = resp.hovered() || lifted;
+                        let fill = if it.active || lifted {
                             t.surface
-                        } else if resp.hovered() {
+                        } else if hovered {
                             t.surface_alt
                         } else {
                             Color32::TRANSPARENT
                         };
-                        let stroke = if tab.active {
+                        let stroke = if it.active || lifted {
                             Stroke::new(1.0, t.border)
                         } else {
                             Stroke::NONE
                         };
+                        if lifted {
+                            let shadow = ui.visuals().popup_shadow;
+                            ui.painter().add(shadow.as_shape(rect, t.r_small()));
+                        }
                         ui.painter()
                             .rect(rect, t.r_small(), fill, stroke, egui::StrokeKind::Inside);
-                        if tab.active {
+                        if it.active {
                             let y = rect.bottom() - 1.5;
                             ui.painter().line_segment(
                                 [pos2(rect.left() + 8.0, y), pos2(rect.right() - 8.0, y)],
                                 Stroke::new(2.0, t.accent),
                             );
                         }
-                        let dot = match tab.state {
+                        let dot = match it.state {
                             "online" => t.success,
                             "connecting" | "reconnecting" => t.warning,
                             _ => t.text_muted,
                         };
                         ui.painter()
                             .circle_filled(rect.left_center() + vec2(13.0, 0.0), 3.5, dot);
-                        ui.painter()
-                            .galley(rect.left_center() + vec2(23.0, -galley.size().y / 2.0), galley, color);
+                        ui.painter().galley(
+                            rect.left_center() + vec2(23.0, -it.galley.size().y / 2.0),
+                            it.galley.clone(),
+                            it.color,
+                        );
                         if closable {
-                            let cr = Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(18.0, 18.0));
                             let cresp = ui
-                                .interact(cr, Id::unique(("tab_close", tab.id)), Sense::click())
+                                .interact(cr, Id::unique(("tab_close", it.id)), Sense::click())
                                 .on_hover_text(format!("{} ({})", tr("Close tab"), shortcut_text("Cmd+W")));
                             cresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Close tab")));
-                            if cresp.hovered() {
+                            if cresp.hovered() && held.is_none() {
                                 ui.painter().rect_filled(cr, t.r_small(), t.surface_alt);
                             }
-                            if cresp.hovered() || tab.active || resp.hovered() {
+                            if cresp.hovered() || it.active || hovered {
                                 icons::paint(ui, cr.shrink(4.0), Icon::Close, t.text_muted);
                             }
                             if cresp.clicked() {
-                                act = Some(("close", tab.id));
+                                act = Some(("close", it.id));
                             }
                         }
-                        if resp.clicked() && act.is_none() {
-                            act = Some(("select", tab.id));
+
+                        // Switch on press, like a browser, not only on release.
+                        let pressed = resp.is_pointer_button_down_on() && down;
+                        if (pressed || resp.clicked()) && !it.active && !on_close && act.is_none() {
+                            act = Some(("select", it.id));
+                        }
+                        if resp.drag_started() && !on_close {
+                            let origin = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                            self.tab_drag = Some(crate::app::TabDrag {
+                                id: it.id,
+                                grab: origin.map_or(it.w / 2.0, |p| p.x - rect.left()),
+                                cancelled: false,
+                            });
+                        }
+                        if resp.drag_stopped() {
+                            if let Some((from, to, _)) = held
+                                && lifted
+                                && from != to
+                            {
+                                moved = Some((it.id, to));
+                            }
+                            self.tab_drag = None;
                         }
                         if resp.middle_clicked() && closable {
-                            act = Some(("close", tab.id));
+                            act = Some(("close", it.id));
                         }
-                        let resp = resp.on_hover_text(label.clone());
+                        let resp = if held.is_none() {
+                            resp.on_hover_text(it.label.clone())
+                        } else {
+                            resp
+                        };
+                        let pos = order.iter().position(|o| *o == k).unwrap_or(0);
                         resp.context_menu(|ui| {
                             if ui.button(tr("New tab")).clicked() {
                                 act = Some(("new", 0));
                                 ui.close();
                             }
+                            if ui.add_enabled(pos > 0, egui::Button::new(tr("Move left"))).clicked() {
+                                moved = Some((it.id, pos - 1));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(pos + 1 < items.len(), egui::Button::new(tr("Move right")))
+                                .clicked()
+                            {
+                                moved = Some((it.id, pos + 1));
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui.add_enabled(closable, egui::Button::new(tr("Close tab"))).clicked() {
-                                act = Some(("close", tab.id));
+                                act = Some(("close", it.id));
                                 ui.close();
                             }
                         });
@@ -983,6 +1146,9 @@ impl App {
                     }
                 })
             });
+        if let Some((id, to)) = moved {
+            self.exec("tab.move", json!({"tab": id, "to": to}));
+        }
         match act {
             Some(("select", id)) => {
                 self.exec("tab.select", json!({"tab": id}));

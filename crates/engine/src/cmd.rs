@@ -233,6 +233,33 @@ pub static COMMANDS: &[CommandSpec] = &[
         several_tabs,
         tab_prev
     ),
+    spec!(
+        "tab.move",
+        "Move tab",
+        None,
+        "{tab?, to?: index, by?: steps}",
+        false,
+        always,
+        tab_move
+    ),
+    spec!(
+        "tab.moveLeft",
+        "Move tab left",
+        Some("Ctrl+Shift+PageUp"),
+        "{}",
+        true,
+        several_tabs,
+        tab_move_left
+    ),
+    spec!(
+        "tab.moveRight",
+        "Move tab right",
+        Some("Ctrl+Shift+PageDown"),
+        "{}",
+        true,
+        several_tabs,
+        tab_move_right
+    ),
     spec!("tab.list", "List tabs", None, "{}", false, always, tab_list),
     spec!("site.save", "Save server", None, "{site}", false, always, site_save),
     spec!("site.delete", "Delete server", None, "{id}", false, always, site_delete),

@@ -344,9 +344,22 @@ pub fn shortcut_text(s: &str) -> String {
             .replace("Del", "Entf")
             .replace("Backspace", "Rücktaste")
             .replace("Space", "Leertaste")
+            .replace("PageUp", "Bild↑")
+            .replace("PageDown", "Bild↓")
     } else {
         s.replace("Cmd", "Ctrl")
     }
+}
+
+/// A tab held with the mouse in the tab bar.
+#[derive(Clone, Copy, Debug)]
+pub struct TabDrag {
+    pub id: u32,
+    /// Pointer x minus the tab's left edge where the mouse went down: the tab stays under
+    /// the same spot of the pointer.
+    pub grab: f32,
+    /// Esc pressed: the tabs go back, the drop does nothing.
+    pub cancelled: bool,
 }
 
 pub struct App {
@@ -361,6 +374,8 @@ pub struct App {
     pub sidebar_open: bool,
     pub queue_open: bool,
     pub drag: Option<Drag>,
+    /// A tab being dragged to a new place in the tab bar.
+    pub tab_drag: Option<TabDrag>,
     pub notice: Option<(String, f64)>,
     pub quit_requested: bool,
     /// The user agreed to quit although edited files have unsaved changes.
@@ -410,6 +425,7 @@ impl App {
             sidebar_open: true,
             queue_open: true,
             drag: None,
+            tab_drag: None,
             notice: None,
             quit_requested: false,
             quit_confirmed: false,

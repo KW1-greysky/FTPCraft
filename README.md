@@ -72,6 +72,7 @@ The interface is in English and German (Settings → Language).
 | Ctrl+Y | synchronized browsing (on/off) |
 | Ctrl+T / Ctrl+W | new tab / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous tab |
+| Ctrl+Shift+Page ↑/↓ | move the tab left / right (or drag it with the mouse) |
 | Ctrl+B / Ctrl+J / Ctrl+H | server list / transfer queue / hidden files (on/off) |
 | Ctrl+, | settings |
 
