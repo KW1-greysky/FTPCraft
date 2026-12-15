@@ -38,6 +38,7 @@ The interface is in English and German (Settings → Language).
 - **Quick preview** (Space): look into a text file or an image, local or on the server, without opening an editor. Arrow keys go to the next file. Only the first 512 KB of a text file are fetched.
 - **Compare folders** (Ctrl+Shift+C): both panes show what exists on one side only, what is newer, older or a different size; optionally only the differences.
 - **Folder pairs** with a **Publish** button (Ctrl+Shift+P): save a local folder and a server folder per server; one click compares them and shows what would be uploaded, nothing is uploaded before you confirm. A pair can also be where a connection starts.
+- **Synchronized browsing** (Ctrl+Y): links the two open folders; opening a folder on one side opens the same folder on the other. It switches itself off, with a message, when a counterpart is missing.
 - **Synchronize** (Transfer → Synchronize…): local → server or server → local, including subfolders, with a preview where you tick what should happen. Deleting only if you ask for it, with a second confirmation.
 - **Permissions**, also recursively (all, files only, folders only), by checkbox or number.
 - **Server manager** with groups, quick connect and a command palette (Ctrl+K).
@@ -68,6 +69,7 @@ The interface is in English and German (Settings → Language).
 | Ctrl+N / Ctrl+Shift+N | new server / new folder |
 | Ctrl+R / Ctrl+D | reconnect / disconnect |
 | Ctrl+Shift+C | compare folders (on/off) |
+| Ctrl+Y | synchronized browsing (on/off) |
 | Ctrl+T / Ctrl+W | new tab / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous tab |
 | Ctrl+B / Ctrl+J / Ctrl+H | server list / transfer queue / hidden files (on/off) |

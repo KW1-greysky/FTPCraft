@@ -11,6 +11,7 @@
     clippy::unreachable
 )]
 
+pub mod browse;
 pub mod cmd;
 pub mod compare;
 pub mod demo;
@@ -488,6 +489,8 @@ pub(crate) enum Pending {
         hist: Hist,
         select: Option<String>,
         fallback: Option<VPath>,
+        /// Following the other side (synchronized browsing): does not lead back.
+        mirror: bool,
     },
     Reload {
         side: Side,
@@ -666,6 +669,7 @@ impl Session {
             "remote": if self.is_online() { Json::String(self.tab.remote.path.to_string()) } else { Json::Null },
             "localSelected": self.tab.local.selected,
             "remoteSelected": self.tab.remote.selected,
+            "syncBrowse": self.tab.sync_browse.as_ref().map(browse::Linked::to_json),
             "transfers": self.transfers.iter().map(Transfer::to_json).collect::<Vec<_>>(),
         })
     }
@@ -793,6 +797,18 @@ impl Session {
         hist: Hist,
         select: Option<String>,
     ) -> Result<()> {
+        self.navigate_inner(side, target, hist, select, false)
+    }
+
+    /// `mirror`: the other side's folder change is being followed (synchronized browsing).
+    pub(crate) fn navigate_inner(
+        &mut self,
+        side: Side,
+        target: VPath,
+        hist: Hist,
+        select: Option<String>,
+        mirror: bool,
+    ) -> Result<()> {
         if side == Side::Remote {
             let p = target.to_string();
             self.log(LogKind::Command, format!("LIST {p}"));
@@ -805,17 +821,29 @@ impl Session {
                         hist,
                         select,
                         fallback: None,
+                        mirror,
                     },
                 );
             }
         }
         let listing = self.fs_mut(side)?.list(&target)?;
-        self.arrive(side, target, hist, listing, select);
+        self.arrive(side, target, hist, listing, select, mirror);
         Ok(())
     }
 
-    /// A listing for `target` arrived: switch the pane there and update history.
-    fn arrive(&mut self, side: Side, target: VPath, hist: Hist, listing: Listing, select: Option<String>) {
+    /// A listing for `target` arrived: switch the pane there and update history. With
+    /// synchronized browsing on, a folder the user opened is followed on the other side.
+    fn arrive(
+        &mut self,
+        side: Side,
+        target: VPath,
+        hist: Hist,
+        listing: Listing,
+        select: Option<String>,
+        mirror: bool,
+    ) {
+        let follow = !mirror && !matches!(hist, Hist::None) && self.pane(side).path != target;
+        let follow_select = follow.then(|| select.clone()).flatten();
         let pane = self.pane_mut(side);
         let old = std::mem::replace(&mut pane.path, target);
         if old != pane.path {
@@ -833,6 +861,9 @@ impl Session {
             pane.filter.clear();
         }
         self.set_listing(side, listing, select);
+        if follow {
+            self.follow(side, follow_select);
+        }
     }
 
     /// Run a file operation. Local and demo work immediately; a server connection runs it

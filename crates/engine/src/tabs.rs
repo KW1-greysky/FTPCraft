@@ -24,6 +24,8 @@ pub struct Tab {
     pub(crate) compare_cache: std::cell::RefCell<Option<compare::Cached>>,
     /// After a lost connection: server and folder to connect to again (see [`reconnect`]).
     pub reconnect: Option<reconnect::Reconnect>,
+    /// Synchronized browsing is on and links these folders (see [`crate::browse`]).
+    pub sync_browse: Option<crate::browse::Linked>,
 }
 
 impl Tab {
@@ -41,6 +43,7 @@ impl Tab {
             pool_key: None,
             compare_cache: std::cell::RefCell::new(None),
             reconnect: None,
+            sync_browse: None,
         }
     }
 

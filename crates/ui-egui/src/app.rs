@@ -302,6 +302,7 @@ pub static MENUS: &[(&str, &[&str])] = &[
             "-",
             "compare.toggle",
             "compare.onlyDifferences",
+            "browse.sync",
             "-",
             "view.themeSystem",
             "view.themeLight",
@@ -866,6 +867,7 @@ impl App {
                         .iter()
                         .all(|n| self.s.tab.remote.listing.iter().any(|e| &e.name == n && !e.is_dir()))
             }
+            "browse.sync" => self.s.is_online() || self.s.tab.sync_browse.is_some(),
             "queue.pauseAll" => !self.s.queue_paused,
             "queue.resumeAll" => self.s.queue_paused,
             _ if UI_COMMANDS.iter().any(|c| c.id == id) => true,
@@ -1033,6 +1035,10 @@ impl App {
             }
             "compare" => {
                 self.exec("compare.toggle", json!({"on": true}));
+            }
+            "syncbrowse" => {
+                self.exec("browse.sync", json!({"on": true}));
+                self.exec("pane.enter", json!({"side": "local", "name": "assets"}));
             }
             "syncsetup" => self.run("sync.setup"),
             "pairs" => {

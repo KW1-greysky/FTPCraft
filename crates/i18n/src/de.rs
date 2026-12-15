@@ -766,6 +766,25 @@ pub static TABLE: &[(&str, &str)] = &[
         "“{name}” was deleted on the server",
         "„{name}“ wurde auf dem Server gelöscht",
     ),
+    // ---- synchronized browsing (#4) ----
+    ("Synchronized browsing", "Synchron navigieren"),
+    ("Synced", "Synchron"),
+    (
+        "Opening a folder here opens the same folder on the other side.\nLinked: {local} and {remote}\nSwitch off: {key}",
+        "Ein Ordnerwechsel hier wechselt auf der anderen Seite in denselben Ordner.\nVerknüpft: {local} und {remote}\nAusschalten: {key}",
+    ),
+    (
+        "Synchronized browsing is off: {path} is outside the linked folder {base}",
+        "Synchron navigieren ist aus: {path} liegt außerhalb des verknüpften Ordners {base}",
+    ),
+    (
+        "Synchronized browsing is off: the local folder {path} could not be opened",
+        "Synchron navigieren ist aus: Der lokale Ordner {path} ließ sich nicht öffnen",
+    ),
+    (
+        "Synchronized browsing is off: the server folder {path} could not be opened",
+        "Synchron navigieren ist aus: Der Server-Ordner {path} ließ sich nicht öffnen",
+    ),
     // ---- comparing folders (M9) ----
     ("Compare folders", "Ordner vergleichen"),
     ("List folder differences", "Unterschiede der Ordner auflisten"),

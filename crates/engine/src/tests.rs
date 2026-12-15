@@ -324,3 +324,45 @@ fn folder_pairs_are_checked_limited_and_need_a_saved_server() {
     assert!(s.execute("pair.list", &json!({})).is_err());
     assert!(s.execute("pair.list", &json!({"site": 1})).is_ok());
 }
+
+#[test]
+fn synchronized_browsing_follows_and_stops_with_a_reason() {
+    let mut s = online();
+    let path = |s: &Session, side: Side| s.pane(side).path.to_string();
+    assert!(s.execute("browse.sync", &json!({"on": true})).is_ok());
+    let _ = s.take_events();
+
+    // Into a subfolder, back up, history: the other side follows.
+    let _ = s.execute("pane.enter", &json!({"side": "local", "name": "assets"}));
+    assert_eq!(path(&s, Side::Remote), "/var/www/html/assets");
+    let _ = s.execute("pane.up", &json!({"side": "remote"}));
+    assert_eq!(path(&s, Side::Local), "/home/user/projekte/kundenportal");
+    assert!(s.tab.local.selected.contains("assets"), "the folder we came from is selected");
+    let _ = s.execute("pane.back", &json!({"side": "local"}));
+    assert_eq!(path(&s, Side::Remote), "/var/www/html/assets");
+    let _ = s.execute("pane.up", &json!({"side": "local"}));
+    assert!(s.tab.sync_browse.is_some());
+    assert!(s.take_events().is_empty());
+
+    // Missing on the other side: this side moves, following stops with an error.
+    let _ = s.execute("pane.enter", &json!({"side": "remote", "name": "cgi-bin"}));
+    assert_eq!(path(&s, Side::Remote), "/var/www/html/cgi-bin");
+    assert_eq!(path(&s, Side::Local), "/home/user/projekte/kundenportal");
+    assert!(s.tab.sync_browse.is_none());
+    assert!(s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
+
+    // Leaving the linked folder ends it too (a notice, the other side stays).
+    let _ = s.execute("pane.up", &json!({"side": "remote"}));
+    let _ = s.execute("browse.sync", &json!({}));
+    let _ = s.execute("pane.up", &json!({"side": "local"}));
+    assert_eq!(path(&s, Side::Remote), "/var/www/html");
+    assert!(s.tab.sync_browse.is_none());
+    assert!(s.take_events().iter().any(|e| matches!(e, Event::Notice { .. })));
+
+    // Off again after disconnecting; needs a connection to switch on.
+    let _ = s.execute("browse.sync", &json!({"on": true}));
+    let _ = s.execute("site.disconnect", &json!({}));
+    assert!(s.tab.sync_browse.is_none());
+    assert!(s.execute("browse.sync", &json!({"on": true})).is_err());
+    assert!(s.execute("browse.sync", &json!({"on": false})).is_ok_and(|v| v["on"] == false));
+}

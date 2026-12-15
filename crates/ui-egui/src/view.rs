@@ -190,7 +190,7 @@ impl App {
 
     fn shortcuts(&mut self, ui: &mut Ui) {
         let cmd = Modifiers::COMMAND;
-        let mut table: [(Modifiers, Key, &str); 12] = [
+        let mut table: [(Modifiers, Key, &str); 13] = [
             (cmd | Modifiers::SHIFT, Key::C, "compare.toggle"),
             (cmd, Key::K, "app.palette"),
             (cmd, Key::Comma, "app.settings"),
@@ -200,6 +200,7 @@ impl App {
             (cmd, Key::B, "view.toggleSidebar"),
             (cmd, Key::J, "view.toggleQueue"),
             (cmd, Key::H, "view.toggleHidden"),
+            (cmd, Key::Y, "browse.sync"),
             (cmd | Modifiers::SHIFT, Key::N, "file.mkdir"),
             (cmd | Modifiers::SHIFT, Key::P, "pairs.publish"),
             (cmd, Key::Q, "app.quit"),
@@ -1033,6 +1034,17 @@ impl App {
                     }
                 }
             }
+            if let Some(linked) = &self.s.tab.sync_browse {
+                let tip = trf(
+                    "Opening a folder here opens the same folder on the other side.\nLinked: {local} and {remote}\nSwitch off: {key}",
+                    &[
+                        ("local", &linked.local.to_string()),
+                        ("remote", &linked.remote.to_string()),
+                        ("key", &shortcut_text("Cmd+Y")),
+                    ],
+                );
+                widgets::badge(ui, t, tr("Synced"), t.accent).on_hover_text(tip);
+            }
             if self.s.pane(side).loading {
                 ui.add(egui::Spinner::new().size(12.0).color(t.accent));
             }
@@ -1478,6 +1490,10 @@ impl App {
                 let mut cmp = self.s.compare;
                 if ui.checkbox(&mut cmp, tr("Compare folders")).clicked() {
                     chosen = chosen.or(Some("compare.toggle"));
+                }
+                let mut linked = self.s.tab.sync_browse.is_some();
+                if ui.checkbox(&mut linked, tr("Synchronized browsing")).clicked() {
+                    chosen = chosen.or(Some("browse.sync"));
                 }
                 if !self.s.demo {
                     ui.separator();
