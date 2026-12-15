@@ -494,6 +494,12 @@ pub static TABLE: &[(&str, &str)] = &[
     ("The tab was closed", "Der Tab wurde geschlossen"),
     ("Unknown tab: {id}", "Unbekannter Tab: {id}"),
     ("tab must be a tab id", "tab muss eine Tab-Nummer sein"),
+    ("Move tab", "Tab verschieben"),
+    ("Move tab left", "Tab nach links verschieben"),
+    ("Move tab right", "Tab nach rechts verschieben"),
+    ("Move left", "Nach links verschieben"),
+    ("Move right", "Nach rechts verschieben"),
+    ("Give either to or by", "Entweder to oder by angeben"),
     // Recursive permissions
     ("Also apply to everything inside", "Auch auf alles darin anwenden"),
     ("All files and folders", "Alle Dateien und Ordner"),

@@ -72,6 +72,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 | Strg+Y | synchron navigieren (an/aus) |
 | Strg+T / Strg+W | neuer Tab / Tab schließen |
 | Strg+Tab / Strg+Umschalt+Tab | nächster / vorheriger Tab |
+| Strg+Umschalt+Bild↑/↓ | Tab nach links / rechts verschieben (oder mit der Maus ziehen) |
 | Strg+B / Strg+J / Strg+H | Server-Liste / Warteschlange / versteckte Dateien (an/aus) |
 | Strg+, | Einstellungen |
 

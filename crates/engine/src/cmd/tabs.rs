@@ -62,6 +62,35 @@ pub(super) fn tab_prev(s: &mut Session, _: &Json) -> Result<Json> {
     tab_step(s, -1)
 }
 
+/// `{tab?, to?: index, by?: steps}`: move a tab (default: the active one) in the tab bar.
+/// `to` is its new position counted without it; out-of-range values go to the ends.
+pub(super) fn tab_move(s: &mut Session, p: &Json) -> Result<Json> {
+    let id = s.tab.id;
+    let Some(from) = s.tab_order.iter().position(|t| *t == id) else {
+        return err(trf("Unknown tab: {id}", &[("id", &id.to_string())]));
+    };
+    let last = s.tab_order.len().saturating_sub(1) as i64;
+    let to = match (p.get("to").and_then(Json::as_i64), p.get("by").and_then(Json::as_i64)) {
+        (Some(to), None) => to,
+        (None, Some(by)) => from as i64 + by,
+        _ => return err(tr("Give either to or by")),
+    };
+    let to = to.clamp(0, last) as usize;
+    if to != from {
+        s.tab_order.remove(from);
+        s.tab_order.insert(to, id);
+    }
+    Ok(json!({"order": s.tab_order}))
+}
+
+pub(super) fn tab_move_left(s: &mut Session, _: &Json) -> Result<Json> {
+    tab_move(s, &json!({"by": -1}))
+}
+
+pub(super) fn tab_move_right(s: &mut Session, _: &Json) -> Result<Json> {
+    tab_move(s, &json!({"by": 1}))
+}
+
 pub(super) fn tab_list(s: &mut Session, _: &Json) -> Result<Json> {
     Ok(serde_json::to_value(s.tabs()).unwrap_or(Json::Null))
 }

@@ -108,3 +108,34 @@ fn tab_limit() {
     assert!(s.execute("tab.new", &json!({})).is_err());
     assert_eq!(s.tabs().len(), MAX_TABS);
 }
+
+#[test]
+fn tabs_can_be_reordered_without_switching() {
+    let mut s = demo::session();
+    let a = s.active_tab;
+    let id = |r: Result<Json>| r.ok().and_then(|v| v["tab"].as_u64()).unwrap_or(0) as u32;
+    let b = id(s.execute("tab.new", &json!({})));
+    let c = id(s.execute("tab.new", &json!({})));
+    assert_eq!(s.tab_order, vec![a, b, c]);
+
+    // Drag the first tab to the end: the active tab stays active.
+    assert!(s.execute("tab.move", &json!({"tab": a, "to": 2})).is_ok());
+    assert_eq!(s.tab_order, vec![b, c, a]);
+    assert_eq!(s.active_tab, c);
+    let shown: Vec<u32> = s.tabs().iter().map(|t| t.id).collect();
+    assert_eq!(shown, vec![b, c, a], "the tab bar follows");
+
+    // Keyboard: the active tab one step; at the ends nothing happens.
+    let _ = s.execute("tab.moveLeft", &json!({}));
+    assert_eq!(s.tab_order, vec![c, b, a]);
+    let _ = s.execute("tab.moveLeft", &json!({}));
+    assert_eq!(s.tab_order, vec![c, b, a]);
+    let _ = s.execute("tab.move", &json!({"by": 99}));
+    assert_eq!(s.tab_order, vec![b, a, c]);
+
+    assert!(s.execute("tab.move", &json!({})).is_err(), "needs to or by");
+    assert!(s.execute("tab.move", &json!({"tab": 999, "to": 0})).is_err());
+    // Ctrl+Tab goes by the new order.
+    let _ = s.execute("tab.next", &json!({}));
+    assert_eq!(s.active_tab, b);
+}

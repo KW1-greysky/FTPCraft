@@ -12,6 +12,9 @@
   - Es schaltet sich mit einer Meldung aus, wenn ein Ordner die verknüpften Ordner verlässt oder das Gegenstück auf der anderen Seite fehlt. Es legt nie selbst Ordner an.
   - „Ordner öffnen“ eines Ordnerpaars verknüpft bei eingeschaltetem Synchron-Navigieren gleich die Ordner des Paars. Trennen schaltet es aus.
   - Befehl `browse.sync {on?}`; der Zustand steht in `state` unter `syncBrowse`.
+- **Tabs per Ziehen umsortieren**, wie im Browser: Der gehaltene Tab folgt der Maus, die anderen rutschen flüssig zur Seite, beim Loslassen gilt die neue Reihenfolge. Esc während des Ziehens bricht ab. Bei vielen Tabs scrollt die Leiste am Rand mit. Ein Tab wird jetzt schon beim Drücken der Maustaste aktiv, nicht erst beim Loslassen.
+  - Ohne Maus: Strg+Umschalt+Bild↑/Bild↓ verschiebt den aktiven Tab, außerdem „Nach links/rechts verschieben“ im Rechtsklick-Menü eines Tabs.
+  - Befehle `tab.move {tab?, to?, by?}`, `tab.moveLeft`, `tab.moveRight`; Strg+Tab folgt der neuen Reihenfolge.
 - Server-Liste: Ein Rechtsklick auf die freie Fläche (oder eine Gruppenüberschrift) öffnet jetzt ein Menü mit „Neuer Server …“ und „Aus FileZilla importieren …“; bisher passierte dort nichts (Issue #5). Die Server-Einträge behalten ihr eigenes Menü.
 - Barrierefreiheit: Die Namensfelder in „Umbenennen“, „Neuer Ordner“ und „Neue Datei“ sowie die Kästchen der Sync-Vorschau haben jetzt Namen für Screenreader.
 
