@@ -8,6 +8,10 @@
   - Löschen auf dem Server nur, wenn beim Paar eingeschaltet, und dann mit zweiter Bestätigung. Fehlt der lokale Ordner, wird nichts verglichen (sonst sähe es aus wie „alles auf dem Server löschen“).
   - „Zuletzt veröffentlicht“ mit Zeitpunkt und Anzahl; Verwaltung unter Server → „Ordnerpaare …“ oder per Rechtsklick auf einen Server.
   - Befehle `pair.list`, `pair.save`, `pair.saveCurrent`, `pair.delete`, `pair.open`, `pair.publish`. Server bearbeiten (`site.save`) ändert die Paare nie.
+- **Synchron navigieren** (Strg+Y, Menü Ansicht, Rechtsklick auf die leere Fläche): verknüpft die beiden gerade offenen Ordner. Danach wechselt ein Ordnerwechsel auf einer Seite (Unterordner, nach oben, Zurück/Vor, Pfad) auf der anderen Seite in denselben relativen Ordner. Beide Fenster zeigen dabei das Abzeichen „Synchron“.
+  - Es schaltet sich mit einer Meldung aus, wenn ein Ordner die verknüpften Ordner verlässt oder das Gegenstück auf der anderen Seite fehlt. Es legt nie selbst Ordner an.
+  - „Ordner öffnen“ eines Ordnerpaars verknüpft bei eingeschaltetem Synchron-Navigieren gleich die Ordner des Paars. Trennen schaltet es aus.
+  - Befehl `browse.sync {on?}`; der Zustand steht in `state` unter `syncBrowse`.
 - Barrierefreiheit: Die Namensfelder in „Umbenennen“, „Neuer Ordner“ und „Neue Datei“ sowie die Kästchen der Sync-Vorschau haben jetzt Namen für Screenreader.
 
 ## 0.6.0 (2026-12-14)

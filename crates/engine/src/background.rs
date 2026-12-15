@@ -60,6 +60,7 @@ impl Session {
         self.tab.remote = Pane::new(VPath::root());
         self.tab.conn = Conn::Off;
         self.tab.connect_ctx = None;
+        self.tab.sync_browse = None;
     }
 
     pub(crate) fn on_connected(&mut self, home: VPath, key_type: String, fingerprint: String) {
@@ -146,6 +147,7 @@ impl Session {
                 hist: Hist::None,
                 select: None,
                 fallback,
+                mirror: false,
             },
         );
     }
@@ -250,11 +252,12 @@ impl Session {
                     target,
                     hist,
                     select,
+                    mirror,
                     ..
                 },
                 Ok(OpOut::Listing(l)),
             ) => {
-                self.arrive(side, target, hist, l, select);
+                self.arrive(side, target, hist, l, select, mirror);
                 if side == Side::Remote {
                     let n = self.tab.remote.listing.len().to_string();
                     self.log(
@@ -280,6 +283,7 @@ impl Session {
                         hist: Hist::None,
                         select: None,
                         fallback: None,
+                        mirror: false,
                     },
                 );
             }
@@ -291,6 +295,19 @@ impl Session {
                 let then = after.then.take();
                 let (_, select) = self.finish_op(side, out, after);
                 let _ = self.reload_then(side, select, then);
+            }
+            (
+                Pending::Navigate {
+                    side,
+                    target,
+                    mirror: true,
+                    ..
+                },
+                Err(e),
+            ) => {
+                self.pane_mut(side).loading = false;
+                self.log(LogKind::Error, EngineError::from(e).0);
+                self.counterpart_failed(side, &target);
             }
             (Pending::Navigate { side, .. } | Pending::Reload { side, .. }, Err(e)) => {
                 self.pane_mut(side).loading = false;

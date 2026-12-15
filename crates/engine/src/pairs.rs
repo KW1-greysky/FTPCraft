@@ -223,8 +223,16 @@ pub(crate) fn pair_open(s: &mut Session, p: &Json) -> Result<Json> {
     let (_, pair) = online_pair(s, p)?;
     let local = VPath::parse(&pair.local)?;
     let remote = VPath::parse(&pair.remote)?;
-    s.navigate(Side::Local, local)?;
-    s.navigate(Side::Remote, remote)?;
+    // Synchronized browsing stays on, now linking the pair's two folders.
+    let linked = s.tab.sync_browse.take();
+    let opened = s
+        .navigate(Side::Local, local.clone())
+        .and_then(|()| s.navigate(Side::Remote, remote.clone()));
+    s.tab.sync_browse = match (linked, &opened) {
+        (Some(_), Ok(())) => Some(crate::browse::Linked { local, remote }),
+        (linked, _) => linked,
+    };
+    opened?;
     Ok(json!({ "local": pair.local, "remote": pair.remote }))
 }
 

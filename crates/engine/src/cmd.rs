@@ -493,6 +493,15 @@ pub static COMMANDS: &[CommandSpec] = &[
         crate::compare::compare_only_differences
     ),
     spec!(
+        "browse.sync",
+        "Synchronized browsing",
+        Some("Cmd+Y"),
+        "{on?}",
+        true,
+        always,
+        crate::browse::browse_sync
+    ),
+    spec!(
         "compare.list",
         "List folder differences",
         None,

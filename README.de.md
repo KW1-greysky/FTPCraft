@@ -38,6 +38,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 - **Schnellvorschau** (Leertaste): in eine Textdatei oder ein Bild schauen, lokal oder auf dem Server, ohne Editor. Pfeiltasten zeigen die nächste Datei. Von Textdateien werden nur die ersten 512 KB geladen.
 - **Ordner vergleichen** (Strg+Umschalt+C): markiert in beiden Fenstern, was nur auf einer Seite liegt, neuer, älter oder anders groß ist; auf Wunsch nur die Unterschiede.
 - **Ordnerpaare** mit **Veröffentlichen**-Knopf (Strg+Umschalt+P): pro Server lokalen Ordner und Server-Ordner speichern; ein Klick vergleicht und zeigt, was hochgeladen würde, hochgeladen wird erst nach deiner Bestätigung. Ein Paar kann auch der Start-Ordner einer Verbindung sein.
+- **Synchron navigieren** (Strg+Y): verknüpft die beiden offenen Ordner; ein Ordnerwechsel auf einer Seite wechselt auf der anderen in denselben Ordner. Fehlt dort das Gegenstück, schaltet es sich mit einer Meldung aus.
 - **Synchronisieren** (Übertragung → Synchronisieren …): lokal → Server oder Server → lokal, mit Unterordnern und einer Vorschau zum Abhaken. Löschen nur auf Wunsch und mit zweiter Bestätigung.
 - **Rechte** setzen, auch rekursiv (alle, nur Dateien, nur Ordner), per Kästchen oder Zahlenwert.
 - **Server-Manager** mit Gruppen, Schnellverbindung und Command-Palette (Strg+K).
@@ -68,6 +69,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 | Strg+N / Strg+Umschalt+N | neuer Server / neuer Ordner |
 | Strg+R / Strg+D | neu verbinden / trennen |
 | Strg+Umschalt+C | Ordner vergleichen (an/aus) |
+| Strg+Y | synchron navigieren (an/aus) |
 | Strg+T / Strg+W | neuer Tab / Tab schließen |
 | Strg+Tab / Strg+Umschalt+Tab | nächster / vorheriger Tab |
 | Strg+B / Strg+J / Strg+H | Server-Liste / Warteschlange / versteckte Dateien (an/aus) |

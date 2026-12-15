@@ -61,7 +61,7 @@ fn delete_key_opens_the_delete_dialog_even_when_a_row_has_focus() {
 /// (it panics otherwise). Found the unnamed protocol box in the quick-connect bar.
 #[test]
 fn every_widget_has_an_accessible_name() {
-    for scene in ["empty", "main", "preview", "newfile", "pairs", "paireditor", "publish"] {
+    for scene in ["empty", "main", "preview", "newfile", "pairs", "paireditor", "publish", "syncbrowse"] {
         let mut app = App::new(ftpcraft_engine::demo::session(), ThemeMode::Dark, Lang::En);
         app.apply_scene(scene);
         app.s.transfers.clear();
@@ -71,6 +71,23 @@ fn every_widget_has_an_accessible_name() {
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         assert!(h.try_run().is_ok(), "{scene}: the UI should settle");
     }
+}
+
+/// Ctrl+Y links the two folders; opening one then opens the other, Ctrl+Y again unlinks.
+#[test]
+fn ctrl_y_switches_synchronized_browsing() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    steps(&mut h, 2);
+    assert!(h.state().s.tab.sync_browse.is_some());
+    h.state_mut()
+        .exec("pane.enter", json!({"side": "local", "name": "images"}));
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.tab.remote.path.to_string(), "/var/www/html/images");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    steps(&mut h, 2);
+    assert!(h.state().s.tab.sync_browse.is_none());
 }
 
 /// Space opens the quick preview, arrow keys move it to the next file, Space and Esc close it.
