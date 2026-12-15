@@ -12,6 +12,7 @@
   - Es schaltet sich mit einer Meldung aus, wenn ein Ordner die verknüpften Ordner verlässt oder das Gegenstück auf der anderen Seite fehlt. Es legt nie selbst Ordner an.
   - „Ordner öffnen“ eines Ordnerpaars verknüpft bei eingeschaltetem Synchron-Navigieren gleich die Ordner des Paars. Trennen schaltet es aus.
   - Befehl `browse.sync {on?}`; der Zustand steht in `state` unter `syncBrowse`.
+- Server-Liste: Ein Rechtsklick auf die freie Fläche (oder eine Gruppenüberschrift) öffnet jetzt ein Menü mit „Neuer Server …“ und „Aus FileZilla importieren …“; bisher passierte dort nichts (Issue #5). Die Server-Einträge behalten ihr eigenes Menü.
 - Barrierefreiheit: Die Namensfelder in „Umbenennen“, „Neuer Ordner“ und „Neue Datei“ sowie die Kästchen der Sync-Vorschau haben jetzt Namen für Screenreader.
 
 ## 0.6.0 (2026-12-14)

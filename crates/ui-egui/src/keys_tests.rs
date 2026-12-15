@@ -73,6 +73,42 @@ fn every_widget_has_an_accessible_name() {
     }
 }
 
+/// Issue #5: a right click on the free space of the server list has a menu too; the server
+/// rows keep their own.
+#[test]
+fn server_list_has_a_menu_on_free_space_and_on_rows() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    let pos = egui::pos2(130.0, 780.0);
+    h.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    steps(&mut h, 3);
+    assert!(h.query_by_label("New server…").is_some(), "menu on the free space");
+    assert!(h.query_by_label("Connect in new tab").is_none());
+    h.get_by_label("Import from FileZilla…").click();
+    steps(&mut h, 3);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::Import(_))),
+        "{:?}",
+        h.state().dialog.is_some()
+    );
+    h.state_mut().dialog = None;
+    steps(&mut h, 2);
+
+    h.get_by_role_and_label(egui::accesskit::Role::ListBoxOption, "Kundenportal Live")
+        .click_secondary();
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Connect in new tab").is_some(), "the row's own menu");
+    assert!(h.query_by_label("Import from FileZilla…").is_none());
+}
+
 /// Ctrl+Y links the two folders; opening one then opens the other, Ctrl+Y again unlinks.
 #[test]
 fn ctrl_y_switches_synchronized_browsing() {
