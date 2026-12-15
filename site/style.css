@@ -135,6 +135,7 @@ kbd {
 
 /* one screenshot at a time where the browser can do it */
 .tour:has(input:checked) .panel { display: none; margin: 0; }
+.tour:has(#t-publish:checked) #p-publish,
 .tour:has(#t-preview:checked) #p-preview,
 .tour:has(#t-tabs:checked) #p-tabs,
 .tour:has(#t-edit:checked) #p-edit,
