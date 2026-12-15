@@ -37,6 +37,7 @@ The interface is in English and German (Settings → Language).
 - **Edit server files** (F4): the file opens in your default program or an editor of your choice. When you save, FTPCraft uploads it, but never overwrites a change someone else made on the server in the meantime.
 - **Quick preview** (Space): look into a text file or an image, local or on the server, without opening an editor. Arrow keys go to the next file. Only the first 512 KB of a text file are fetched.
 - **Compare folders** (Ctrl+Shift+C): both panes show what exists on one side only, what is newer, older or a different size; optionally only the differences.
+- **Folder pairs** with a **Publish** button (Ctrl+Shift+P): save a local folder and a server folder per server; one click compares them and shows what would be uploaded, nothing is uploaded before you confirm. A pair can also be where a connection starts.
 - **Synchronize** (Transfer → Synchronize…): local → server or server → local, including subfolders, with a preview where you tick what should happen. Deleting only if you ask for it, with a second confirmation.
 - **Permissions**, also recursively (all, files only, folders only), by checkbox or number.
 - **Server manager** with groups, quick connect and a command palette (Ctrl+K).
@@ -58,6 +59,7 @@ The interface is in English and German (Settings → Language).
 | Space | quick preview (Space or Esc closes it) |
 | F4 | open / edit a server file |
 | Shift+F4 | new file |
+| Ctrl+Shift+P | publish (folder pair) |
 | Tab | switch between local and server |
 | Esc | clear the selection or close a dialog |
 | Ctrl+A / Ctrl+C | select all / copy path |

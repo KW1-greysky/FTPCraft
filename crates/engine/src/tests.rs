@@ -280,3 +280,47 @@ fn open_and_reveal_need_real_local_files() {
         assert!(r.is_err(), "{id} on the server");
     }
 }
+
+#[test]
+fn folder_pairs_are_checked_limited_and_need_a_saved_server() {
+    let mut s = online();
+    // The demo tab is connected to a saved server.
+    let r = s.execute("pair.saveCurrent", &json!({}));
+    assert!(r.is_ok(), "{r:?}");
+    assert!(s.execute("pair.saveCurrent", &json!({})).is_err(), "same folders twice");
+    for bad in [
+        json!({"local": "", "remote": "/x"}),
+        json!({"local": "/home", "remote": ""}),
+        json!({"local": "/home", "remote": "/x", "exclude": "*.log"}),
+        json!({"local": "/home", "remote": "/x", "delete": "yes"}),
+    ] {
+        assert!(s.execute("pair.save", &json!({"pair": bad})).is_err(), "{bad}");
+    }
+    // Only one pair opens on connect.
+    for (i, remote) in ["/a", "/b"].iter().enumerate() {
+        let r = s.execute(
+            "pair.save",
+            &json!({"pair": {"name": format!("p{i}"), "local": "/home", "remote": remote, "openOnConnect": true}}),
+        );
+        assert!(r.is_ok(), "{r:?}");
+    }
+    let list = s.execute("pair.list", &json!({})).ok().unwrap_or_default();
+    let starts = list["pairs"]
+        .as_array()
+        .map(|a| a.iter().filter(|p| p["openOnConnect"] == true).count());
+    assert_eq!(starts, Some(1));
+    // Limit per server.
+    for i in 0..crate::pairs::MAX_PAIRS {
+        let _ = s.execute("pair.save", &json!({"pair": {"local": "/home", "remote": format!("/n{i}")}}));
+    }
+    let n = s.execute("pair.list", &json!({})).ok().and_then(|v| v["pairs"].as_array().map(Vec::len));
+    assert_eq!(n, Some(crate::pairs::MAX_PAIRS));
+    // Publishing needs a real server; deleting works.
+    assert!(s.execute("pair.publish", &json!({"id": 1})).is_err_and(|e| e.0.contains("demo")));
+    assert!(s.execute("pair.delete", &json!({"id": 1})).is_ok());
+    assert!(s.execute("pair.delete", &json!({"id": 1})).is_err());
+    // Without a connection there is no "current server".
+    let _ = s.execute("site.disconnect", &json!({}));
+    assert!(s.execute("pair.list", &json!({})).is_err());
+    assert!(s.execute("pair.list", &json!({"site": 1})).is_ok());
+}

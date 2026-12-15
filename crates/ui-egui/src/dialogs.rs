@@ -11,7 +11,7 @@ use crate::icons::{self, Icon};
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets;
 
-enum Outcome {
+pub(crate) enum Outcome {
     Keep,
     Close,
 }
@@ -60,6 +60,8 @@ impl App {
                 Dialog::SyncSetup { .. } => self.sync_setup(ui, t, &mut d),
                 Dialog::SyncPreview { .. } => self.sync_preview(ui, t, &mut d),
                 Dialog::Import(_) => self.import(ui, t, &mut d),
+                Dialog::Pairs { .. } => self.pairs_dialog(ui, t, &mut d),
+                Dialog::PairEditor(_) => self.pair_editor(ui, t, &mut d),
             };
         });
         if resp.should_close() {
@@ -848,7 +850,11 @@ impl App {
         } else {
             (plan.remote_root.to_string(), plan.local_root.to_string())
         };
-        header(ui, t, Icon::Refresh, t.accent, tr("Sync preview"));
+        let pair = plan.pair.as_ref().map(|p| p.name.clone());
+        match &pair {
+            Some(name) => header(ui, t, Icon::Upload, t.accent, &trf("Publish “{name}”", &[("name", name)])),
+            None => header(ui, t, Icon::Refresh, t.accent, tr("Sync preview")),
+        }
         ui.label(widgets::muted(t, format!("{from}  »  {to}")));
         ui.add_space(8.0);
         if plan.body.incomplete {
@@ -932,7 +938,11 @@ impl App {
                             };
                             ui.horizontal(|ui| {
                                 ui.set_height(row_h);
-                                ui.checkbox(c, "");
+                                // No visible text; screen readers get the path.
+                                let on = *c;
+                                ui.checkbox(c, "").widget_info(|| {
+                                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &item.path)
+                                });
                                 let (icon, color) = match (item.action, item.reason) {
                                     (Action::Delete, _) => (Icon::Trash, t.danger),
                                     (_, Reason::TargetNewer) => (Icon::Warning, t.warning),
@@ -1013,7 +1023,13 @@ impl App {
                 }
             } else if ui
                 .add_enabled_ui(total > 0, |ui| {
-                    widgets::primary(ui, t, &trf("Run ({count})", &[("count", &total.to_string())]))
+                    let count = total.to_string();
+                    let label = if pair.is_some() {
+                        trf("Publish ({count})", &[("count", &count)])
+                    } else {
+                        trf("Run ({count})", &[("count", &count)])
+                    };
+                    widgets::primary(ui, t, &label)
                 })
                 .inner
                 .clicked()
@@ -1336,7 +1352,8 @@ impl App {
             Dialog::NewFolder { name, .. } | Dialog::NewFile { name, .. } => name,
             _ => return Outcome::Close,
         };
-        let r = ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY));
+        // The hint doubles as the field's accessible name (screen readers).
+        let r = ui.add(TextEdit::singleline(text).hint_text(tr("Name")).desired_width(f32::INFINITY));
         if !ui.memory(|m| m.had_focus_last_frame(r.id)) {
             r.request_focus();
         }
@@ -1819,7 +1836,7 @@ fn import_row(ui: &mut Ui, t: &Tokens, r: &serde_json::Value, chosen: &mut bool,
     });
 }
 
-fn header(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, title: &str) {
+pub(crate) fn header(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, title: &str) {
     ui.horizontal(|ui| {
         egui::Frame::new()
             .fill(color.gamma_multiply(0.15))
@@ -1835,13 +1852,13 @@ fn header(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, title: &str
 }
 
 /// Dialog widths: every dialog uses one of these.
-const W_SMALL: f32 = 440.0;
-const W_MEDIUM: f32 = 520.0;
-const W_LARGE: f32 = 580.0;
+pub(crate) const W_SMALL: f32 = 440.0;
+pub(crate) const W_MEDIUM: f32 = 520.0;
+pub(crate) const W_LARGE: f32 = 580.0;
 
 /// Button row at the bottom: same gap above and same height in every dialog.
 /// (A plain `with_layout` would stretch over the remaining height.)
-fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+pub(crate) fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.add_space(20.0);
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), 32.0),
@@ -1881,7 +1898,7 @@ fn parse_mode(text: &str) -> Option<u32> {
     u32::from_str_radix(t, 8).ok()
 }
 
-fn notice(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, text: &str) {
+pub(crate) fn notice(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, text: &str) {
     egui::Frame::new()
         .fill(color.gamma_multiply(0.12))
         .corner_radius(t.r_small())

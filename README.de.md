@@ -37,6 +37,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 - **Server-Dateien bearbeiten** (F4): Die Datei öffnet sich im Standardprogramm oder einem Editor deiner Wahl. Nach dem Speichern lädt FTPCraft sie automatisch hoch, überschreibt aber nie eine Änderung, die jemand anderes inzwischen auf dem Server gemacht hat.
 - **Schnellvorschau** (Leertaste): in eine Textdatei oder ein Bild schauen, lokal oder auf dem Server, ohne Editor. Pfeiltasten zeigen die nächste Datei. Von Textdateien werden nur die ersten 512 KB geladen.
 - **Ordner vergleichen** (Strg+Umschalt+C): markiert in beiden Fenstern, was nur auf einer Seite liegt, neuer, älter oder anders groß ist; auf Wunsch nur die Unterschiede.
+- **Ordnerpaare** mit **Veröffentlichen**-Knopf (Strg+Umschalt+P): pro Server lokalen Ordner und Server-Ordner speichern; ein Klick vergleicht und zeigt, was hochgeladen würde, hochgeladen wird erst nach deiner Bestätigung. Ein Paar kann auch der Start-Ordner einer Verbindung sein.
 - **Synchronisieren** (Übertragung → Synchronisieren …): lokal → Server oder Server → lokal, mit Unterordnern und einer Vorschau zum Abhaken. Löschen nur auf Wunsch und mit zweiter Bestätigung.
 - **Rechte** setzen, auch rekursiv (alle, nur Dateien, nur Ordner), per Kästchen oder Zahlenwert.
 - **Server-Manager** mit Gruppen, Schnellverbindung und Command-Palette (Strg+K).
@@ -58,6 +59,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 | Leertaste | Schnellvorschau (Leertaste oder Esc schließt sie) |
 | F4 | Server-Datei öffnen / bearbeiten |
 | Umschalt+F4 | Neue Datei |
+| Strg+Umschalt+P | Veröffentlichen (Ordnerpaar) |
 | Tab | zwischen lokal und Server wechseln |
 | Esc | Auswahl aufheben bzw. Dialog schließen |
 | Strg+A / Strg+C | alles auswählen / Pfad kopieren |

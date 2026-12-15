@@ -17,6 +17,7 @@ pub mod demo;
 pub mod desktop;
 pub mod edit;
 pub mod filezilla;
+pub mod pairs;
 pub mod preview;
 pub mod reconnect;
 pub mod remote;

@@ -124,6 +124,16 @@ pub struct SyncPlan {
     pub(crate) pool_key: Option<String>,
     /// Already run (a plan runs once).
     pub done: bool,
+    /// The folder pair this plan publishes, if any.
+    pub pair: Option<PairRef>,
+}
+
+/// Which folder pair a sync plan belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairRef {
+    pub site: u32,
+    pub id: u32,
+    pub name: String,
 }
 
 impl SyncPlan {
@@ -139,6 +149,7 @@ impl SyncPlan {
             "badNames": self.body.bad_names,
             "incomplete": self.body.incomplete,
             "sizesOnly": self.body.sizes_only,
+            "pair": self.pair,
             "seen": self.body.seen,
             "done": self.done,
         })
@@ -151,6 +162,7 @@ pub struct SyncJob {
     pub options: SyncOptions,
     pub local_root: VPath,
     pub remote_root: VPath,
+    pub pair: Option<PairRef>,
 }
 
 /// `*` (any run) and `?` (one character), matched against a whole name.
@@ -339,6 +351,7 @@ impl Session {
             body,
             pool_key: t.pool_key.clone(),
             done: false,
+            pair: job.pair.clone(),
         };
         let n = plan.body.items.len().to_string();
         self.log(
@@ -386,6 +399,7 @@ pub fn demo_plan(s: &mut Session) -> Option<u64> {
         body,
         pool_key: None,
         done: false,
+        pair: None,
     });
     Some(id)
 }
@@ -444,11 +458,26 @@ pub(crate) fn sync_plan(s: &mut Session, p: &Json) -> Result<Json> {
         return err(tr("Synchronising works with real servers only, not in demo mode."));
     }
     let options = options(s, p)?;
+    let local_root = s.tab.local.path.clone();
+    let remote_root = s.tab.remote.path.clone();
+    queue_plan(s, options, local_root, remote_root, None)
+}
+
+/// Queue the comparison of `local_root` and `remote_root` (a job on its own connection);
+/// the plan arrives as [`Event::SyncPlanned`].
+pub(crate) fn queue_plan(
+    s: &mut Session,
+    options: SyncOptions,
+    local_root: VPath,
+    remote_root: VPath,
+    pair: Option<PairRef>,
+) -> Result<Json> {
+    if s.demo {
+        return err(tr("Synchronising works with real servers only, not in demo mode."));
+    }
     let Some(pool_key) = s.tab.pool_key.clone() else {
         return err(tr("Not connected"));
     };
-    let local_root = s.tab.local.path.clone();
-    let remote_root = s.tab.remote.path.clone();
     let id = s.next_id;
     s.next_id += 1;
     let (from, to) = match options.direction {
@@ -484,6 +513,7 @@ pub(crate) fn sync_plan(s: &mut Session, p: &Json) -> Result<Json> {
             options,
             local_root,
             remote_root,
+            pair,
         }),
     });
     Ok(json!({"status": "queued", "id": id}))
@@ -609,6 +639,9 @@ pub(crate) fn sync_run(s: &mut Session, p: &Json) -> Result<Json> {
     }
     if let Some(x) = s.sync_plans.iter_mut().find(|x| x.id == id) {
         x.done = true;
+    }
+    if let Some(pair) = &plan.pair {
+        crate::pairs::published(s, pair, (queued + deleted) as u64);
     }
     s.log(
         LogKind::Info,

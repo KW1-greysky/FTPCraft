@@ -190,7 +190,7 @@ impl App {
 
     fn shortcuts(&mut self, ui: &mut Ui) {
         let cmd = Modifiers::COMMAND;
-        let mut table: [(Modifiers, Key, &str); 11] = [
+        let mut table: [(Modifiers, Key, &str); 12] = [
             (cmd | Modifiers::SHIFT, Key::C, "compare.toggle"),
             (cmd, Key::K, "app.palette"),
             (cmd, Key::Comma, "app.settings"),
@@ -201,6 +201,7 @@ impl App {
             (cmd, Key::J, "view.toggleQueue"),
             (cmd, Key::H, "view.toggleHidden"),
             (cmd | Modifiers::SHIFT, Key::N, "file.mkdir"),
+            (cmd | Modifiers::SHIFT, Key::P, "pairs.publish"),
             (cmd, Key::Q, "app.quit"),
         ];
         // egui matches Shift loosely: Ctrl+N also matches Ctrl+Shift+N. Shift variants must be
@@ -800,6 +801,7 @@ impl App {
                                 ("connect", tr("Connect")),
                                 ("connectNewTab", tr("Connect in new tab")),
                                 ("edit", tr("Edit…")),
+                                ("pairs", tr("Folder pairs…")),
                                 ("duplicate", tr("Duplicate")),
                             ] {
                                 if ui.button(label).clicked() {
@@ -834,6 +836,7 @@ impl App {
                 Some(("duplicate", id)) => {
                     self.exec("site.duplicate", json!({"id": id}));
                 }
+                Some(("pairs", id)) => self.dialog = Some(crate::pairs::pairs_dialog(id)),
                 Some(("delete", id)) => {
                     let name = self.s.site(id).map(|s| s.name.clone()).unwrap_or_default();
                     self.dialog = Some(crate::app::Dialog::DeleteSite { id, name });
@@ -1035,6 +1038,9 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(6.0);
+                if side == Side::Remote {
+                    self.publish_button(ui, t);
+                }
                 let tip = format!("{} ({})", tr("New folder"), shortcut_text("Cmd+Shift+N"));
                 if icons::button_ex(ui, t, Icon::NewFolder, &tip, false, usable).clicked() {
                     self.focus(side);

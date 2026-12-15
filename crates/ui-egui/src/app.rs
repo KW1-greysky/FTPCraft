@@ -142,6 +142,14 @@ pub enum Dialog {
     },
     /// Import servers from FileZilla: file, preview with boxes, passwords yes/no.
     Import(ImportDraft),
+    /// The folder pairs of a server.
+    Pairs {
+        site: u32,
+        /// Pair whose "Delete" was clicked once (second click deletes).
+        confirm_delete: Option<u32>,
+        error: Option<String>,
+    },
+    PairEditor(crate::pairs::PairDraft),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -220,6 +228,9 @@ pub static UI_COMMANDS: &[UiCommand] = &[
     u("site.importFileZilla", "Import from FileZilla…", None),
     u("file.copyPath", "Copy path", None),
     u("sync.setup", "Synchronize…", None),
+    u("pairs.publish", "Publish", Some("Cmd+Shift+P")),
+    u("pairs.new", "Save current folders as folder pair…", None),
+    u("pairs.manage", "Folder pairs…", None),
     u("view.toggleSidebar", "Toggle server list", Some("Cmd+B")),
     u("view.toggleQueue", "Toggle transfer queue", Some("Cmd+J")),
     u("view.showLog", "Show log", None),
@@ -256,6 +267,10 @@ pub static MENUS: &[(&str, &[&str])] = &[
             "site.new",
             "site.edit",
             "site.importFileZilla",
+            "-",
+            "pairs.publish",
+            "pairs.new",
+            "pairs.manage",
             "-",
             "site.reconnect",
             "site.disconnect",
@@ -747,6 +762,17 @@ impl App {
                     error: None,
                 })
             }
+            "pairs.publish" => self.publish_default(),
+            "pairs.new" => {
+                if let Some(draft) = self.pair_draft_current() {
+                    self.dialog = Some(Dialog::PairEditor(draft));
+                }
+            }
+            "pairs.manage" => {
+                if let Some(site) = self.tab_site_id().or(self.s.selected_site) {
+                    self.dialog = Some(crate::pairs::pairs_dialog(site));
+                }
+            }
             "file.create" => {
                 self.dialog = Some(Dialog::NewFile {
                     side,
@@ -808,6 +834,14 @@ impl App {
         match id {
             "site.edit" => self.s.selected_site.is_some(),
             "sync.setup" => self.s.is_online() && !self.s.demo,
+            "pairs.publish" => self
+                .tab_site_id()
+                .is_some_and(|id| !self.pairs_of(id).is_empty() && !self.s.demo),
+            "pairs.new" => self.tab_site_id().is_some(),
+            "pairs.manage" => self
+                .tab_site_id()
+                .or(self.s.selected_site)
+                .is_some_and(|id| self.s.site(id).is_some()),
             "file.rename" | "file.delete" | "file.chmod" | "file.copyPath" | "file.preview" => pane_ok && has_sel,
             "file.mkdir" | "file.create" | "pane.refresh" | "pane.up" => pane_ok,
             // Local only, real files only.
@@ -862,6 +896,8 @@ impl App {
             Dialog::SyncSetup { .. } => "syncSetup",
             Dialog::SyncPreview { .. } => "syncPreview",
             Dialog::Import(_) => "import",
+            Dialog::Pairs { .. } => "pairs",
+            Dialog::PairEditor(_) => "pairEditor",
         });
         let mut state = self.s.execute_readonly_state();
         if let Some(o) = state.as_object_mut() {
@@ -999,6 +1035,32 @@ impl App {
                 self.exec("compare.toggle", json!({"on": true}));
             }
             "syncsetup" => self.run("sync.setup"),
+            "pairs" => {
+                ftpcraft_engine::pairs::demo_pairs(&mut self.s);
+                self.run("pairs.manage");
+            }
+            "publish" => {
+                if let Some(id) = ftpcraft_engine::pairs::demo_publish_plan(&mut self.s) {
+                    let chosen = self
+                        .s
+                        .sync_plan(id)
+                        .map(|p| p.body.items.iter().map(|i| i.selected).collect())
+                        .unwrap_or_default();
+                    self.dialog = Some(Dialog::SyncPreview {
+                        id,
+                        chosen,
+                        confirm_delete: false,
+                    });
+                }
+            }
+            "paireditor" => {
+                ftpcraft_engine::pairs::demo_pairs(&mut self.s);
+                if let Some(site) = self.tab_site_id()
+                    && let Some(p) = self.pairs_of(site).get(1)
+                {
+                    self.dialog = Some(Dialog::PairEditor(crate::pairs::PairDraft::from_pair(site, p)));
+                }
+            }
             "syncpreview" => {
                 if let Some(id) = ftpcraft_engine::sync::demo_plan(&mut self.s) {
                     let chosen = self

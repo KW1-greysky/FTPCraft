@@ -1,5 +1,15 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Ordnerpaare und „Veröffentlichen“:** Pro Server lokaler Ordner ↔ Server-Ordner speichern (Menü Server → „Aktuelle Ordner als Ordnerpaar speichern …“), mit eigenen Ausnahmen und Vergleichsart. Der Knopf **Veröffentlichen** im Server-Fenster (Strg+Umschalt+P) vergleicht lokal → Server und zeigt immer erst die Vorschau zum Abhaken; hochgeladen wird erst nach der Bestätigung.
+  - Mehrere Paare pro Server (bis 50): der Knopf wird zur Auswahl; „Ordner öffnen“ springt in beide Ordner (Lesezeichen).
+  - Ein Paar kann „beim Verbinden öffnen“: Nach dem Verbinden stehen beide Fenster in seinen Ordnern. Ohne solches Paar öffnet sich jetzt auch der lokale Start-Ordner aus den Server-Einstellungen (bisher nur der Server-Ordner).
+  - Löschen auf dem Server nur, wenn beim Paar eingeschaltet, und dann mit zweiter Bestätigung. Fehlt der lokale Ordner, wird nichts verglichen (sonst sähe es aus wie „alles auf dem Server löschen“).
+  - „Zuletzt veröffentlicht“ mit Zeitpunkt und Anzahl; Verwaltung unter Server → „Ordnerpaare …“ oder per Rechtsklick auf einen Server.
+  - Befehle `pair.list`, `pair.save`, `pair.saveCurrent`, `pair.delete`, `pair.open`, `pair.publish`. Server bearbeiten (`site.save`) ändert die Paare nie.
+- Barrierefreiheit: Die Namensfelder in „Umbenennen“, „Neuer Ordner“ und „Neue Datei“ sowie die Kästchen der Sync-Vorschau haben jetzt Namen für Screenreader.
+
 ## 0.6.0 (2026-12-14)
 
 - **Sicherheit:** SSH-Bibliothek russh auf 0.66.1 aktualisiert. Sie behebt u. a. GHSA-x27v-4rm5-89m6 (Zertifikate vom falschen Typ wurden akzeptiert, auch als Server-Schlüssel). FTPCraft vergleicht Server-Schlüssel ohnehin per Fingerprint, das Update schließt die Lücke trotzdem an der Wurzel. Dazu alle kompatiblen Updates der übrigen Abhängigkeiten (u. a. tokio, accesskit). Die Liste der ausgenommenen Warnungen von `cargo audit` ist kürzer geworden (chrono ist ganz aus den Abhängigkeiten verschwunden).
