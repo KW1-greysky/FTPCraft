@@ -719,6 +719,9 @@ impl App {
                     .max()
             };
             let mut act: Option<(&str, u32)> = None;
+            // Free space and group titles: right click offers "New server" and "Import"
+            // (issue #5). Registered first, so the server rows on top keep their own menu.
+            let background = ui.interact(ui.available_rect_before_wrap(), Id::unique("sites-bg"), Sense::click());
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if self.s.sites.is_empty() {
                     ui.add_space(20.0);
@@ -819,8 +822,18 @@ impl App {
                     }
                 }
             });
+            background.context_menu(|ui| {
+                ui.set_min_width(200.0);
+                for (key, label) in [("new", tr("New server…")), ("import", tr("Import from FileZilla…"))] {
+                    if ui.button(label).clicked() {
+                        act = Some((key, 0));
+                        ui.close();
+                    }
+                }
+            });
             match act {
                 Some(("new", _)) => self.run("site.new"),
+                Some(("import", _)) => self.run("site.importFileZilla"),
                 Some(("select", id)) => {
                     self.exec("site.select", json!({"id": id}));
                 }
