@@ -61,7 +61,7 @@ fn delete_key_opens_the_delete_dialog_even_when_a_row_has_focus() {
 /// (it panics otherwise). Found the unnamed protocol box in the quick-connect bar.
 #[test]
 fn every_widget_has_an_accessible_name() {
-    for scene in ["empty", "main", "preview"] {
+    for scene in ["empty", "main", "preview", "newfile", "pairs", "paireditor", "publish"] {
         let mut app = App::new(ftpcraft_engine::demo::session(), ThemeMode::Dark, Lang::En);
         app.apply_scene(scene);
         app.s.transfers.clear();
@@ -338,4 +338,34 @@ fn shift_f4_opens_new_file_and_creates_it() {
     h.key_press(Key::Enter);
     steps(&mut h, 2);
     assert!(matches!(h.state().dialog, Some(Dialog::NewFile { .. })), "still open");
+}
+
+#[test]
+fn pair_editor_saves_and_goes_back_to_the_list() {
+    let mut app = App::new(ftpcraft_engine::demo::session(), ThemeMode::Dark, Lang::En);
+    app.apply_scene("paireditor");
+    app.custom_frame = false;
+    let mut h = Harness::builder()
+        .with_size((1440.0, 900.0))
+        .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+    steps(&mut h, 2);
+    if let Some(Dialog::PairEditor(d)) = &mut h.state_mut().dialog {
+        d.name = "Images".into();
+        d.exclude = "*.psd, *.tmp".into();
+    }
+    steps(&mut h, 1);
+    h.get_by_label("Save").click();
+    steps(&mut h, 3);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::Pairs { .. })),
+        "{:?}",
+        h.state().dialog
+    );
+    let site = h.state().tab_site_id().unwrap_or(0);
+    let pair = h.state().pairs_of(site).into_iter().find(|p| p.id == 2);
+    assert_eq!(pair.as_ref().map(|p| p.name.as_str()), Some("Images"));
+    assert_eq!(
+        pair.and_then(|p| p.exclude),
+        Some(vec!["*.psd".to_string(), "*.tmp".to_string()])
+    );
 }

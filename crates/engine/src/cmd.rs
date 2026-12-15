@@ -367,6 +367,60 @@ pub static COMMANDS: &[CommandSpec] = &[
         file_mkdir
     ),
     spec!(
+        "pair.list",
+        "List folder pairs",
+        None,
+        "{site?}",
+        false,
+        always,
+        crate::pairs::pair_list
+    ),
+    spec!(
+        "pair.save",
+        "Save folder pair",
+        None,
+        "{site?, pair: {id?, name?, local, remote, exclude?, sizesOnly?, delete?, openOnConnect?}}",
+        false,
+        always,
+        crate::pairs::pair_save
+    ),
+    spec!(
+        "pair.saveCurrent",
+        "Save current folders as folder pair",
+        None,
+        "{name?, exclude?, sizesOnly?, delete?, openOnConnect?}",
+        false,
+        online,
+        crate::pairs::pair_save_current
+    ),
+    spec!(
+        "pair.delete",
+        "Delete folder pair",
+        None,
+        "{site?, id}",
+        false,
+        always,
+        crate::pairs::pair_delete
+    ),
+    spec!(
+        "pair.open",
+        "Open folder pair",
+        None,
+        "{id}",
+        false,
+        online,
+        crate::pairs::pair_open
+    ),
+    spec!(
+        "pair.publish",
+        "Publish folder pair",
+        None,
+        "{id}",
+        false,
+        online,
+        crate::pairs::pair_publish
+    ),
+    spec!(
         "file.create",
         "New file",
         Some("Shift+F4"),

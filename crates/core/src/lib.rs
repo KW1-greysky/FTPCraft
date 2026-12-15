@@ -274,6 +274,54 @@ pub struct Site {
     pub remote_dir: String,
     pub local_dir: String,
     pub host_key_known: bool,
+    /// Folder pairs to publish (local → server). Changed only by the `pair.*` commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<FolderPair>,
+}
+
+/// A local folder and a server folder that belong together; "Publish" uploads what changed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderPair {
+    pub id: u32,
+    pub name: String,
+    /// Local folder as shown in the local pane (`VPath` text).
+    pub local: String,
+    /// Server folder (absolute).
+    pub remote: String,
+    /// Names skipped on every level; `None` = the list from the settings.
+    #[serde(default)]
+    pub exclude: Option<Vec<String>>,
+    #[serde(default)]
+    pub sizes_only: bool,
+    /// Also plan deleting on the server what is missing locally.
+    #[serde(default)]
+    pub delete: bool,
+    /// Open both folders after connecting (at most one pair per server).
+    #[serde(default)]
+    pub open_on_connect: bool,
+    #[serde(default)]
+    pub last_published: Option<jiff::Timestamp>,
+    /// Items started by the last publish.
+    #[serde(default)]
+    pub last_count: u64,
+}
+
+impl FolderPair {
+    pub fn new(id: u32) -> Self {
+        Self {
+            id,
+            name: String::new(),
+            local: String::new(),
+            remote: String::new(),
+            exclude: None,
+            sizes_only: false,
+            delete: false,
+            open_on_connect: false,
+            last_published: None,
+            last_count: 0,
+        }
+    }
 }
 
 impl Site {
@@ -291,6 +339,7 @@ impl Site {
             remote_dir: String::new(),
             local_dir: String::new(),
             host_key_known: false,
+            pairs: Vec::new(),
         }
     }
 }

@@ -170,6 +170,7 @@ fn sites() -> Vec<Site> {
         remote_dir: "/var/www/html".into(),
         local_dir: "/home/user/projekte/kundenportal".into(),
         host_key_known: known,
+        pairs: Vec::new(),
     };
     vec![
         s(

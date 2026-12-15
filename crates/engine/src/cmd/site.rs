@@ -219,6 +219,8 @@ pub(super) fn site_save(s: &mut Session, p: &Json) -> Result<Json> {
     if site.name.trim().is_empty() {
         return err(tr("Please enter a name"));
     }
+    // Folder pairs change only through the pair.* commands: keep the saved ones.
+    site.pairs = s.site(site.id).map(|x| x.pairs.clone()).unwrap_or_default();
     if site.id == 0 || s.site(site.id).is_none() {
         site.id = s.sites.iter().map(|x| x.id).max().unwrap_or(0) + 1;
         s.sites.push(site.clone());

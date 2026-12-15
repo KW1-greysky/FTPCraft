@@ -114,15 +114,25 @@ impl Session {
         self.resume_lost(&key);
         self.tab.pool_key = Some(key);
         self.log(LogKind::Reply, trf("Logged in as {user}", &[("user", &ctx.site.user)]));
-        let target = match (&ctx.reconnect, VPath::parse(&ctx.site.remote_dir)) {
+        // A fresh connection starts in the pair marked "open on connect", else in the
+        // server's start folders.
+        let (start_local, start_remote) = crate::pairs::start_folders(&ctx.site);
+        let target = match (&ctx.reconnect, start_remote) {
             // Connected again after a loss: back to the folder the tab showed.
             (Some(r), _) => {
                 self.log(LogKind::Info, tr("Reconnected").to_string());
                 r.dir.clone()
             }
-            (None, Ok(p)) if !ctx.site.remote_dir.trim().is_empty() => p,
+            (None, Some(p)) => p,
             _ => home.clone(),
         };
+        if ctx.reconnect.is_none()
+            && let Some(local) = start_local
+            && local != self.tab.local.path
+            && ftpcraft_vfs::LocalFs::os_checked(&local).is_ok_and(|p| p.is_dir())
+        {
+            let _ = self.navigate(Side::Local, local);
+        }
         self.tab.remote = Pane::new(target.clone());
         self.tab.conn = Conn::Online { site: ctx.site };
         let p = target.to_string();
