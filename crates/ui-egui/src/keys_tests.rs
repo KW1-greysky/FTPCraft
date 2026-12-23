@@ -57,6 +57,37 @@ fn delete_key_opens_the_delete_dialog_even_when_a_row_has_focus() {
     assert!(!h.state().s.tab.local.listing.iter().any(|e| e.name == "robots.txt"));
 }
 
+/// Like the Finder. Plain Backspace still goes one folder up.
+#[cfg(target_os = "macos")]
+#[test]
+fn cmd_backspace_opens_the_delete_dialog() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    select(&mut h, Side::Local, &["robots.txt"]);
+    let folder = h.state().s.tab.local.path.clone();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Backspace);
+    steps(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(Dialog::Delete { ref names, .. }) if names == &["robots.txt".to_string()]));
+    assert_eq!(h.state().s.tab.local.path, folder, "must not also go up");
+}
+
+#[test]
+fn hidden_files_shortcut_matches_its_label() {
+    let mut h = harness();
+    steps(&mut h, 2);
+    let before = h.state().s.settings.show_hidden;
+    let m = if cfg!(target_os = "macos") {
+        Modifiers::COMMAND | Modifiers::SHIFT
+    } else {
+        Modifiers::COMMAND
+    };
+    h.key_press_modifiers(m, Key::H);
+    steps(&mut h, 2);
+    assert_ne!(h.state().s.settings.show_hidden, before);
+    let label = ftpcraft_engine::cmd::find("view.toggleHidden").and_then(|c| c.shortcut);
+    assert_eq!(label.is_some_and(|l| l.contains("Shift")), m.shift);
+}
+
 /// egui_kittest checks that every widget has an accessible name when the UI settles
 /// (it panics otherwise). Found the unnamed protocol box in the quick-connect bar.
 #[test]

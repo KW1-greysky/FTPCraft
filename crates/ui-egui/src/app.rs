@@ -333,10 +333,17 @@ pub fn command_meta(id: &str) -> Option<(&'static str, Option<&'static str>)> {
 /// Shortcut text for the running platform and language.
 pub fn shortcut_text(s: &str) -> String {
     if cfg!(target_os = "macos") {
-        s.replace("Cmd+", "⌘")
-            .replace("Ctrl+", "⌃")
-            .replace("Shift+", "⇧")
-            .replace("Alt+", "⌥")
+        // Words, not ⌘⌃⇧⌥: the bundled fonts have no glyphs for them.
+        let s = s.replace("Del", "Cmd+Backspace").replace("Alt", "Option");
+        if ftpcraft_i18n::lang() == Lang::De {
+            s.replace("Shift", "Umschalt")
+                .replace("Backspace", "Rücktaste")
+                .replace("Space", "Leertaste")
+                .replace("PageUp", "Bild↑")
+                .replace("PageDown", "Bild↓")
+        } else {
+            s
+        }
     } else if ftpcraft_i18n::lang() == Lang::De {
         s.replace("Cmd", "Strg")
             .replace("Ctrl", "Strg")

@@ -1,4 +1,4 @@
-# On a version tag (v*): build release binaries for Linux and Windows and attach them
+# On a version tag (v*): build release binaries for Linux, Windows and macOS and attach them
 # to a draft GitHub release. Publishing the draft stays a manual step.
 name: Release
 on:
@@ -17,6 +17,8 @@ jobs:
             name: linux-x86_64
           - os: windows-latest
             name: windows-x86_64
+          - os: macos-latest
+            name: macos-universal
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -28,7 +30,7 @@ jobs:
         if: runner.os == 'Linux'
         run: script/package-linux.sh
       - name: Windows archive
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         shell: bash
         run: |
           cargo build --release -p ftpcraft -p ftpcraft-cli
@@ -37,9 +39,15 @@ jobs:
           rm -f dist/ftpcraft-${{ matrix.name }}/*.d dist/ftpcraft-${{ matrix.name }}/*.pdb
           cp LICENSE-MIT LICENSE-APACHE README.md README.de.md CHANGELOG.md dist/ftpcraft-${{ matrix.name }}/
           cd dist && 7z a ftpcraft-${{ matrix.name }}.zip ftpcraft-${{ matrix.name }} || zip -r ftpcraft-${{ matrix.name }}.zip ftpcraft-${{ matrix.name }}
+      - name: macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          script/package-macos.sh
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
           files: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.dmg

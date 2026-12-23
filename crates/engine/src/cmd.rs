@@ -794,7 +794,12 @@ pub static COMMANDS: &[CommandSpec] = &[
     spec!(
         "view.toggleHidden",
         "Show hidden files",
-        Some("Cmd+H"),
+        // macOS itself takes Cmd+H ("Hide FTPCraft").
+        Some(if cfg!(target_os = "macos") {
+            "Cmd+Shift+H"
+        } else {
+            "Cmd+H"
+        }),
         "{}",
         true,
         always,
