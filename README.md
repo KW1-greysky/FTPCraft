@@ -2,7 +2,7 @@
 
 **English** | [Deutsch](README.de.md)
 
-A native, open-source FTP, FTPS and SFTP client written in pure Rust, for Linux and Windows.
+A native, open-source FTP, FTPS and SFTP client written in pure Rust, for Linux, macOS and Windows.
 Familiar to use (two panes, a transfer queue), with a clean, modern interface in dark and light mode.
 Everything the interface can do also works from the command line and over MCP, for scripts and AI agents.
 
@@ -18,6 +18,9 @@ Get the latest version from the [Releases page](https://github.com/KW1-greysky/F
 - **Windows:** download `ftpcraft-windows-x86_64.zip`, unzip it and start `ftpcraft.exe`.
   On first start Windows may show "Windows protected your PC", because the program is not signed (yet).
   Click "More info" → "Run anyway".
+- **macOS** (11 or later, Intel and Apple Silicon): download `ftpcraft-<version>-macos-universal.dmg`, open it and drag
+  FTPCraft into the Applications folder. The app is not notarized by Apple (yet), so macOS blocks the first start:
+  open System Settings → Privacy & Security and click "Open Anyway".
 - **Linux:** download `ftpcraft-<version>-linux-x86_64.tar.gz`, unpack it and run `./install.sh` in the unpacked
   folder (installs to `~/.local/bin`, no root needed).
 
@@ -76,6 +79,9 @@ The interface is in English and German (Settings → Language).
 | Ctrl+B / Ctrl+J / Ctrl+H | server list / transfer queue / hidden files (on/off) |
 | Ctrl+, | settings |
 
+On a Mac use Cmd instead of Ctrl, except for the shortcuts with Tab and Page ↑/↓. Cmd+Backspace deletes, and hidden
+files are on Cmd+Shift+H.
+
 A right click on a file or on the empty space of a pane opens a context menu.
 
 ## Build from source
@@ -93,7 +99,10 @@ sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libg
   libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev
 ```
 
-`script/package-linux.sh` builds a Linux package into `dist/`.
+On macOS the Xcode Command Line Tools are enough (`xcode-select --install`).
+
+`script/package-linux.sh` builds a Linux package into `dist/`, `script/package-macos.sh` a universal disk image for macOS
+(`--native`: only for the processor of this Mac, faster).
 
 ## Remote control of the running app
 

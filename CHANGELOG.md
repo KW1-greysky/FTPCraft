@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (2026-12-23)
+
+- **FTPCraft für macOS** (ab macOS 11): ein DMG für Intel und Apple Silicon, App und Kommandozeile (`FTPCraft.app/Contents/MacOS/ftpcraft-cli`). Passwörter liegen im macOS-Schlüsselbund oder im FTPCraft-Tresor.
+  - Tastenkürzel mit Cmd statt Strg. Cmd+Rücktaste löscht (mit Rückfrage); versteckte Dateien liegen auf Cmd+Umschalt+H, weil macOS mit Cmd+H die App ausblendet.
+  - Menüs und Command-Palette schreiben die Tasten aus („Cmd+K“); die Zeichen ⌘⌃⇧⌥ fehlen in der mitgelieferten Schrift und erschienen als leere Kästchen.
+  - Noch nicht von Apple notarisiert: Der erste Start muss unter Systemeinstellungen → Datenschutz & Sicherheit erlaubt werden. Auf Apple Silicon noch nicht auf einem echten Gerät getestet.
+- `script/package-macos.sh` baut das DMG; CI und Release-Workflow bauen macOS mit.
+
 ## 0.7.0 (2026-12-15)
 
 - **Ordnerpaare und „Veröffentlichen“:** Pro Server lokaler Ordner ↔ Server-Ordner speichern (Menü Server → „Aktuelle Ordner als Ordnerpaar speichern …“), mit eigenen Ausnahmen und Vergleichsart. Der Knopf **Veröffentlichen** im Server-Fenster (Strg+Umschalt+P) vergleicht lokal → Server und zeigt immer erst die Vorschau zum Abhaken; hochgeladen wird erst nach der Bestätigung.

@@ -2,7 +2,7 @@
 
 [English](README.md) | **Deutsch**
 
-Ein nativer, quelloffener FTP-, FTPS- und SFTP-Client in reinem Rust, für Linux und Windows.
+Ein nativer, quelloffener FTP-, FTPS- und SFTP-Client in reinem Rust, für Linux, macOS und Windows.
 Die Bedienung ist vertraut (zwei Fenster, Warteschlange), die Oberfläche schlicht und modern, mit Dark- und Lightmode.
 Alles, was die Oberfläche kann, geht auch per Kommandozeile und MCP, also für Skripte und KI-Agenten.
 
@@ -18,6 +18,9 @@ Die aktuelle Version gibt es auf der [Release-Seite](https://github.com/KW1-grey
 - **Windows:** `ftpcraft-windows-x86_64.zip` herunterladen, entpacken, `ftpcraft.exe` starten.
   Windows zeigt beim ersten Start eventuell „Der Computer wurde durch Windows geschützt“, weil das Programm (noch)
   nicht signiert ist. Klicke auf „Weitere Informationen“ → „Trotzdem ausführen“.
+- **macOS** (ab 11, Intel und Apple Silicon): `ftpcraft-<version>-macos-universal.dmg` herunterladen, öffnen und
+  FTPCraft in den Ordner „Programme“ ziehen. Die App ist (noch) nicht von Apple notarisiert, deshalb blockiert macOS
+  den ersten Start: Systemeinstellungen → Datenschutz & Sicherheit öffnen und auf „Dennoch öffnen“ klicken.
 - **Linux:** `ftpcraft-<version>-linux-x86_64.tar.gz` herunterladen, entpacken und im entpackten Ordner
   `./install.sh` ausführen (installiert nach `~/.local/bin`, ohne root).
 
@@ -76,6 +79,9 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 | Strg+B / Strg+J / Strg+H | Server-Liste / Warteschlange / versteckte Dateien (an/aus) |
 | Strg+, | Einstellungen |
 
+Am Mac gilt Cmd statt Strg, außer bei den Kürzeln mit Tab und Bild↑/↓. Cmd+Rücktaste löscht, versteckte Dateien
+liegen auf Cmd+Umschalt+H.
+
 Ein Rechtsklick auf eine Datei oder auf die leere Fläche eines Fensters öffnet ein Kontextmenü.
 
 ## Aus dem Quellcode bauen
@@ -93,7 +99,10 @@ sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libg
   libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev
 ```
 
-Ein Linux-Paket baut `script/package-linux.sh` nach `dist/`.
+Unter macOS genügen die Xcode Command Line Tools (`xcode-select --install`).
+
+Ein Linux-Paket baut `script/package-linux.sh` nach `dist/`, ein Universal-DMG für macOS `script/package-macos.sh`
+(`--native`: nur für den Prozessor dieses Macs, schneller).
 
 ## Fernsteuerung der laufenden App
 

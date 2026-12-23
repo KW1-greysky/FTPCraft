@@ -190,6 +190,12 @@ impl App {
 
     fn shortcuts(&mut self, ui: &mut Ui) {
         let cmd = Modifiers::COMMAND;
+        // macOS itself takes Cmd+H ("Hide FTPCraft").
+        let hidden = if cfg!(target_os = "macos") {
+            cmd | Modifiers::SHIFT
+        } else {
+            cmd
+        };
         let mut table: [(Modifiers, Key, &str); 13] = [
             (cmd | Modifiers::SHIFT, Key::C, "compare.toggle"),
             (cmd, Key::K, "app.palette"),
@@ -199,7 +205,7 @@ impl App {
             (cmd, Key::D, "site.disconnect"),
             (cmd, Key::B, "view.toggleSidebar"),
             (cmd, Key::J, "view.toggleQueue"),
-            (cmd, Key::H, "view.toggleHidden"),
+            (hidden, Key::H, "view.toggleHidden"),
             (cmd, Key::Y, "browse.sync"),
             (cmd | Modifiers::SHIFT, Key::N, "file.mkdir"),
             (cmd | Modifiers::SHIFT, Key::P, "pairs.publish"),
@@ -240,6 +246,10 @@ impl App {
         let typing = ui.ctx().text_edit_focused();
         if !typing && self.dialog.is_none() && self.palette.is_none() {
             ui.input_mut(|i| {
+                // Mac laptops have no Del key (only fn+Backspace); the Finder deletes with Cmd+Backspace.
+                if cfg!(target_os = "macos") && i.consume_key(Modifiers::COMMAND, Key::Backspace) {
+                    fire.push("file.delete");
+                }
                 for (m, k, id) in [
                     (Modifiers::NONE, Key::F5, "pane.refresh"),
                     (Modifiers::NONE, Key::F2, "file.rename"),

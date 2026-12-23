@@ -161,7 +161,7 @@ kbd {
 }
 
 /* download */
-.downloads { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 1rem; }
+.downloads { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 1rem; }
 .download {
   display: flex; flex-direction: column; gap: 1rem;
   background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.6rem 1.5rem;
