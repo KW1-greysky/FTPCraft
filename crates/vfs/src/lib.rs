@@ -119,6 +119,13 @@ pub trait Vfs: Send {
     fn rename(&mut self, dir: &VPath, from: &str, to: &str) -> Result<()>;
     /// Removes files and folders (recursively).
     fn remove(&mut self, dir: &VPath, name: &str) -> Result<()>;
+    /// Removes one file or link, or one *empty* folder.
+    fn remove_one(&mut self, dir: &VPath, name: &str, is_dir: bool) -> Result<()>;
+    /// Is this a symbolic link? File systems that cannot tell cheaply say no; the listing
+    /// has told already then.
+    fn is_link(&mut self, _path: &VPath) -> Result<bool> {
+        Ok(false)
+    }
     fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> Result<()>;
     /// Only the demo file system supports in-memory copies between instances.
     /// Size, type and date of one path.

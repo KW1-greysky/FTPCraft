@@ -414,6 +414,34 @@ fn upload_and_download_a_folder() {
     );
 }
 
+/// Issue #6 with a real server: the last file goes first when it has a high priority.
+#[test]
+fn a_high_priority_upload_goes_first() {
+    let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
+        return;
+    };
+    let names = ["a.txt", "b.txt", "c.txt"];
+    for n in names {
+        let _ = std::fs::write(local.path().join(n), n);
+    }
+    let Some(srv) = testing::start(remote.path()) else {
+        return;
+    };
+    let mut s = online_at(local.path(), &srv);
+    s.settings.parallel = 1;
+    s.queue_paused = true;
+    assert!(s.execute("transfer.upload", &json!({"names": names})).is_ok());
+    let id = s.transfers.iter().find(|t| t.name == "c.txt").map(|t| t.id);
+    assert!(s.execute("queue.setPriority", &json!({"id": id, "priority": "high"})).is_ok());
+    s.queue_paused = false;
+    wait(&mut s);
+    let lines = s.log.iter().map(|l| l.text.as_str());
+    let done: Vec<&str> = lines.filter(|l| l.starts_with("Uploaded")).collect();
+    assert_eq!(done.len(), 3, "{done:?}");
+    let order = names.map(|n| done.iter().position(|l| l.contains(n)));
+    assert_eq!(order, [Some(1), Some(2), Some(0)]);
+}
+
 /// Issue #10, with real files in both directions: nothing in the target folder is replaced
 /// unasked, although that folder is not open.
 #[test]
@@ -680,6 +708,7 @@ fn a_connection_the_server_closed_does_not_stay_green() {
 }
 
 mod browse;
+mod delete;
 mod edit;
 mod preview;
 mod reconnect;

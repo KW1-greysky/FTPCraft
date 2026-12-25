@@ -9,8 +9,8 @@ use serde_json::{Value as Json, json};
 
 use crate::remote::{ChmodScope, Op, Worker};
 use crate::{
-    After, ConflictChoice, Conn, ConnectCtx, Copy, Direction, EngineError, Event, Hist, LogKind, Pending, Result,
-    Session, Side, SortCol, TState, Transfer, demo, err,
+    After, ConflictChoice, Conn, ConnectCtx, Copy, Direction, EngineError, Event, Hist, LogKind, Pending, Priority,
+    Result, Session, Side, SortCol, TState, Transfer, demo, err,
 };
 use ftpcraft_vfs::LocalFs;
 
@@ -333,7 +333,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "pane.back",
         "Back",
         Some("Alt+Left"),
-        "{side?}",
+        "{side?, orUp?: one level up if there is no history}",
         true,
         always,
         pane_back
@@ -790,6 +790,15 @@ pub static COMMANDS: &[CommandSpec] = &[
         false,
         always,
         queue_cancel
+    ),
+    spec!(
+        "queue.setPriority",
+        "Set priority",
+        None,
+        "{id, priority: high|normal|low}",
+        false,
+        always,
+        queue_set_priority
     ),
     spec!("queue.list", "List transfers", None, "{}", false, always, queue_list),
     spec!(

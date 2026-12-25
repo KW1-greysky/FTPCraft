@@ -676,3 +676,131 @@ fn dropping_on_a_folder_transfers_into_it() {
     assert!(h.state().dialog.is_none());
     assert_eq!((h.state().s.transfers.len(), last(&h)), (n + 1, into));
 }
+
+/// Issue #7: the extra mouse buttons go back and forward in the pane under the pointer, and
+/// do nothing while a dialog is open.
+#[test]
+fn mouse_buttons_go_back_and_forward() {
+    use egui::PointerButton::{Extra1, Extra2};
+    let mut h = harness();
+    steps(&mut h, 3);
+    let path = |h: &Harness<'static, App>, side: Side| h.state().s.pane(side).path.to_string();
+    let start = [path(&h, Side::Local), path(&h, Side::Remote)];
+    let at = |h: &Harness<'static, App>, side: Side| {
+        let all = h.get_all_by_label("Parent folder").map(|n| n.rect().center());
+        let mut all: Vec<egui::Pos2> = all.collect();
+        all.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let pos = if side == Side::Local { all.first() } else { all.last() };
+        pos.copied().unwrap_or_default()
+    };
+    let points = [at(&h, Side::Local), at(&h, Side::Remote)];
+    for side in [Side::Local, Side::Remote] {
+        h.state_mut().exec("pane.enter", json!({"side": side, "name": "assets"}));
+    }
+    steps(&mut h, 2);
+    let inside = [path(&h, Side::Local), path(&h, Side::Remote)];
+    assert!(inside[0] != start[0] && inside[1] != start[1]);
+
+    // The focus is on the left; the pointer decides.
+    h.state_mut().focus(Side::Local);
+    click_at(&mut h, points[1], Extra1);
+    assert_eq!([path(&h, Side::Local), path(&h, Side::Remote)], [inside[0].clone(), start[1].clone()]);
+    click_at(&mut h, points[1], Extra2);
+    assert_eq!(path(&h, Side::Remote), inside[1]);
+
+    h.state_mut().dialog = Some(Dialog::About);
+    click_at(&mut h, points[0], Extra1);
+    assert_eq!(path(&h, Side::Local), inside[0], "blocked by the dialog");
+    h.state_mut().dialog = None;
+    click_at(&mut h, points[0], Extra1);
+    assert_eq!(path(&h, Side::Local), start[0]);
+    // Nothing further back: one level up, and forward returns. The same with the keyboard.
+    let above = |p: &str| start[0].starts_with(p) && start[0] != p;
+    click_at(&mut h, points[0], Extra1);
+    assert!(above(&path(&h, Side::Local)));
+    click_at(&mut h, points[0], Extra2);
+    assert_eq!(path(&h, Side::Local), start[0]);
+
+    // The same with two fingers on a trackpad: left is forward, right is back.
+    let swipe = |h: &mut Harness<'static, App>, x: f32| {
+        use egui::TouchPhase::{End, Move, Start};
+        for (x, phase) in [(0.0, Start), (x, Move), (x, Move), (x, Move), (0.0, End)] {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(x, 0.0),
+                phase,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+        }
+    };
+    swipe(&mut h, -40.0);
+    assert_eq!(path(&h, Side::Local), inside[0]);
+    h.state_mut().dialog = Some(Dialog::About);
+    swipe(&mut h, 40.0);
+    assert_eq!(path(&h, Side::Local), inside[0], "blocked by the dialog");
+    h.state_mut().dialog = None;
+    swipe(&mut h, 40.0);
+    assert_eq!(path(&h, Side::Local), start[0]);
+
+    // No history left: swiping back climbs up to the root and stays there, forward returns.
+    let mut folders = vec![start[0].clone()];
+    while path(&h, Side::Local) != "/" && folders.len() < 20 {
+        swipe(&mut h, 40.0);
+        let now = path(&h, Side::Local);
+        assert!(folders.last().is_some_and(|f| f.starts_with(&now) && *f != now), "{now}");
+        folders.push(now);
+    }
+    assert!(folders.len() > 2);
+    swipe(&mut h, 40.0);
+    assert_eq!(path(&h, Side::Local), "/");
+    folders.pop();
+    for f in folders.iter().rev() {
+        swipe(&mut h, -40.0);
+        assert_eq!(&path(&h, Side::Local), f);
+    }
+
+    // Nothing done yet: forward does nothing, back goes up.
+    let mut h = harness();
+    steps(&mut h, 3);
+    click_at(&mut h, points[0], Extra2);
+    swipe(&mut h, -40.0);
+    assert_eq!(path(&h, Side::Local), start[0]);
+    swipe(&mut h, 40.0);
+    assert!(above(&path(&h, Side::Local)));
+
+    let mut h = harness();
+    steps(&mut h, 3);
+    h.state_mut().focus(Side::Local);
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowRight);
+    steps(&mut h, 2);
+    assert_eq!(path(&h, Side::Local), start[0]);
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+    steps(&mut h, 2);
+    assert!(above(&path(&h, Side::Local)));
+}
+
+/// Issue #6: right click on a waiting transfer sets its priority; the list shows the order in
+/// which transfers start, and the buttons in the row still work.
+#[test]
+fn queue_rows_offer_a_priority() {
+    let mut h = harness();
+    h.state_mut().s.queue_paused = true;
+    steps(&mut h, 3);
+    let row = |h: &Harness<'static, App>| h.get_by_label_contains("robots.txt » ").rect();
+    let before = row(&h);
+    click_at(&mut h, before.center(), egui::PointerButton::Secondary);
+    h.get_by_label("High").click();
+    steps(&mut h, 3);
+    let robots = |h: &Harness<'static, App>| {
+        let mut all = h.state().s.transfers.iter();
+        all.find(|t| t.name == "robots.txt").cloned()
+    };
+    assert_eq!(robots(&h).map(|t| t.priority), Some(ftpcraft_engine::Priority::High));
+    let after = row(&h);
+    assert!(after.top() < before.top(), "moved up in the list");
+
+    click_at(&mut h, after.right_center() - egui::vec2(22.0, 0.0), egui::PointerButton::Primary);
+    assert!(robots(&h).is_none(), "cancelled with its button");
+}

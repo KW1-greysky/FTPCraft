@@ -410,3 +410,38 @@ fn a_transfer_can_go_into_another_folder() {
         assert_eq!(s.transfers.len(), n);
     }
 }
+
+/// Issue #6: waiting transfers start by priority, in their old order within one; a running
+/// transfer is not interrupted.
+#[test]
+fn waiting_transfers_start_by_priority() {
+    let mut s = online();
+    s.settings.parallel = 1;
+    s.queue_paused = true;
+    let to = json!("/var/www");
+    for name in ["index.html", "robots.txt", "kontakt.html", "sitemap.xml"] {
+        assert!(s.execute("transfer.upload", &json!({"names": [name], "to": to})).is_ok());
+    }
+    let ids: Vec<u64> = s.transfers.iter().map(|t| t.id).collect();
+    let [first, low, normal, high] = ids[..] else {
+        assert_eq!(ids.len(), 4);
+        return;
+    };
+    s.queue_paused = false;
+    s.tick(0.1);
+    for (id, p) in [(low, "low"), (high, "high")] {
+        assert!(s.execute("queue.setPriority", &json!({"id": id, "priority": p})).is_ok());
+    }
+    let mut started = Vec::new();
+    for _ in 0..400 {
+        s.tick(0.1);
+        for t in s.transfers.iter().filter(|t| t.state == TState::Running) {
+            if !started.contains(&t.id) {
+                started.push(t.id);
+            }
+        }
+    }
+    assert_eq!(started, [first, high, normal, low]);
+    assert!(s.execute("queue.setPriority", &json!({"id": low, "priority": "urgent"})).is_err());
+    assert!(s.execute("queue.setPriority", &json!({"id": 999_999, "priority": "low"})).is_err());
+}

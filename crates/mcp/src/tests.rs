@@ -328,3 +328,30 @@ fn servers_must_be_allowed() {
     let (_, list) = call(&mut e.server, "list_servers", json!({}));
     assert_eq!(list, json!([]));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_deletion_that_fails_in_part_is_not_a_success() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(mut e) = env(|p| Policy {
+        allow_destructive: true,
+        ..p
+    }) else {
+        return;
+    };
+    let locked = e.remote.path().join("www/html/locked");
+    let _ = std::fs::create_dir_all(&locked);
+    let _ = std::fs::write(locked.join("stays.txt"), b"x");
+    let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+    let _ = mode(0o555);
+    // Root may delete everything; then there is nothing to test.
+    if std::fs::write(locked.join("probe"), b"x").is_ok() {
+        return;
+    }
+    let _ = call(&mut e.server, "connect", json!({"server": "Test"}));
+    let (ok, v) = call(&mut e.server, "delete_remote", json!({"path": "/www/html"}));
+    let _ = mode(0o755);
+    assert!(!ok, "{v}");
+    assert!(v.as_str().is_some_and(|t| t.contains("1 failed")), "{v}");
+    assert!(locked.join("stays.txt").exists());
+}

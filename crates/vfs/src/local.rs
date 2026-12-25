@@ -204,6 +204,17 @@ impl Vfs for LocalFs {
         r.map_err(|e| map_err(e, &p.to_string()))
     }
 
+    fn remove_one(&mut self, dir: &VPath, name: &str, is_dir: bool) -> Result<()> {
+        let p = dir.join(name)?;
+        let os = Self::os_checked(&p)?;
+        let r = if is_dir {
+            fs::remove_dir(&os)
+        } else {
+            fs::remove_file(&os)
+        };
+        r.map_err(|e| map_err(e, &p.to_string()))
+    }
+
     /// Regular files only: opening a named pipe or device would block or never end.
     fn download(
         &mut self,

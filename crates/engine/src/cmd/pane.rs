@@ -58,7 +58,18 @@ pub(super) fn pane_history(s: &mut Session, p: &Json, back: bool) -> Result<Json
     Ok(nav_result(s, side))
 }
 
+/// With `orUp`, back goes one level up when there is no history. That counts as a step back:
+/// repeating it climbs on to the root, and forward returns into the folders left this way.
 pub(super) fn pane_back(s: &mut Session, p: &Json) -> Result<Json> {
+    let side = side(s, p)?;
+    if p.get("orUp").and_then(Json::as_bool) == Some(true) && s.pane(side).back.is_empty() {
+        need_side(s, side)?;
+        if let Some(parent) = s.pane(side).path.parent() {
+            let from = s.pane(side).path.name().map(String::from);
+            s.navigate_with(side, parent, Hist::Back, from)?;
+        }
+        return Ok(nav_result(s, side));
+    }
     pane_history(s, p, true)
 }
 

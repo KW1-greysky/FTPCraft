@@ -458,6 +458,24 @@ impl Vfs for SftpFs {
         self.run(&p, Self::remove_tree(sftp, p.clone()))
     }
 
+    fn remove_one(&mut self, dir: &VPath, name: &str, is_dir: bool) -> ftpcraft_vfs::Result<()> {
+        let p = dir.join(name)?.to_string();
+        let sftp = &self.sftp;
+        self.run(&p, async {
+            if is_dir {
+                sftp.remove_dir(p.clone()).await
+            } else {
+                sftp.remove_file(p.clone()).await
+            }
+        })
+    }
+
+    fn is_link(&mut self, path: &VPath) -> ftpcraft_vfs::Result<bool> {
+        let p = path.to_string();
+        let sftp = &self.sftp;
+        self.run(&p, async { Ok(sftp.symlink_metadata(p.clone()).await?.is_symlink()) })
+    }
+
     fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> ftpcraft_vfs::Result<()> {
         let p = dir.join(name)?.to_string();
         let sftp = &self.sftp;

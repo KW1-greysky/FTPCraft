@@ -32,7 +32,8 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 - **Sicher per Default:**
   - Host-Keys und selbst signierte Zertifikate werden beim ersten Mal per Fingerprint bestätigt und danach festgehalten. Ein geänderter Schlüssel wird immer abgelehnt.
   - Passwörter liegen im Schlüsselbund des Systems oder, wenn du willst, im FTPCraft-Tresor, verschlüsselt mit einem Master-Passwort (Argon2id, XChaCha20-Poly1305). Nie im Klartext.
-- **Übertragungen:** Dateien und ganze Ordner, mehrere gleichzeitig. Mit Fortschritt, Pausieren und Fortsetzen ab der Abbruchstelle. Konfliktdialog, Drag & Drop, auch aus dem Datei-Explorer.
+- **Übertragungen:** Dateien und ganze Ordner, mehrere gleichzeitig. Mit Fortschritt, Pausieren und Fortsetzen ab der Abbruchstelle. Konfliktdialog, Drag & Drop, auch auf einen Ordner und aus dem Datei-Explorer. Wartende Übertragungen bekommen per Rechtsklick hohe, normale oder niedrige Priorität.
+- **Löschen läuft in der Warteschlange** über eine eigene Verbindung: Du siehst, wie weit es ist, kannst es abbrechen und im Server-Fenster weiterarbeiten.
 - **Umstieg von FileZilla:** Server samt Ordnern, Anmeldeart und gespeicherten Passwörtern (diese landen im Schlüsselbund oder Tresor) aus dem FileZilla-Servermanager importieren.
 - **Verbindet selbst neu:** Trennt der Server die Verbindung (Zeitüberschreitung, Neustart, Netzwerk), verbindet FTPCraft von allein neu, öffnet denselben Ordner und setzt unterbrochene Übertragungen fort. In den Einstellungen abschaltbar.
 - **Tabs:** mehrere Verbindungen gleichzeitig, jede mit eigenem lokalen und Server-Fenster. Die Warteschlange ist gemeinsam; Übertragungen laufen weiter, wenn ihr Tab geschlossen wird.
@@ -57,7 +58,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 | ↑ ↓, Pos1, Ende, Bild ↑/↓ | Auswahl bewegen (mit Umschalt: erweitern) |
 | Enter | Ordner öffnen bzw. Auswahl übertragen |
 | Rücktaste, Alt+↑ | eine Ebene höher |
-| Alt+← / Alt+→ | zurück / vor |
+| Alt+← / Alt+→ | zurück / vor (auch mit den Zusatztasten der Maus; auf dem Mac mit zwei Fingern nach rechts / links wischen) |
 | Entf | Löschen (mit Rückfrage; Enter bestätigt) |
 | F2 / F5 / F7 | Umbenennen / Aktualisieren / Neuer Ordner |
 | Leertaste | Schnellvorschau (Leertaste oder Esc schließt sie) |

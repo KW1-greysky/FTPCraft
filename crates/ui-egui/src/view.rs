@@ -7,11 +7,12 @@ use egui::{
 };
 use ftpcraft_core::{Entry, EntryKind, Protocol, VPath, mode_string};
 use ftpcraft_engine::compare::Cmp;
-use ftpcraft_engine::{Conn, Direction, LogKind, Side, SortCol, TState};
+use ftpcraft_engine::{Conn, Direction, LogKind, Priority, Side, SortCol, TState};
 use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, fmt_time, tr, trf};
 use serde_json::json;
 
 use crate::app::{App, BottomTab, Drag, MENUS, command_meta, shortcut_text};
+use crate::swipe::Swiped;
 use crate::icons::{self, Icon};
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets;
@@ -57,6 +58,7 @@ impl App {
         self.handle_events();
         self.shortcuts(ui);
         self.follow_tab_switch();
+        self.swiped = ui.input(|i| self.swipe.update(&i.events));
         self.external_drop(ui);
         if self.custom_frame {
             self.window_frame(ui);
@@ -459,6 +461,31 @@ impl App {
             self.exec("pane.select", json!({"side": side, "names": names, "anchor": anchor}));
         } else {
             self.exec("pane.select", json!({"side": side, "names": [name], "anchor": name}));
+        }
+    }
+
+    /// The back and forward buttons of a mouse, and swipes on a trackpad, go through the
+    /// history of the pane under the pointer (issue #7). Without a history, back goes
+    /// one level up. Not while something lies over the panes or a drag is going on.
+    fn mouse_history(&mut self, ui: &Ui, side: Side, pane: Rect) {
+        if self.dialog.is_some() || self.palette.is_some() || self.s.preview.is_some() || self.drag.is_some() {
+            return;
+        }
+        let swiped = self.swiped;
+        let command = ui.input(|i| {
+            if !i.pointer.interact_pos().is_some_and(|p| pane.contains(p)) {
+                None
+            } else if i.pointer.button_pressed(egui::PointerButton::Extra1) || swiped == Some(Swiped::Back) {
+                Some("pane.back")
+            } else if i.pointer.button_pressed(egui::PointerButton::Extra2) || swiped == Some(Swiped::Forward) {
+                Some("pane.forward")
+            } else {
+                None
+            }
+        });
+        if let Some(id) = command {
+            self.focus(side);
+            self.run(id);
         }
     }
 
@@ -1197,6 +1224,9 @@ impl App {
         ui.set_clip_rect(inner);
         let ui = &mut ui;
         let usable = side == Side::Local || self.s.is_online();
+        if usable {
+            self.mouse_history(ui, side, rect);
+        }
 
         // Header: title + tools
         ui.add_space(8.0);
@@ -2111,7 +2141,7 @@ impl App {
 
     fn transfer_list(&mut self, ui: &mut Ui, t: &Tokens) {
         let tab = self.tab;
-        let items: Vec<_> = self
+        let mut items: Vec<_> = self
             .s
             .transfers
             .iter()
@@ -2139,17 +2169,25 @@ impl App {
             );
             return;
         }
-        let paused_all = self.s.queue_paused;
+        if tab == BottomTab::Queue {
+            // In the order they start.
+            items.sort_by_key(|x| Priority::ALL.iter().position(|p| *p == x.priority));
+        }
+        let queue_paused = self.s.queue_paused;
         let mut action: Option<(u64, &str)> = None;
+        let mut set_priority: Option<(u64, Priority)> = None;
         let area = egui::ScrollArea::vertical().id_salt(("transfers", tab as u8));
         area.auto_shrink(false).show(ui, |ui| {
             for x in &items {
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+                let paused_all = queue_paused && x.delete.is_none();
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                 if resp.hovered() {
                     ui.painter()
                         .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
                 }
-                let icon = if x.chmod.is_some() {
+                let icon = if x.delete.is_some() {
+                    Icon::Trash
+                } else if x.chmod.is_some() {
                     Icon::Lock
                 } else if x.sync.is_some() {
                     Icon::Refresh
@@ -2169,14 +2207,52 @@ impl App {
                     icon,
                     ic,
                 );
-                ui.painter().text(
+                let name = ui.painter().text(
                     r.left_top() + vec2(40.0, 5.0),
                     Align2::LEFT_TOP,
                     &x.name,
                     FontId::proportional(13.0),
                     t.text,
                 );
-                let prefix = if x.chmod.is_some() {
+                if tab == BottomTab::Queue && x.delete.is_none() {
+                    let mark = match x.priority {
+                        Priority::High => Some((Icon::ChevronUp, tr("High priority"), t.accent)),
+                        Priority::Low => Some((Icon::ChevronDown, tr("Low priority"), t.text_muted)),
+                        Priority::Normal => None,
+                    };
+                    if let Some((icon, label, color)) = mark {
+                        let at = pos2(name.right() + 16.0, name.center().y);
+                        icons::paint(ui, Rect::from_center_size(at, vec2(11.0, 11.0)), icon, color);
+                        ui.painter().text(
+                            at + vec2(9.0, 0.0),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(11.0),
+                            color,
+                        );
+                    }
+                    resp.widget_info(|| {
+                        let label = format!("{} » {}", x.name, x.to);
+                        egui::WidgetInfo::labeled(egui::Role::ListBoxOption, true, label)
+                    });
+                    resp.context_menu(|ui| {
+                        ui.set_min_width(140.0);
+                        ui.label(widgets::muted(t, tr("Priority")));
+                        for (p, label) in [
+                            (Priority::High, tr("High")),
+                            (Priority::Normal, tr("Normal")),
+                            (Priority::Low, tr("Low")),
+                        ] {
+                            if ui.radio(x.priority == p, label).clicked() {
+                                set_priority = Some((x.id, p));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+                let prefix = if x.delete.is_some() {
+                    format!("{} · ", tr("Delete"))
+                } else if x.chmod.is_some() {
                     format!("{} · ", tr("Permissions"))
                 } else if x.sync.is_some() {
                     String::new()
@@ -2185,7 +2261,11 @@ impl App {
                 } else {
                     String::new()
                 };
-                let route = format!("{prefix}{}  »  {}", x.from, x.to);
+                let route = if x.delete.is_some() {
+                    format!("{prefix}{}", x.from)
+                } else {
+                    format!("{prefix}{}  »  {}", x.from, x.to)
+                };
                 ui.painter().text(
                     r.left_bottom() + vec2(40.0, -5.0),
                     Align2::LEFT_BOTTOM,
@@ -2214,7 +2294,7 @@ impl App {
                             t.text_muted
                         };
                         // A permission job has no known total: count instead of percent.
-                        let counted = x.chmod.is_some() || x.sync.is_some();
+                        let counted = x.chmod.is_some() || x.sync.is_some() || x.delete.is_some();
                         if !counted {
                             widgets::progress(&mut child, t, 160.0, frac, color);
                         }
@@ -2224,7 +2304,11 @@ impl App {
                             spin.add(egui::Spinner::new().size(12.0).color(t.accent));
                         }
                         let pct = format!("{} %", (frac * 100.0) as u32);
-                        let checked = trf("{count} checked", &[("count", &(x.done as u64).to_string())]);
+                        let seen = (x.done as u64).to_string();
+                        let checked = match &x.delete {
+                            Some(_) => trf("{count} deleted", &[("count", &seen)]),
+                            None => trf("{count} checked", &[("count", &seen)]),
+                        };
                         let status = match x.state {
                             TState::Running if counted && paused_all => format!("{checked}  ·  {}", tr("halted")),
                             TState::Running if counted => checked,
@@ -2257,7 +2341,7 @@ impl App {
                         } else {
                             (Icon::Pause, tr("Pause"), "queue.pause")
                         };
-                        if btn(ui, 46.0, pi, pt) {
+                        if x.delete.is_none() && btn(ui, 46.0, pi, pt) {
                             action = Some((x.id, pc));
                         }
                     }
@@ -2278,7 +2362,7 @@ impl App {
                         if btn(ui, 14.0, Icon::Close, tr("Remove")) {
                             action = Some((x.id, "queue.cancel"));
                         }
-                        if btn(ui, 46.0, Icon::Retry, tr("Retry")) {
+                        if x.delete.is_none() && btn(ui, 46.0, Icon::Retry, tr("Retry")) {
                             action = Some((x.id, "queue.retry"));
                         }
                     }
@@ -2299,7 +2383,13 @@ impl App {
                                     (Icon::Check, t.success, text)
                                 }
                             }
-                            None => (Icon::Check, t.success, format!("{} · {}", tr("done"), fmt_size(x.size))),
+                            None => {
+                                let what = match &x.delete {
+                                    Some(d) => trf("{count} deleted", &[("count", &d.deleted.to_string())]),
+                                    None => fmt_size(x.size),
+                                };
+                                (Icon::Check, t.success, format!("{} · {what}", tr("done")))
+                            }
                         };
                         icons::paint(
                             ui,
@@ -2320,6 +2410,9 @@ impl App {
         });
         if let Some((id, cmd)) = action {
             self.exec(cmd, json!({"id": id}));
+        }
+        if let Some((id, priority)) = set_priority {
+            self.exec("queue.setPriority", json!({"id": id, "priority": priority}));
         }
     }
 

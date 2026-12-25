@@ -422,6 +422,13 @@ impl Vfs for FtpFs {
         Ok(())
     }
 
+    fn remove_one(&mut self, dir: &VPath, name: &str, is_dir: bool) -> ftpcraft_vfs::Result<()> {
+        let p = dir.join(name)?.to_string();
+        self.changed(None);
+        let r = if is_dir { self.ftp.rmdir(&p) } else { self.ftp.rm(&p) };
+        r.map_err(|e| map_ftp(e, &p))
+    }
+
     fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> ftpcraft_vfs::Result<()> {
         let p = dir.join(name)?.to_string();
         self.changed(None);

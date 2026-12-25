@@ -40,8 +40,27 @@ impl Session {
         if let Some(key) = self.tab.pool_key.take()
             && !self.others.iter().any(|t| t.pool_key.as_ref() == Some(&key))
         {
+            let mut cut_off = Vec::new();
             for t in &mut self.transfers {
-                if t.state == TState::Running && t.pool_key.as_ref() == Some(&key) {
+                if t.delete.is_some() {
+                    if matches!(t.state, TState::Queued | TState::Running) && t.pool_key.as_ref() == Some(&key) {
+                        if let Some(c) = t.ctl.take() {
+                            c.store(transfer::CANCEL, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        t.state = delete::lost(t.done as usize);
+                        cut_off.push(t.state.clone());
+                    }
+                    continue;
+                }
+                if t.pool_key.as_ref() != Some(&key) {
+                    continue;
+                }
+                if t.state != TState::Running {
+                    // Its worker may still be stopping; nobody will hear of that any more.
+                    if let Some(c) = t.ctl.take() {
+                        c.store(transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
+                    }
+                } else {
                     if let Some(c) = &t.ctl {
                         c.store(transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
                     }
@@ -52,6 +71,12 @@ impl Session {
                 }
             }
             self.pools.remove(&key);
+            for state in cut_off {
+                if let TState::Failed(message) = state {
+                    self.log(LogKind::Error, message.clone());
+                    self.events.push(Event::Error { message });
+                }
+            }
         }
         self.tab.worker = None;
         self.tab.pending.clear();

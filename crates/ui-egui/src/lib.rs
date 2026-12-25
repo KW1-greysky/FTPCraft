@@ -8,6 +8,7 @@ mod dialogs;
 pub mod pairs;
 pub mod icons;
 mod preview;
+mod swipe;
 pub mod theme;
 mod view;
 pub mod widgets;

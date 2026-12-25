@@ -3,7 +3,7 @@
 
 use ftpcraft_core::{Entry, Protocol, Site, VPath};
 use ftpcraft_engine::{ConflictChoice, Event, Session, Side, TState};
-use ftpcraft_i18n::{Lang, tr};
+use ftpcraft_i18n::{Lang, tr, trf};
 use serde_json::{Value as Json, json};
 
 use crate::theme::ThemeMode;
@@ -396,6 +396,9 @@ pub struct App {
     pub drag: Option<Drag>,
     /// A tab being dragged to a new place in the tab bar.
     pub tab_drag: Option<TabDrag>,
+    pub(crate) swipe: crate::swipe::Swipe,
+    /// A swipe on the trackpad in this frame.
+    pub(crate) swiped: Option<crate::swipe::Swiped>,
     pub notice: Option<(String, f64)>,
     pub quit_requested: bool,
     /// The user agreed to quit although edited files have unsaved changes.
@@ -446,6 +449,8 @@ impl App {
             queue_open: true,
             drag: None,
             tab_drag: None,
+            swipe: Default::default(),
+            swiped: None,
             notice: None,
             quit_requested: false,
             quit_confirmed: false,
@@ -883,6 +888,10 @@ impl App {
                     });
                 }
             }
+            // Without a history, back goes one level up.
+            "pane.back" => {
+                self.exec(id, json!({"side": side, "orUp": true}));
+            }
             other => {
                 self.exec(other, json!({}));
             }
@@ -1045,6 +1054,7 @@ impl App {
                         remote_path: None,
                         resume: false,
                         ctl: None,
+                        priority: ftpcraft_engine::Priority::Normal,
                         tab: self.s.tab.id,
                         pool_key: None,
                         chmod: Some(ftpcraft_engine::ChmodJob {
@@ -1058,6 +1068,7 @@ impl App {
                         }),
                         edit: None,
                         sync: None,
+                        delete: None,
                     }
                 };
                 self.s.transfers.clear();
@@ -1065,6 +1076,36 @@ impl App {
                 self.s.transfers.push(job(902, "/var/www/html/images", ChmodScope::Dirs, 0.0, TState::Queued, 0, 0));
                 self.s.transfers.push(job(903, "/var/www/html/cgi-bin", ChmodScope::Files, 41.0, TState::Done, 39, 2));
                 self.s.queue_paused = false;
+                let delete = |id, n: usize, state, deleted: usize, failed| {
+                    let mut t = job(id, "/var/www/html/old-shop", ChmodScope::Files, deleted as f64, state, 0, 0);
+                    let dir = t.to_dir.clone();
+                    let names = (0..n).map(|i| format!("old-shop-{i}")).collect();
+                    if n > 1 {
+                        t.name = trf("{count} items", &[("count", &n.to_string())]);
+                        t.from = dir.to_string();
+                    }
+                    t.to = String::new();
+                    t.chmod = None;
+                    t.delete = Some(ftpcraft_engine::delete::DeleteJob {
+                        side: Side::Remote,
+                        items: vec![(dir, names)],
+                        deleted,
+                        failed,
+                    });
+                    t
+                };
+                self.s.transfers.push(delete(904, 1, TState::Running, 2_310, 0));
+                self.s.transfers.push(delete(905, 12, TState::Done, 12, 0));
+                self.s.transfers.push(delete(
+                    906,
+                    3,
+                    TState::Failed(trf(
+                        "{count} deleted, {failed} failed: {error}",
+                        &[("count", "57"), ("failed", "1"), ("error", "permission denied: /var/www/html/x")],
+                    )),
+                    57,
+                    1,
+                ));
                 self.tab = if scene == "jobsdone" {
                     BottomTab::Done
                 } else {

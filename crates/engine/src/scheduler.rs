@@ -6,16 +6,26 @@ impl Session {
     /// Start queued real transfers (up to the parallel limit) and apply worker reports.
     pub(crate) fn run_transfers(&mut self, dt: f64) {
         use std::sync::atomic::AtomicU8;
+        self.start_deletes();
         if !self.queue_paused {
+            let deleting = self.deleting();
             let mut free = self
                 .settings
                 .parallel
-                .saturating_sub(self.transfers.iter().filter(|t| t.state == TState::Running).count());
-            for t in &mut self.transfers {
+                .saturating_sub({
+                    let copies = self.transfers.iter().filter(|t| t.delete.is_none());
+                    copies.filter(|t| t.state == TState::Running).count()
+                });
+            for (priority, i) in Priority::passes(self.transfers.len()) {
                 if free == 0 {
                     break;
                 }
-                if t.state != TState::Queued {
+                let Some(t) = self.transfers.get_mut(i) else { break };
+                // `ctl` still set: paused and resumed so quickly that its worker has not stopped yet.
+                if t.state != TState::Queued || t.priority != priority || t.ctl.is_some() {
+                    continue;
+                }
+                if t.delete.is_some() || deleting.overlaps(t) {
                     continue;
                 }
                 // A copy needs both ends; a permission job only its folder.
@@ -44,6 +54,7 @@ impl Session {
                     expect: t.edit.as_ref().and_then(|e| e.expect),
                     report: t.edit.is_some(),
                     sync: t.sync.clone(),
+                    delete: None,
                 };
                 if pool.send(job) {
                     t.ctl = Some(ctl);
@@ -57,6 +68,7 @@ impl Session {
         let mut finished = Vec::new();
         let mut failed = Vec::new();
         let mut changed = Vec::new();
+        let mut deleted = Vec::new();
         let mut edit_msgs = Vec::new();
         let mut planned = Vec::new();
         for m in msgs {
@@ -73,7 +85,37 @@ impl Session {
                     _ => {}
                 }
             }
+            // A deletion ends once: it never goes back into the queue by itself.
+            let m = match (m, &t.delete) {
+                (transfer::XMsg::Stopped { id, .. }, Some(_)) => transfer::XMsg::Deleted {
+                    id,
+                    outcome: delete::Outcome {
+                        deleted: 0,
+                        failed: 0,
+                        errors: Vec::new(),
+                        end: delete::End::Cancelled,
+                    },
+                },
+                (m, _) => m,
+            };
             match m {
+                transfer::XMsg::Deleted { outcome, .. } => {
+                    t.done = outcome.deleted as f64;
+                    t.ctl = None;
+                    t.state = delete::state_after(&outcome);
+                    if let Some(d) = &mut t.delete {
+                        d.deleted = outcome.deleted;
+                        d.failed = outcome.failed;
+                        deleted.push((d.clone(), t.pool_key.clone(), t.state.clone(), outcome.errors));
+                    }
+                }
+                transfer::XMsg::Failed { error, .. } if t.delete.is_some() => {
+                    t.ctl = None;
+                    t.state = TState::Failed(error);
+                    if let Some(d) = &t.delete {
+                        deleted.push((d.clone(), t.pool_key.clone(), t.state.clone(), Vec::new()));
+                    }
+                }
                 transfer::XMsg::Conflict { .. } => {
                     // Nothing was sent; the edit reports it. The row leaves the queue.
                     t.state = TState::Done;
@@ -160,6 +202,9 @@ impl Session {
         for (job, pool, errors) in changed {
             self.report_changed(job.changed, job.failed, job.skipped, &errors);
             self.reload_inside(job.side, &job.path, pool.as_deref());
+        }
+        for (job, pool, state, errors) in deleted {
+            self.report_deleted(&job, pool.as_deref(), &state, &errors);
         }
         for (dir, name, size, to_dir, pool, edited) in finished {
             let text = if dir == Direction::Upload {
