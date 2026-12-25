@@ -888,6 +888,10 @@ impl App {
                     });
                 }
             }
+            // Without a history, back goes one level up.
+            "pane.back" => {
+                self.exec(id, json!({"side": side, "orUp": true}));
+            }
             other => {
                 self.exec(other, json!({}));
             }

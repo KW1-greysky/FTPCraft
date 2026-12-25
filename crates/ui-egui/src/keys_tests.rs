@@ -714,8 +714,12 @@ fn mouse_buttons_go_back_and_forward() {
     h.state_mut().dialog = None;
     click_at(&mut h, points[0], Extra1);
     assert_eq!(path(&h, Side::Local), start[0]);
+    // Nothing further back: one level up, and forward returns. The same with the keyboard.
+    let above = |p: &str| start[0].starts_with(p) && start[0] != p;
     click_at(&mut h, points[0], Extra1);
-    assert_eq!(path(&h, Side::Local), start[0], "nothing further back");
+    assert!(above(&path(&h, Side::Local)));
+    click_at(&mut h, points[0], Extra2);
+    assert_eq!(path(&h, Side::Local), start[0]);
 
     // The same with two fingers on a trackpad: left is forward, right is back.
     let swipe = |h: &mut Harness<'static, App>, x: f32| {
@@ -764,7 +768,17 @@ fn mouse_buttons_go_back_and_forward() {
     swipe(&mut h, -40.0);
     assert_eq!(path(&h, Side::Local), start[0]);
     swipe(&mut h, 40.0);
-    assert!(start[0].starts_with(&path(&h, Side::Local)) && path(&h, Side::Local) != start[0]);
+    assert!(above(&path(&h, Side::Local)));
+
+    let mut h = harness();
+    steps(&mut h, 3);
+    h.state_mut().focus(Side::Local);
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowRight);
+    steps(&mut h, 2);
+    assert_eq!(path(&h, Side::Local), start[0]);
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+    steps(&mut h, 2);
+    assert!(above(&path(&h, Side::Local)));
 }
 
 /// Issue #6: right click on a waiting transfer sets its priority; the list shows the order in
