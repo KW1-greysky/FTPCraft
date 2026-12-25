@@ -203,16 +203,19 @@ fn only_one_window_installs_at_a_time() -> TestResult {
 }
 
 /// A new version that has ended or not.
+#[cfg(target_os = "macos")]
 struct Fake {
     ended: bool,
 }
 
+#[cfg(target_os = "macos")]
 impl Started for Fake {
     fn ended(&mut self) -> bool {
         self.ended
     }
 }
 
+#[cfg(target_os = "macos")]
 fn text(path: PathBuf) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
