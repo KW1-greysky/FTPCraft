@@ -34,6 +34,8 @@ pub enum Dialog {
     UpdateConsent,
     /// What the newer release brings.
     Update,
+    /// The previous version is back; stays until the user closes it.
+    UpdateFailed,
     /// `retry` is the command (and params) to run again with `trust` set.
     HostKey {
         retry: (String, Json),
@@ -995,6 +997,7 @@ impl App {
         let dialog = self.dialog.as_ref().map(|d| match d {
             Dialog::UpdateConsent => "updateConsent",
             Dialog::Update => "update",
+            Dialog::UpdateFailed => "updateFailed",
             Dialog::HostKey { .. } => "hostKey",
             Dialog::Password { .. } => "password",
             Dialog::VaultUnlock { .. } => "vaultUnlock",
@@ -1038,6 +1041,7 @@ impl App {
         ftpcraft_engine::demo::scene(&mut self.s, scene);
         match scene {
             "updateconsent" => self.dialog = Some(Dialog::UpdateConsent),
+            "updatefailed" => self.dialog = Some(Dialog::UpdateFailed),
             "update" | "updateloading" | "updateready" => {
                 self.s.update.install = match scene {
                     "updateloading" => ftpcraft_engine::InstallStatus::Downloading { done: 6, total: 10 },

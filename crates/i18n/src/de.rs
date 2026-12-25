@@ -755,6 +755,7 @@ pub static TABLE: &[(&str, &str)] = &[
         "Another FTPCraft window is installing an update",
         "Ein anderes FTPCraft-Fenster installiert gerade ein Update",
     ),
+    ("Update failed", "Update fehlgeschlagen"),
     (
         "The update did not work. The previous version was started again.",
         "Das Update hat nicht funktioniert. Die vorige Version wurde wieder gestartet.",

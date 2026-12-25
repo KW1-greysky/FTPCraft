@@ -56,6 +56,7 @@ impl App {
                 Dialog::About => about(ui, t),
                 Dialog::UpdateConsent => self.update_consent(ui, t),
                 Dialog::Update => self.update_found(ui, t),
+                Dialog::UpdateFailed => update_failed(ui, t),
                 Dialog::EditConflict { .. } => self.edit_conflict(ui, t, &d),
                 Dialog::EditStop { .. } => self.edit_stop(ui, t, &d),
                 Dialog::QuitUnsaved { .. } => self.quit_unsaved(ui, t, &d),
@@ -1939,6 +1940,19 @@ impl App {
         }
         out
     }
+}
+
+fn update_failed(ui: &mut Ui, t: &Tokens) -> Outcome {
+    ui.set_width(W_SMALL);
+    header(ui, t, Icon::Gear, t.accent, tr("Update failed"));
+    ui.label(tr("The update did not work. The previous version was started again."));
+    let mut out = Outcome::Keep;
+    footer(ui, |ui| {
+        if widgets::secondary(ui, t, tr("Close")).clicked() {
+            out = Outcome::Close;
+        }
+    });
+    out
 }
 
 fn about(ui: &mut Ui, t: &Tokens) -> Outcome {

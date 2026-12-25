@@ -89,9 +89,8 @@ impl FtpCraftApp {
         if !demo && opts.screenshot.is_none() {
             app.s.update.app = std::env::current_exe().ok().and_then(|exe| selfupdate::target(&exe));
             if opts.update_failed {
-                app.notify(ftpcraft_i18n::tr("The update did not work. The previous version was started again."));
-            }
-            if app.s.update_needs_consent() {
+                app.dialog = Some(app::Dialog::UpdateFailed);
+            } else if app.s.update_needs_consent() {
                 app.dialog = Some(app::Dialog::UpdateConsent);
             }
             app.s.update_autocheck();
