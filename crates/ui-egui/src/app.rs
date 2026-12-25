@@ -1,7 +1,7 @@
 //! UI state around an engine [`Session`]. Engine state changes only through
 //! [`App::exec`] (engine commands); this file adds UI-only commands, menus and dialogs.
 
-use ftpcraft_core::{Protocol, Site};
+use ftpcraft_core::{Entry, Protocol, Site, VPath};
 use ftpcraft_engine::{ConflictChoice, Event, Session, Side, TState};
 use ftpcraft_i18n::{Lang, tr};
 use serde_json::{Value as Json, json};
@@ -69,6 +69,8 @@ pub enum Dialog {
     Conflict {
         side: Side,
         pending: Vec<String>,
+        /// Folders the question is about; `None` = the two open ones.
+        place: Option<ConflictPlace>,
         choice: ConflictChoice,
         apply_all: bool,
     },
@@ -200,11 +202,22 @@ pub struct QuickConnect {
     pub port: String,
 }
 
+/// Where a transfer met names that already exist.
+#[derive(Clone, Debug)]
+pub struct ConflictPlace {
+    pub source: String,
+    pub to: String,
+    /// The entries in `to` that are in the way.
+    pub existing: Vec<Entry>,
+}
+
 /// What a drag carries between panes.
 #[derive(Clone, Debug)]
 pub struct Drag {
     pub from: Side,
     pub names: Vec<String>,
+    /// Folder row under the pointer: the drop goes in there, not into the open folder.
+    pub into: Option<VPath>,
 }
 
 /// A UI-only command (menus, palette, shortcuts).
@@ -584,9 +597,19 @@ impl App {
         {
             let side = serde_json::from_value(v["side"].clone()).unwrap_or(Side::Local);
             let pending = c.iter().filter_map(|n| n.as_str().map(String::from)).collect();
+            let text = |key: &str| v[key].as_str().map(String::from);
+            let place = match (text("source"), text("to")) {
+                (Some(source), Some(to)) => Some(ConflictPlace {
+                    source,
+                    to,
+                    existing: serde_json::from_value(v["existing"].clone()).unwrap_or_default(),
+                }),
+                _ => None,
+            };
             self.dialog = Some(Dialog::Conflict {
                 side,
                 pending,
+                place,
                 choice: ConflictChoice::Overwrite,
                 apply_all: false,
             });
@@ -688,6 +711,13 @@ impl App {
                         });
                     }
                 }
+                Event::TransferPrepared { tab, result } => {
+                    // A question must be asked in the tab it is about.
+                    if result["conflicts"].as_array().is_some_and(|c| !c.is_empty()) {
+                        self.show_tab_of(&json!({ "tab": tab }));
+                    }
+                    self.follow_up("transfer.prepared", &Json::Null, &result);
+                }
                 Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
                 Event::Notice { message } => self.notify(message),
             }
@@ -695,12 +725,21 @@ impl App {
     }
 
     pub fn transfer(&mut self, from: Side, names: Vec<String>) {
+        self.transfer_into(from, names, None);
+    }
+
+    /// `into`: the target folder, if it is not the one open on the other side.
+    pub fn transfer_into(&mut self, from: Side, names: Vec<String>, into: Option<VPath>) {
         let id = if from == Side::Local {
             "transfer.upload"
         } else {
             "transfer.download"
         };
-        self.exec(id, json!({ "names": names }));
+        let mut params = json!({ "names": names });
+        if let Some(to) = into {
+            params["to"] = json!(to.to_string());
+        }
+        self.exec(id, params);
     }
 
     /// Run any command by id: UI command, dialog-opening engine command, or plain engine command.
@@ -947,6 +986,7 @@ impl App {
                 self.dialog = Some(Dialog::Conflict {
                     side: Side::Local,
                     pending: vec!["index.html".into()],
+                    place: None,
                     choice: ConflictChoice::Overwrite,
                     apply_all: false,
                 })

@@ -449,6 +449,12 @@ pub enum Event {
     SyncPlanned {
         id: u64,
     },
+    /// The target folder of a transfer with `to` was read in the background. `result` is what
+    /// `transfer.upload` or `transfer.download` returns when it can answer at once.
+    TransferPrepared {
+        tab: u32,
+        result: Json,
+    },
     Error {
         message: String,
     },
@@ -481,6 +487,18 @@ pub(crate) struct Then {
     pub params: Json,
 }
 
+/// Files and folders to copy to the other side.
+#[derive(Debug)]
+pub(crate) struct Copy {
+    pub from: Side,
+    /// Folder the entries are in.
+    pub source: VPath,
+    pub entries: Vec<Entry>,
+    pub to: VPath,
+    /// What to do with names that exist in `to`; `None` = report them.
+    pub choice: Option<ConflictChoice>,
+}
+
 #[derive(Debug)]
 pub(crate) enum Pending {
     Navigate {
@@ -505,6 +523,8 @@ pub(crate) enum Pending {
     Preview {
         id: u64,
     },
+    /// The target folder of a copy, to see which names already exist there.
+    Copy(Copy),
 }
 
 #[derive(Debug)]
@@ -942,7 +962,7 @@ impl Session {
     fn send(&mut self, op: Op, pending: Pending) -> Result<()> {
         let loading_side = match &pending {
             Pending::Navigate { side, .. } | Pending::Reload { side, .. } => Some(*side),
-            Pending::Op { .. } | Pending::Preview { .. } => None,
+            Pending::Op { .. } | Pending::Preview { .. } | Pending::Copy(_) => None,
         };
         let Some(id) = self.tab.worker.as_mut().and_then(|w| w.send(op)) else {
             return err(tr("The connection was lost"));

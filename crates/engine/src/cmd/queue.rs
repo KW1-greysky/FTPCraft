@@ -2,17 +2,17 @@
 
 use super::*;
 
-pub(super) fn enqueue(s: &mut Session, from: Side, name: &str, as_name: &str) -> Result<()> {
-    let src = s.pane(from).path.clone();
-    let dst = s.pane(from.other()).path.clone();
+/// Queue one entry of `copy` under the name `as_name`.
+fn enqueue(s: &mut Session, copy: &Copy, entry: &Entry, as_name: &str) -> Result<()> {
+    let (src, dst, name) = (&copy.source, &copy.to, entry.name.as_str());
     let join = |base: &VPath, n: &str| base.join(n).map(|p| p.to_string()).unwrap_or_default();
-    let direction = if from == Side::Local {
+    let direction = if copy.from == Side::Local {
         Direction::Upload
     } else {
         Direction::Download
     };
     if s.demo {
-        let payload = s.fs_mut(from)?.as_memory_mut().and_then(|m| m.export(&src, name));
+        let payload = s.fs_mut(copy.from)?.as_memory_mut().and_then(|m| m.export(src, name));
         let Some(mut node) = payload else {
             return err(tr("Not found"));
         };
@@ -23,9 +23,9 @@ pub(super) fn enqueue(s: &mut Session, from: Side, name: &str, as_name: &str) ->
             direction,
             as_name,
             node.entry.is_dir(),
-            join(&src, name),
-            join(&dst, as_name),
-            dst,
+            join(src, name),
+            join(dst, as_name),
+            dst.clone(),
             size,
             Some(node),
             None,
@@ -33,13 +33,7 @@ pub(super) fn enqueue(s: &mut Session, from: Side, name: &str, as_name: &str) ->
         );
         return Ok(());
     }
-    let entry = s.pane(from).listing.iter().find(|e| e.name == name).cloned();
-    let Some(entry) = entry else {
-        return err(trf("Not found: {path}", &[("path", name)]));
-    };
-    if entry.kind == ftpcraft_core::EntryKind::Symlink && !entry.is_dir() {
-        // A link to a file is transferred as that file; links to folders as folders.
-    }
+    // A link to a file is transferred as that file; links to folders as folders.
     let (local, remote) = match direction {
         Direction::Upload => (LocalFs::os_checked(&src.join(name)?)?, dst.join(as_name)?),
         // The local name comes from the server: it must be a plain name on this system.
@@ -50,9 +44,9 @@ pub(super) fn enqueue(s: &mut Session, from: Side, name: &str, as_name: &str) ->
         direction,
         as_name,
         entry.is_dir(),
-        join(&src, name),
-        join(&dst, as_name),
-        dst,
+        join(src, name),
+        join(dst, as_name),
+        dst.clone(),
         entry.size.max(1),
         None,
         Some(local),
@@ -161,28 +155,115 @@ pub(super) fn exists_in(s: &Session, side: Side, name: &str) -> bool {
     s.pane(side).listing.iter().any(|e| e.name == name)
 }
 
+/// The entries `names` of the folder open on `side`.
+fn entries(s: &Session, side: Side, names: &[String]) -> Result<Vec<Entry>> {
+    let listing = &s.pane(side).listing;
+    names
+        .iter()
+        .map(|n| match listing.iter().find(|e| &e.name == n) {
+            Some(e) => Ok(e.clone()),
+            None => err(trf("Not found: {path}", &[("path", n)])),
+        })
+        .collect()
+}
+
+/// `to`: the target folder; without it, the folder open on the other side.
+fn target(s: &Session, p: &Json, from: Side) -> Result<VPath> {
+    match p.get("to") {
+        None | Some(Json::Null) => Ok(s.pane(from.other()).path.clone()),
+        Some(Json::String(t)) => Ok(VPath::parse(t)?),
+        Some(_) => err(tr("to must be the path of a folder")),
+    }
+}
+
+/// Find out which names exist in the target folder, then queue. A server folder that is not
+/// open is read in the background: the answer comes as [`Event::TransferPrepared`].
+fn start_copy(s: &mut Session, copy: Copy) -> Result<Json> {
+    let side = copy.from.other();
+    if s.pane(side).path == copy.to {
+        let existing = s.pane(side).listing.clone();
+        return finish_copy(s, &copy, &existing);
+    }
+    log_remote(s, side, format!("LIST {}", copy.to));
+    if side == Side::Remote && s.tab.worker.is_some() {
+        s.send(Op::List(copy.to.clone()), Pending::Copy(copy))?;
+        return Ok(json!({"status": "pending"}));
+    }
+    let existing = s.fs_mut(side)?.list(&copy.to)?.entries;
+    finish_copy(s, &copy, &existing)
+}
+
+/// Queue `copy`; `existing` is what its target folder contains. Names that exist there follow
+/// `copy.choice`, or are reported (and not queued) when there is none.
+pub(crate) fn finish_copy(s: &mut Session, copy: &Copy, existing: &[Entry]) -> Result<Json> {
+    let there: std::collections::HashMap<&str, &Entry> = existing.iter().map(|e| (e.name.as_str(), e)).collect();
+    let mut queued = 0;
+    let mut conflicts: Vec<&Entry> = Vec::new();
+    for e in &copy.entries {
+        let name = e.name.as_str();
+        let Some(old) = there.get(name) else {
+            enqueue(s, copy, e, name)?;
+            queued += 1;
+            continue;
+        };
+        match copy.choice {
+            None => conflicts.push(old),
+            Some(ConflictChoice::Overwrite) => {
+                enqueue(s, copy, e, name)?;
+                queued += 1;
+            }
+            Some(ConflictChoice::OverwriteIfNewer) => {
+                if e.modified > old.modified {
+                    enqueue(s, copy, e, name)?;
+                    queued += 1;
+                } else {
+                    s.log(LogKind::Info, trf("Skipped (target is newer): {name}", &[("name", name)]));
+                }
+            }
+            Some(ConflictChoice::Rename) => {
+                let (stem, ext) = match name.rsplit_once('.') {
+                    Some((a, b)) if !a.is_empty() => (a, format!(".{b}")),
+                    _ => (name, String::new()),
+                };
+                let mut i = 1;
+                let free = loop {
+                    let cand = format!("{stem} ({i}){ext}");
+                    let taken = there.contains_key(cand.as_str()) || copy.entries.iter().any(|e| e.name == cand);
+                    if !taken || i > 9_999 {
+                        break cand;
+                    }
+                    i += 1;
+                };
+                enqueue(s, copy, e, &free)?;
+                queued += 1;
+            }
+            Some(ConflictChoice::Skip) => s.log(LogKind::Info, trf("Skipped: {name}", &[("name", name)])),
+        }
+    }
+    let names: Vec<&str> = conflicts.iter().map(|e| e.name.as_str()).collect();
+    Ok(json!({
+        "queued": queued,
+        "conflicts": names,
+        "side": copy.from,
+        "source": copy.source.to_string(),
+        "to": copy.to.to_string(),
+        "existing": conflicts,
+    }))
+}
+
 pub(super) fn transfer(s: &mut Session, p: &Json, from: Side) -> Result<Json> {
     let names = names(s, p, from);
     if names.is_empty() {
         return err(tr("Nothing selected"));
     }
-    let mut queued = 0;
-    let mut conflicts = Vec::new();
-    for n in names {
-        if exists_in(s, from.other(), &n) {
-            conflicts.push(n);
-        } else {
-            enqueue(s, from, &n, &n)?;
-            queued += 1;
-        }
-    }
-    if let Some(choice) = s.settings.conflict_default
-        && !conflicts.is_empty()
-    {
-        let r = resolve(s, from, std::mem::take(&mut conflicts), choice)?;
-        queued += r;
-    }
-    Ok(json!({"queued": queued, "conflicts": conflicts, "side": from}))
+    let copy = Copy {
+        from,
+        source: s.pane(from).path.clone(),
+        entries: entries(s, from, &names)?,
+        to: target(s, p, from)?,
+        choice: s.settings.conflict_default,
+    };
+    start_copy(s, copy)
 }
 
 pub(super) fn transfer_upload(s: &mut Session, p: &Json) -> Result<Json> {
@@ -193,63 +274,32 @@ pub(super) fn transfer_download(s: &mut Session, p: &Json) -> Result<Json> {
     transfer(s, p, Side::Remote)
 }
 
-pub(super) fn resolve(s: &mut Session, from: Side, names: Vec<String>, choice: ConflictChoice) -> Result<usize> {
-    let mut queued = 0;
-    for n in names {
-        match choice {
-            ConflictChoice::Overwrite => {
-                enqueue(s, from, &n, &n)?;
-                queued += 1;
-            }
-            ConflictChoice::OverwriteIfNewer => {
-                let src = s
-                    .pane(from)
-                    .listing
-                    .iter()
-                    .find(|e| e.name == n)
-                    .and_then(|e| e.modified);
-                let dst = s
-                    .pane(from.other())
-                    .listing
-                    .iter()
-                    .find(|e| e.name == n)
-                    .and_then(|e| e.modified);
-                if src > dst {
-                    enqueue(s, from, &n, &n)?;
-                    queued += 1;
-                } else {
-                    s.log(LogKind::Info, trf("Skipped (target is newer): {name}", &[("name", &n)]));
-                }
-            }
-            ConflictChoice::Rename => {
-                let (stem, ext) = match n.rsplit_once('.') {
-                    Some((a, b)) if !a.is_empty() => (a.to_string(), format!(".{b}")),
-                    _ => (n.clone(), String::new()),
-                };
-                let mut i = 1;
-                let target = loop {
-                    let cand = format!("{stem} ({i}){ext}");
-                    if !exists_in(s, from.other(), &cand) || i > 9_999 {
-                        break cand;
-                    }
-                    i += 1;
-                };
-                enqueue(s, from, &n, &target)?;
-                queued += 1;
-            }
-            ConflictChoice::Skip => s.log(LogKind::Info, trf("Skipped: {name}", &[("name", &n)])),
-        }
-    }
-    Ok(queued)
-}
-
 pub(super) fn transfer_resolve(s: &mut Session, p: &Json) -> Result<Json> {
     let from = side(s, p)?;
     let choice: ConflictChoice = serde_json::from_value(p.get("choice").cloned().unwrap_or(Json::Null))
         .map_err(|_| crate::EngineError(tr("choice must be overwrite, overwriteIfNewer, rename or skip").into()))?;
     let names = names(s, p, from);
-    let queued = resolve(s, from, names, choice)?;
-    Ok(json!({"queued": queued}))
+    if choice == ConflictChoice::Skip {
+        for n in &names {
+            s.log(LogKind::Info, trf("Skipped: {name}", &[("name", n)]));
+        }
+        return Ok(json!({"queued": 0}));
+    }
+    // The names belong to the folder the question was about, not to one opened since.
+    let source = s.pane(from).path.clone();
+    if let Some(asked) = p.get("source").and_then(Json::as_str)
+        && VPath::parse(asked)? != source
+    {
+        return err(tr("Another folder is open now, so nothing was transferred. Please try again."));
+    }
+    let copy = Copy {
+        from,
+        source,
+        entries: entries(s, from, &names)?,
+        to: target(s, p, from)?,
+        choice: Some(choice),
+    };
+    start_copy(s, copy)
 }
 
 pub(super) fn set_all(s: &mut Session, paused: bool) -> Result<Json> {

@@ -613,6 +613,7 @@ impl App {
         let Dialog::Conflict {
             side,
             pending,
+            place,
             choice,
             apply_all,
         } = d
@@ -625,20 +626,21 @@ impl App {
         let side = *side;
         ui.set_width(W_MEDIUM);
         header(ui, t, Icon::Warning, t.warning, tr("File already exists"));
-        let target_dir = self.s.pane(side.other()).path.to_string();
+        let target_dir = match place {
+            Some(p) => p.to.clone(),
+            None => self.s.pane(side.other()).path.to_string(),
+        };
         ui.label(trf(
             "“{name}” already exists in {folder}.",
             &[("name", &name), ("folder", &target_dir)],
         ));
         ui.add_space(10.0);
         let src = self.s.pane(side).listing.iter().find(|e| e.name == name).cloned();
-        let dst = self
-            .s
-            .pane(side.other())
-            .listing
-            .iter()
-            .find(|e| e.name == name)
-            .cloned();
+        let there = match place {
+            Some(p) => &p.existing,
+            None => &self.s.pane(side.other()).listing,
+        };
+        let dst = there.iter().find(|e| e.name == name).cloned();
         let src_newer = match (&src, &dst) {
             (Some(a), Some(b)) => a.modified > b.modified,
             _ => false,
@@ -683,10 +685,12 @@ impl App {
         if go {
             let take = if *apply_all { pending.len() } else { 1 };
             let names: Vec<String> = pending.drain(..take).collect();
-            self.exec(
-                "transfer.resolve",
-                json!({"side": side, "names": names, "choice": *choice}),
-            );
+            let mut params = json!({"side": side, "names": names, "choice": *choice});
+            if let Some(p) = place {
+                params["source"] = json!(p.source);
+                params["to"] = json!(p.to);
+            }
+            self.exec("transfer.resolve", params);
             if pending.is_empty() {
                 out = Outcome::Close;
             }

@@ -414,6 +414,70 @@ fn upload_and_download_a_folder() {
     );
 }
 
+/// Issue #10, with real files in both directions: nothing in the target folder is replaced
+/// unasked, although that folder is not open.
+#[test]
+fn transfers_into_a_folder_that_is_not_open() {
+    let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {
+        return;
+    };
+    let write = |p: std::path::PathBuf, text: &str| {
+        let _ = p.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(p, text);
+    };
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    write(local.path().join("in/old.txt"), "local old");
+    write(local.path().join("up.txt"), "up");
+    write(local.path().join("clash.txt"), "from local");
+    write(remote.path().join("old.txt"), "server old");
+    write(remote.path().join("new.txt"), "new");
+    write(remote.path().join("in/clash.txt"), "on server");
+    let Some(srv) = testing::start(remote.path()) else {
+        return;
+    };
+    let mut s = online_at(local.path(), &srv);
+    assert!(s.is_online());
+    let to_local = s.tab.local.path.join("in").map(|p| p.to_string()).unwrap_or_default();
+    let to_remote = s.tab.remote.path.join("in").map(|p| p.to_string()).unwrap_or_default();
+
+    let r = s.execute("transfer.download", &json!({"names": ["old.txt", "new.txt"], "to": to_local}));
+    assert_eq!(r.map(|v| v["conflicts"].clone()).ok(), Some(json!(["old.txt"])));
+    wait(&mut s);
+    assert_eq!(read(local.path().join("in/new.txt")), "new");
+    assert_eq!(read(local.path().join("in/old.txt")), "local old");
+    assert!(!local.path().join("new.txt").exists(), "not next to the folder");
+
+    // The server folder is read in the background; the clash comes as an event.
+    s.take_events();
+    let p = json!({"names": ["up.txt", "clash.txt"], "to": to_remote});
+    let r = s.execute("transfer.upload", &p);
+    assert_eq!(r.map(|v| v["status"].clone()).ok(), Some(json!("pending")));
+    wait(&mut s);
+    let asked = s.take_events().into_iter().find_map(|e| match e {
+        Event::TransferPrepared { result, .. } => Some(result),
+        _ => None,
+    });
+    let asked = asked.unwrap_or_default();
+    assert_eq!((&asked["queued"], &asked["conflicts"]), (&json!(1), &json!(["clash.txt"])));
+    assert_eq!(read(remote.path().join("in/up.txt")), "up");
+    assert_eq!(read(remote.path().join("in/clash.txt")), "on server");
+    assert!(!remote.path().join("up.txt").exists());
+
+    let answer = json!({"side": "local", "names": ["clash.txt"], "choice": "overwrite",
+        "source": asked["source"], "to": asked["to"]});
+    assert!(s.execute("transfer.resolve", &answer).is_ok());
+    wait(&mut s);
+    assert_eq!(read(remote.path().join("in/clash.txt")), "from local");
+
+    // A server folder that is gone: an error, and nothing is queued.
+    let n = s.transfers.len();
+    s.take_events();
+    let _ = s.execute("transfer.upload", &json!({"names": ["up.txt"], "to": "/gone"}));
+    wait(&mut s);
+    assert!(s.take_events().iter().any(|e| matches!(e, Event::Error { .. })));
+    assert_eq!(s.transfers.len(), n);
+}
+
 #[test]
 fn paused_upload_resumes_without_starting_over() {
     let (Ok(local), Ok(remote)) = (tempfile::tempdir(), tempfile::tempdir()) else {

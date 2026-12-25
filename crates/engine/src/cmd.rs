@@ -1,7 +1,7 @@
 //! Command registry. Ids are `area.action`; params and results are JSON so the GUI, the CLI
 //! and the MCP server share one interface. `ftpcraft-cli commands` prints this table.
 
-use ftpcraft_core::{AuthKind, Protocol, Site, VPath, validate_name};
+use ftpcraft_core::{AuthKind, Entry, Protocol, Site, VPath, validate_name};
 use ftpcraft_i18n::{tr, trf};
 use ftpcraft_protocol::{Auth, ConnectSpec};
 use serde::Serialize;
@@ -9,8 +9,8 @@ use serde_json::{Value as Json, json};
 
 use crate::remote::{ChmodScope, Op, Worker};
 use crate::{
-    After, ConflictChoice, Conn, ConnectCtx, Direction, EngineError, Event, Hist, LogKind, Result, Session, Side,
-    SortCol, TState, Transfer, demo, err,
+    After, ConflictChoice, Conn, ConnectCtx, Copy, Direction, EngineError, Event, Hist, LogKind, Pending, Result,
+    Session, Side, SortCol, TState, Transfer, demo, err,
 };
 use ftpcraft_vfs::LocalFs;
 
@@ -140,6 +140,7 @@ pub(crate) use site::{connect_site, persist_sites, secret_key};
 
 use files::*;
 use pane::*;
+pub(crate) use queue::finish_copy;
 use queue::*;
 use settings::*;
 use site::*;
@@ -649,7 +650,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "transfer.upload",
         "Upload selection",
         None,
-        "{names?}",
+        "{names?, to?: folder}",
         true,
         online,
         transfer_upload
@@ -658,7 +659,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "transfer.download",
         "Download selection",
         None,
-        "{names?}",
+        "{names?, to?: folder}",
         true,
         online,
         transfer_download
@@ -721,7 +722,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "transfer.resolve",
         "Resolve conflicts",
         None,
-        "{side, names, choice}",
+        "{side, names, choice, to?: folder, source?: folder}",
         false,
         online,
         transfer_resolve
