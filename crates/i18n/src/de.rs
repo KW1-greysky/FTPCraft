@@ -728,6 +728,70 @@ pub static TABLE: &[(&str, &str)] = &[
         "Anzeigen",
     ),
     (
+        "The update could not be written: {detail}",
+        "Das Update konnte nicht geschrieben werden: {detail}",
+    ),
+    (
+        "The download failed: {detail}",
+        "Der Download ist fehlgeschlagen: {detail}",
+    ),
+    (
+        "The download was cancelled",
+        "Der Download wurde abgebrochen",
+    ),
+    (
+        "The downloaded file does not match the signed information",
+        "Die geladene Datei passt nicht zur signierten Information",
+    ),
+    (
+        "The downloaded archive is not a clean FTPCraft app",
+        "Das geladene Archiv ist keine saubere FTPCraft-App",
+    ),
+    (
+        "The new version does not pass the check on this computer",
+        "Die neue Version besteht die Prüfung auf diesem Rechner nicht",
+    ),
+    (
+        "Another FTPCraft window is installing an update",
+        "Ein anderes FTPCraft-Fenster installiert gerade ein Update",
+    ),
+    (
+        "The update did not work. The previous version was started again.",
+        "Das Update hat nicht funktioniert. Die vorige Version wurde wieder gestartet.",
+    ),
+    (
+        "Downloading …",
+        "Wird geladen …",
+    ),
+    (
+        "This or a newer version is already installed",
+        "Diese oder eine neuere Version ist schon installiert",
+    ),
+    (
+        "An update is being installed",
+        "Gerade wird ein Update installiert",
+    ),
+    (
+        "Something is still being done on a server.",
+        "Auf einem Server läuft noch eine Aktion.",
+    ),
+    (
+        "Restart now",
+        "Jetzt neu starten",
+    ),
+    (
+        "Install and restart",
+        "Installieren und neu starten",
+    ),
+    (
+        "{count} entries in the queue are not finished. The queue is lost on restart.",
+        "Unfertige Einträge in der Warteschlange: {count}. Beim Neustart geht die Warteschlange verloren.",
+    ),
+    (
+        "Close other FTPCraft windows first. macOS may ask again for access to saved passwords.",
+        "Schließe vorher andere FTPCraft-Fenster. macOS fragt eventuell erneut nach dem Zugriff auf gespeicherte Passwörter.",
+    ),
+    (
         "Could not save the settings: {detail}",
         "Einstellungen konnten nicht gespeichert werden: {detail}",
     ),

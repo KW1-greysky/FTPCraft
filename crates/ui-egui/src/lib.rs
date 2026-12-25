@@ -40,13 +40,25 @@ pub struct Options {
     pub native_frame: bool,
     /// Listen for control requests on this loopback port.
     pub control: Option<u16>,
+    /// File to write once the window is up: the previous version waits for it.
+    pub update_confirm: Option<PathBuf>,
+    /// The previous version was started again because an update did not work.
+    pub update_failed: bool,
+    pub handover: Handover,
 }
+
+/// Where a downloaded update waits for the window to close; see [`selfupdate::apply`].
+pub type Handover = std::sync::Arc<std::sync::Mutex<Option<selfupdate::Staged>>>;
+
+pub use ftpcraft_engine::selfupdate;
 
 pub struct FtpCraftApp {
     app: App,
     control: Option<control::Control>,
     shot: Option<Shot>,
     frame: u64,
+    update_confirm: Option<PathBuf>,
+    cleanup_due: Option<PathBuf>,
 }
 
 struct Shot {
@@ -72,8 +84,13 @@ impl FtpCraftApp {
         if let Some(scene) = &opts.scene {
             app.apply_scene(scene);
         }
+        app.handover = opts.handover;
         // Only a real window asks or looks on its own: not the demo, not screenshots.
         if !demo && opts.screenshot.is_none() {
+            app.s.update.app = std::env::current_exe().ok().and_then(|exe| selfupdate::target(&exe));
+            if opts.update_failed {
+                app.notify(ftpcraft_i18n::tr("The update did not work. The previous version was started again."));
+            }
             if app.s.update_needs_consent() {
                 app.dialog = Some(app::Dialog::UpdateConsent);
             }
@@ -101,7 +118,12 @@ impl FtpCraftApp {
                 }
             }
         });
+        // Old versions are only removed once this window has shown that it works, and never
+        // right after an update: the previous version is still needed then.
+        let cleanup_due = opts.update_confirm.is_none().then(|| app.s.update.app.clone()).flatten();
         Self {
+            cleanup_due,
+            update_confirm: opts.update_confirm,
             app,
             control,
             shot,
@@ -179,7 +201,24 @@ impl FtpCraftApp {
 impl eframe::App for FtpCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame += 1;
-        self.handle_control(ui.ctx());
+        // "It works" needs one whole frame drawn before: this is at least the second.
+        let drawn = ui.ctx().cumulative_frame_nr() >= 2;
+        if drawn {
+            if self.update_confirm.as_deref().is_some_and(selfupdate::confirm) {
+                self.update_confirm = None;
+            }
+            if let Some(bundle) = self.cleanup_due.take() {
+                selfupdate::cleanup(&bundle);
+            }
+        }
+        // Until the previous version knows, nothing is changed or saved on anyone's behalf.
+        self.app.unconfirmed = self.update_confirm.is_some();
+        if self.app.unconfirmed || self.cleanup_due.is_some() {
+            ui.ctx().request_repaint();
+        }
+        if !self.app.unconfirmed {
+            self.handle_control(ui.ctx());
+        }
         self.app.show(ui);
 
         if let Some(shot) = &mut self.shot {

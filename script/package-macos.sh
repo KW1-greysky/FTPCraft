@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 export MACOSX_DEPLOYMENT_TARGET=11.0
+# Only packaged builds may replace themselves (see crates/update).
+export FTPCRAFT_SELF_UPDATE=1
 case "${1:-}" in
   "") arch=universal; targets=(x86_64-apple-darwin aarch64-apple-darwin) ;;
   --native)

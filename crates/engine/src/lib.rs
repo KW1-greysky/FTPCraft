@@ -47,7 +47,8 @@ use serde_json::{Value as Json, json};
 
 pub use cmd::{COMMANDS, CommandInfo, CommandSpec};
 pub use ftpcraft_update::DOWNLOAD_PAGE;
-pub use update::{UpdatePrefs, UpdateStatus, Updater};
+pub use ftpcraft_update::install as selfupdate;
+pub use update::{InstallStatus, UpdatePrefs, UpdateStatus, Updater};
 pub(crate) use tabs::pool_key;
 pub use tabs::{MAX_TABS, Tab, TabInfo};
 
@@ -444,6 +445,8 @@ pub struct Session {
 pub enum Event {
     /// A newer release was found; its notes are in [`Updater::status`].
     UpdateAvailable,
+    /// The new version is downloaded and checked.
+    UpdateReady,
     /// Ask whether to trust this server key; on yes, run `command` again with
     /// `trust` (`once`/`remember`) and `fingerprint` added to `params`.
     #[serde(rename_all = "camelCase")]
@@ -1137,7 +1140,8 @@ impl Session {
             s.tag_events(first_event);
         });
         self.poll_update();
-        let mut busy = self.all_tabs().any(Tab::busy) || self.update_running();
+        self.poll_download();
+        let mut busy = self.all_tabs().any(Tab::busy) || self.update_running() || self.update_downloading();
         if !self.queue_paused {
             busy |= demo::advance_transfers(self, dt);
         }

@@ -22,6 +22,9 @@ ftpcraft-mcp = { path = "crates/mcp" } # L3
 # 3.3: newer ureq needs a rustls that deprecates the ring provider; revisit with the FTPS code.
 ureq = { version = "~3.3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 minisign-verify = "0.3"
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+rustix = { version = "1", features = ["fs"] }
 # Date and time (chrono is unmaintained, RUSTSEC-2026-0543). Default features: system time
 # zone, bundled tz database on Windows.
 jiff = { version = "1", features = ["serde"] }

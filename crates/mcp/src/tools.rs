@@ -219,7 +219,8 @@ fn exec(s: &mut Session, id: &str, p: Json) -> R {
             | Event::EditConflict { .. }
             | Event::SyncPlanned { .. }
             | Event::TransferPrepared { .. }
-            | Event::UpdateAvailable => None,
+            | Event::UpdateAvailable
+            | Event::UpdateReady => None,
         })
         .collect();
     let v = r?;

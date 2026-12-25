@@ -2,7 +2,7 @@
 
 use egui::{Align, Id, Key, Layout, Margin, RichText, TextEdit, Ui, vec2};
 use ftpcraft_core::{AuthKind, Entry, Protocol};
-use ftpcraft_engine::{Session, UpdateStatus, ConflictChoice, Side};
+use ftpcraft_engine::{InstallStatus, Session, UpdateStatus, ConflictChoice, Side};
 use ftpcraft_i18n::{Lang, fmt_datetime, fmt_size, tr, trf};
 use serde_json::json;
 
@@ -1595,21 +1595,88 @@ impl App {
                     ui.label(notes);
                 });
             });
+        let install = self.s.update.install.clone();
+        let can_install = self.s.update_can_install();
+        match &install {
+            InstallStatus::Downloading { done, total } => {
+                let part = if *total == 0 { 0.0 } else { *done as f32 / *total as f32 };
+                ui.label(tr("Downloading …"));
+                ui.add(egui::ProgressBar::new(part).show_percentage());
+            }
+            InstallStatus::Failed { message } => {
+                ui.colored_label(t.danger, message);
+                ui.hyperlink_to(tr("Open download page"), ftpcraft_engine::DOWNLOAD_PAGE);
+            }
+            InstallStatus::Ready => self.update_warnings(ui, t),
+            InstallStatus::None if can_install => self.update_warnings(ui, t),
+            _ => {}
+        }
         let mut out = Outcome::Keep;
-        footer(ui, |ui| {
-            if widgets::primary(ui, t, tr("Open download page")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(ftpcraft_engine::DOWNLOAD_PAGE));
-                out = Outcome::Close;
+        footer(ui, |ui| match install {
+            InstallStatus::Downloading { .. } => {
+                if widgets::secondary(ui, t, tr("Cancel")).clicked() {
+                    self.s.update_cancel();
+                }
             }
-            if widgets::secondary(ui, t, tr("Later")).clicked() {
-                out = Outcome::Close;
+            InstallStatus::Ready => {
+                if widgets::primary(ui, t, tr("Restart now")).clicked() {
+                    self.restart_for_update();
+                    out = Outcome::Close;
+                }
+                if widgets::secondary(ui, t, tr("Later")).clicked() {
+                    self.s.update_discard();
+                    out = Outcome::Close;
+                }
             }
-            if widgets::secondary(ui, t, tr("Skip this version")).clicked() {
-                self.exec("update.skip", json!({}));
-                out = Outcome::Close;
+            InstallStatus::None | InstallStatus::Failed { .. } => {
+                if can_install {
+                    if widgets::primary(ui, t, tr("Install and restart")).clicked() {
+                        self.s.update_install();
+                    }
+                } else if widgets::primary(ui, t, tr("Open download page")).clicked() {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(ftpcraft_engine::DOWNLOAD_PAGE));
+                    out = Outcome::Close;
+                }
+                if widgets::secondary(ui, t, tr("Later")).clicked() {
+                    out = Outcome::Close;
+                }
+                if widgets::secondary(ui, t, tr("Skip this version")).clicked() {
+                    self.exec("update.skip", json!({}));
+                    out = Outcome::Close;
+                }
             }
         });
         out
+    }
+
+    /// What the user should know before the restart.
+    fn update_warnings(&self, ui: &mut Ui, t: &Tokens) {
+        let (queued, edits) = self.s.update_at_risk();
+        if queued > 0 {
+            let text = trf(
+                "{count} entries in the queue are not finished. The queue is lost on restart.",
+                &[("count", &queued.to_string())],
+            );
+            ui.colored_label(t.warning, text);
+        }
+        if edits > 0 {
+            let text = trf(
+                "{count} edited files have changes that are not on the server.",
+                &[("count", &edits.to_string())],
+            );
+            ui.colored_label(t.warning, text);
+        }
+        if self.s.update_server_work() {
+            ui.colored_label(t.warning, tr("Something is still being done on a server."));
+        }
+        ui.label(
+            widgets::muted(
+                t,
+                tr("Close other FTPCraft windows first. macOS may ask again for access to saved passwords."),
+            )
+            .size(12.0),
+        );
     }
 
     /// The "Updates" row of the settings.

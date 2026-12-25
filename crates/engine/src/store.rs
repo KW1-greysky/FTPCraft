@@ -75,6 +75,11 @@ impl Store {
         Self { dir, keep: Vec::new() }
     }
 
+    /// The config folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn vault_path(&self) -> PathBuf {
         self.dir.join("vault.json")
     }
