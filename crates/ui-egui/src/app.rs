@@ -30,6 +30,10 @@ pub struct SiteDraft {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    /// Asked once: may FTPCraft look for updates on its own?
+    UpdateConsent,
+    /// What the newer release brings.
+    Update,
     /// `retry` is the command (and params) to run again with `trust` set.
     HostKey {
         retry: (String, Json),
@@ -725,6 +729,12 @@ impl App {
                 }
                 Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
                 Event::Notice { message } => self.notify(message),
+                // Never over another dialog; the settings still offer it.
+                Event::UpdateAvailable => {
+                    if matches!(self.dialog, None | Some(Dialog::Settings)) {
+                        self.dialog = Some(Dialog::Update);
+                    }
+                }
             }
         }
     }
@@ -949,6 +959,8 @@ impl App {
     /// What the window shows right now (for the control channel).
     pub fn state_json(&self) -> Json {
         let dialog = self.dialog.as_ref().map(|d| match d {
+            Dialog::UpdateConsent => "updateConsent",
+            Dialog::Update => "update",
             Dialog::HostKey { .. } => "hostKey",
             Dialog::Password { .. } => "password",
             Dialog::VaultUnlock { .. } => "vaultUnlock",
@@ -991,6 +1003,15 @@ impl App {
     pub fn apply_scene(&mut self, scene: &str) {
         ftpcraft_engine::demo::scene(&mut self.s, scene);
         match scene {
+            "updateconsent" => self.dialog = Some(Dialog::UpdateConsent),
+            "update" => {
+                self.s.update.status = ftpcraft_engine::UpdateStatus::Available {
+                    version: "9.9.9".into(),
+                    date: "2026-01-31".into(),
+                    notes: "Example text for this screenshot.\n\n- A first change\n- A second change".into(),
+                };
+                self.dialog = Some(Dialog::Update);
+            }
             "conflict" => {
                 self.dialog = Some(Dialog::Conflict {
                     side: Side::Local,

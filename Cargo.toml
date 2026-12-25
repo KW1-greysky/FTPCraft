@@ -13,10 +13,15 @@ ftpcraft-core = { path = "crates/core" }     # L0
 ftpcraft-i18n = { path = "crates/i18n" }     # L0
 ftpcraft-vfs = { path = "crates/vfs" }       # L1
 ftpcraft-protocol = { path = "crates/protocol" } # L1
+ftpcraft-update = { path = "crates/update" } # L1
 ftpcraft-engine = { path = "crates/engine" } # L2
 ftpcraft-ui-egui = { path = "crates/ui-egui" } # L3
 ftpcraft-mcp = { path = "crates/mcp" } # L3
 # external
+# Updater: HTTPS with rustls/ring and webpki-roots; signatures made with minisign.
+# 3.3: newer ureq needs a rustls that deprecates the ring provider; revisit with the FTPS code.
+ureq = { version = "~3.3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+minisign-verify = "0.3"
 # Date and time (chrono is unmaintained, RUSTSEC-2026-0543). Default features: system time
 # zone, bundled tz database on Windows.
 jiff = { version = "1", features = ["serde"] }

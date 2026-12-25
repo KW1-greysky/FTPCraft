@@ -26,6 +26,7 @@ pub mod remote;
 pub mod store;
 pub mod sync;
 pub mod transfer;
+mod update;
 pub mod vault;
 
 mod background;
@@ -45,6 +46,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
 pub use cmd::{COMMANDS, CommandInfo, CommandSpec};
+pub use ftpcraft_update::DOWNLOAD_PAGE;
+pub use update::{UpdatePrefs, UpdateStatus, Updater};
 pub(crate) use tabs::pool_key;
 pub use tabs::{MAX_TABS, Tab, TabInfo};
 
@@ -431,12 +434,16 @@ pub struct Session {
     /// The file shown in the quick preview (see [`preview`]).
     pub preview: Option<preview::Preview>,
     pub(crate) preview_seq: u64,
+    /// Looking for new releases (see [`Updater`]).
+    pub update: Updater,
 }
 
 /// Something the UI (or CLI) should react to.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum Event {
+    /// A newer release was found; its notes are in [`Updater::status`].
+    UpdateAvailable,
     /// Ask whether to trust this server key; on yes, run `command` again with
     /// `trust` (`once`/`remember`) and `fingerprint` added to `params`.
     #[serde(rename_all = "camelCase")]
@@ -632,6 +639,11 @@ impl Session {
                 Ok(None) => {}
                 Err(problem) => s.report_unreadable(&problem),
             }
+            match st.load_update_prefs() {
+                Ok(Some(prefs)) => s.update.prefs = prefs,
+                Ok(None) => {}
+                Err(problem) => s.report_unreadable(&problem),
+            }
             match vault::Vault::load(&st.vault_path()) {
                 Ok(v) => s.vault = Some(v),
                 Err(e) => s.log(LogKind::Error, e.to_string()),
@@ -695,6 +707,7 @@ impl Session {
             lost_transfers: BTreeSet::new(),
             preview: None,
             preview_seq: 0,
+            update: Updater::default(),
         };
         if let Err(e) = s.reload(Side::Local) {
             s.log(LogKind::Error, e.0);
@@ -1042,6 +1055,7 @@ impl Session {
     /// Something is still running in any tab, or a transfer is waiting that can start.
     pub fn busy(&self) -> bool {
         self.all_tabs().any(Tab::busy)
+            || self.update_running()
             || self.transfers.iter().any(|t| t.state == TState::Running)
             || self
                 .transfers
@@ -1122,7 +1136,8 @@ impl Session {
             }
             s.tag_events(first_event);
         });
-        let mut busy = self.all_tabs().any(Tab::busy);
+        self.poll_update();
+        let mut busy = self.all_tabs().any(Tab::busy) || self.update_running();
         if !self.queue_paused {
             busy |= demo::advance_transfers(self, dt);
         }

@@ -2,7 +2,7 @@
 
 use egui::{Align, Id, Key, Layout, Margin, RichText, TextEdit, Ui, vec2};
 use ftpcraft_core::{AuthKind, Entry, Protocol};
-use ftpcraft_engine::{ConflictChoice, Side};
+use ftpcraft_engine::{Session, UpdateStatus, ConflictChoice, Side};
 use ftpcraft_i18n::{Lang, fmt_datetime, fmt_size, tr, trf};
 use serde_json::json;
 
@@ -54,6 +54,8 @@ impl App {
                 Dialog::Permissions { .. } => self.permissions(ui, t, &mut d),
                 Dialog::Settings => self.settings_dialog(ui, t),
                 Dialog::About => about(ui, t),
+                Dialog::UpdateConsent => self.update_consent(ui, t),
+                Dialog::Update => self.update_found(ui, t),
                 Dialog::EditConflict { .. } => self.edit_conflict(ui, t, &d),
                 Dialog::EditStop { .. } => self.edit_stop(ui, t, &d),
                 Dialog::QuitUnsaved { .. } => self.quit_unsaved(ui, t, &d),
@@ -1552,6 +1554,101 @@ impl App {
         out
     }
 
+    fn update_consent(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
+        ui.set_width(W_SMALL);
+        header(ui, t, Icon::Gear, t.accent, tr("Look for updates automatically?"));
+        ui.label(tr(
+            "FTPCraft can ask GitHub once a day whether there is a new version. GitHub then sees your IP address; nothing else about you is sent.",
+        ));
+        ui.label(widgets::muted(t, tr("You can change this in the settings.")));
+        let mut out = Outcome::Keep;
+        footer(ui, |ui| {
+            // No default on Enter: this needs a deliberate answer.
+            if widgets::secondary(ui, t, tr("Yes, check automatically")).clicked() {
+                self.s.update_consent(true);
+                out = Outcome::Close;
+            }
+            if widgets::secondary(ui, t, tr("No")).clicked() {
+                self.s.update_consent(false);
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+
+    fn update_found(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
+        let UpdateStatus::Available { version, date, notes } = self.s.update.status.clone() else {
+            return Outcome::Close;
+        };
+        ui.set_width(W_LARGE);
+        header(ui, t, Icon::Gear, t.accent, tr("Update available"));
+        ui.label(trf("FTPCraft {version} is available", &[("version", &version)]));
+        let current = trf("You have version {current}.", &[("current", Session::VERSION)]);
+        ui.label(widgets::muted(t, format!("{current}  ·  {date}")));
+        egui::Frame::new()
+            .fill(t.surface_alt)
+            .corner_radius(t.r_small())
+            .inner_margin(Margin::same(10))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(notes);
+                });
+            });
+        let mut out = Outcome::Keep;
+        footer(ui, |ui| {
+            if widgets::primary(ui, t, tr("Open download page")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(ftpcraft_engine::DOWNLOAD_PAGE));
+                out = Outcome::Close;
+            }
+            if widgets::secondary(ui, t, tr("Later")).clicked() {
+                out = Outcome::Close;
+            }
+            if widgets::secondary(ui, t, tr("Skip this version")).clicked() {
+                self.exec("update.skip", json!({}));
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+
+    /// The "Updates" row of the settings.
+    fn update_settings(&mut self, ui: &mut Ui, t: &Tokens) {
+        ui.vertical(|ui| {
+            let mut automatic = self.s.update.prefs.consent == Some(true);
+            if ui.checkbox(&mut automatic, tr("Check automatically")).changed() {
+                self.s.update_consent(automatic);
+            }
+            ui.horizontal(|ui| {
+                if widgets::secondary(ui, t, tr("Check now")).clicked() {
+                    // Pressing the button is an answer too: without automatic checks.
+                    if self.s.update.prefs.consent.is_none() {
+                        self.s.update_consent(false);
+                    }
+                    self.exec("update.check", json!({}));
+                }
+                let status = match &self.s.update.status {
+                    UpdateStatus::Idle => String::new(),
+                    UpdateStatus::Checking => tr("Checking …").into(),
+                    UpdateStatus::UpToDate => tr("FTPCraft is up to date").into(),
+                    UpdateStatus::Available { version, .. } => {
+                        trf("FTPCraft {version} is available", &[("version", version)])
+                    }
+                    UpdateStatus::Failed { message } => message.clone(),
+                };
+                ui.add(egui::Label::new(widgets::muted(t, status).size(12.0)).wrap());
+                if matches!(self.s.update.status, UpdateStatus::Available { .. })
+                    && widgets::secondary(ui, t, tr("Show")).clicked()
+                {
+                    self.dialog = Some(Dialog::Update);
+                }
+            });
+            if matches!(self.s.update.status, UpdateStatus::Failed { .. }) {
+                ui.hyperlink_to(tr("Open download page"), ftpcraft_engine::DOWNLOAD_PAGE);
+            }
+        });
+    }
+
     fn settings_dialog(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
         ui.set_width(W_LARGE);
         header(ui, t, Icon::Gear, t.accent, tr("Settings"));
@@ -1699,6 +1796,9 @@ impl App {
                         });
                     }
                 });
+                ui.end_row();
+                ui.label(tr("Updates"));
+                self.update_settings(ui, t);
                 ui.end_row();
             });
 
