@@ -32,7 +32,8 @@ The interface is in English and German (Settings → Language).
 - **Secure by default:**
   - Host keys and self-signed certificates are confirmed by fingerprint the first time and pinned afterwards. A changed key is always refused.
   - Passwords are kept in the system keychain or, if you prefer, in FTPCraft's own vault, encrypted with a master password (Argon2id, XChaCha20-Poly1305). Never in plain text.
-- **Transfers:** files and whole folders, several at once, with progress, pause and resume from where they stopped. Conflict dialog, drag & drop, also from your file manager.
+- **Transfers:** files and whole folders, several at once, with progress, pause and resume from where they stopped. Conflict dialog, drag & drop, also onto a folder and from your file manager. Right-click a waiting transfer to give it high, normal or low priority.
+- **Deleting runs in the queue** on a connection of its own: you see how far it is, can cancel it, and keep working in the server pane.
 - **Coming from FileZilla?** Import your servers (folders, login type and saved passwords, which go into the keychain or vault) from FileZilla's site manager.
 - **Reconnects on its own:** if the server drops the connection (idle timeout, restart, network), FTPCraft connects again, opens the same folder and continues interrupted transfers. Can be switched off in the settings.
 - **Tabs:** several connections at once, each with its own local and server pane. One shared queue; transfers keep running when their tab is closed.
@@ -57,7 +58,7 @@ The interface is in English and German (Settings → Language).
 | ↑ ↓, Home, End, Page ↑/↓ | move the selection (with Shift: extend it) |
 | Enter | open folder or transfer the selection |
 | Backspace, Alt+↑ | one level up |
-| Alt+← / Alt+→ | back / forward |
+| Alt+← / Alt+→ | back / forward (also with the mouse's back and forward buttons; on a Mac, swipe right / left with two fingers) |
 | Del | delete (asks first; Enter confirms) |
 | F2 / F5 / F7 | rename / refresh / new folder |
 | Space | quick preview (Space or Esc closes it) |
