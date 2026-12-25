@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+ftpcraft-i18n.workspace = true
 ftpcraft-core.workspace = true
 ftpcraft-vfs.workspace = true
 jiff.workspace = true

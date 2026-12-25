@@ -1682,6 +1682,7 @@ name = "ftpcraft-protocol"
 version = "0.9.0"
 dependencies = [
  "ftpcraft-core",
+ "ftpcraft-i18n",
  "ftpcraft-protocol",
  "ftpcraft-vfs",
  "jiff",

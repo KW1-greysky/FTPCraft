@@ -75,11 +75,19 @@ impl Session {
                 _ => Ok(None),
             };
         }
-        Ok(if self.use_keychain {
-            store::keychain::get(account)
-        } else {
+        if !self.use_keychain {
+            return Ok(None);
+        }
+        Ok(store::keychain::get(account).unwrap_or_else(|detail| {
+            // The password dialog follows; say why the saved one is not used.
+            let message = trf(
+                "Could not read the saved password from the keychain: {detail}",
+                &[("detail", &detail)],
+            );
+            self.log(LogKind::Error, message.clone());
+            self.events.push(Event::Notice { message });
             None
-        })
+        }))
     }
 
     pub(crate) fn forget_password(&mut self, account: &str) {

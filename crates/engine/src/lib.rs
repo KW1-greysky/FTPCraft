@@ -613,11 +613,24 @@ impl Session {
         s.use_keychain = true;
         s.launch_editor = true;
         if let Some(dir) = ftpcraft_protocol::config_dir() {
-            let st = store::Store::new(dir);
+            let mut st = store::Store::new(dir);
             s.known_hosts = KnownHosts::load(&st.known_hosts_path());
-            s.sites = st.load_sites();
-            if let Some(settings) = st.load_settings() {
-                s.settings = settings;
+            if s.known_hosts.damaged() {
+                let message = trf(
+                    "{file} is damaged. It is left untouched and new server keys are not saved: check fingerprints carefully until it is repaired.",
+                    &[("file", &st.known_hosts_path().display().to_string())],
+                );
+                s.log(LogKind::Error, message.clone());
+                s.events.push(Event::Notice { message });
+            }
+            match st.load_sites() {
+                Ok(sites) => s.sites = sites,
+                Err(problem) => s.report_unreadable(&problem),
+            }
+            match st.load_settings() {
+                Ok(Some(settings)) => s.settings = settings,
+                Ok(None) => {}
+                Err(problem) => s.report_unreadable(&problem),
             }
             match vault::Vault::load(&st.vault_path()) {
                 Ok(v) => s.vault = Some(v),
@@ -627,6 +640,23 @@ impl Session {
         }
         s.log(LogKind::Info, tr("FTPCraft started").to_string());
         s
+    }
+
+    /// Tell the user that a config file was not loaded and where its content is.
+    fn report_unreadable(&mut self, problem: &store::Unreadable) {
+        let file = problem.file.display().to_string();
+        let message = match &problem.kept_as {
+            Some(kept) => trf(
+                "{file} could not be read. It was kept as {kept}; FTPCraft starts without its content.",
+                &[("file", &file), ("kept", &kept.display().to_string())],
+            ),
+            None => trf(
+                "{file} could not be read and is left untouched; changes to it are not saved.",
+                &[("file", &file)],
+            ),
+        };
+        self.log(LogKind::Error, message.clone());
+        self.events.push(Event::Notice { message });
     }
 
     pub fn with(local_fs: Box<dyn Vfs>, start: VPath, sites: Vec<Site>, demo: bool) -> Self {

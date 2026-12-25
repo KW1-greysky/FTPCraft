@@ -15,6 +15,8 @@ Zuerst lesen: `docs/UEBERGABE.md` (aktueller Stand, Arbeitsweise), dann `docs/KO
 - Lint-Meldungen beheben, nicht mit `allow` unterdrücken.
 - Eingaben von Servern und aus dem Netz sind feindlich: Länge, Rekursion und Speicher begrenzen.
 - Panels ändern den Zustand nur über registrierte Commands (`App::exec` → `Session::execute`), damit CLI und MCP alles können, was die GUI kann.
+  Ausnahme (Inhaber, 25.12.2026): Der Updates-Suche zustimmen und ein Update installieren geht nur im Fenster.
+  Dafür gibt es weder einen Engine- noch einen UI-Befehl, weder für CLI noch Steuerkanal oder MCP.
 - Texte für Nutzer: Englisch im Code (`tr("…")`, `trf("… {name}", …)`), Deutsch in `crates/i18n/src/de.rs`.
 - Schichten: core/i18n (L0) → vfs/protocol (L1) → engine (L2) → ui-egui/mcp (L3) → apps. Unterhalb von ui-egui keine egui-Abhängigkeit.
 - Farben, Radien und Größen kommen nur aus den Theme-Tokens (`crates/ui-egui/src/theme.rs`).
