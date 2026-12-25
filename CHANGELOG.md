@@ -2,7 +2,7 @@
 
 ## 0.9.0 (unveröffentlicht)
 
-- **Zurück und Vor mit den Zusatztasten der Maus** (Issue #7): wirkt in dem Fenster, über dem der Mauszeiger steht. Auf dem Mac auch durch Wischen mit zwei Fingern auf dem Touchpad: nach rechts zurück, nach links vor.
+- **Zurück und Vor mit den Zusatztasten der Maus** (Issue #7): wirkt in dem Fenster, über dem der Mauszeiger steht. Auf dem Mac auch durch Wischen mit zwei Fingern auf dem Touchpad: nach rechts zurück, nach links vor. Gibt es kein Zurück mehr, geht das Wischen eine Ebene höher, bis zum obersten Ordner.
 - **Priorität in der Warteschlange** (Issue #6): Rechtsklick auf eine Übertragung → Hoch, Normal oder Niedrig. Wartende Übertragungen starten in dieser Reihenfolge, und so zeigt sie auch die Liste. Laufende werden nicht unterbrochen. Befehl `queue.setPriority {id, priority}`.
 - **Löschen läuft in der Warteschlange** (Issue #8), auf dem Server über eine eigene Verbindung: Das Server-Fenster bleibt dabei benutzbar, und große Ordner scheitern nicht mehr am Zeitlimit von 60 Sekunden. Die Zeile zeigt, wie viel schon gelöscht ist.
   - Löschen beginnt sofort, auch bei angehaltener Warteschlange. Es lässt sich abbrechen, aber nicht pausieren oder wiederholen; nach einem Verbindungsabbruch startet es nie von selbst neu.

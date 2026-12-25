@@ -739,6 +739,32 @@ fn mouse_buttons_go_back_and_forward() {
     h.state_mut().dialog = None;
     swipe(&mut h, 40.0);
     assert_eq!(path(&h, Side::Local), start[0]);
+
+    // No history left: swiping back climbs up to the root and stays there, forward returns.
+    let mut folders = vec![start[0].clone()];
+    while path(&h, Side::Local) != "/" && folders.len() < 20 {
+        swipe(&mut h, 40.0);
+        let now = path(&h, Side::Local);
+        assert!(folders.last().is_some_and(|f| f.starts_with(&now) && *f != now), "{now}");
+        folders.push(now);
+    }
+    assert!(folders.len() > 2);
+    swipe(&mut h, 40.0);
+    assert_eq!(path(&h, Side::Local), "/");
+    folders.pop();
+    for f in folders.iter().rev() {
+        swipe(&mut h, -40.0);
+        assert_eq!(&path(&h, Side::Local), f);
+    }
+
+    // Nothing done yet: forward does nothing, back goes up.
+    let mut h = harness();
+    steps(&mut h, 3);
+    click_at(&mut h, points[0], Extra2);
+    swipe(&mut h, -40.0);
+    assert_eq!(path(&h, Side::Local), start[0]);
+    swipe(&mut h, 40.0);
+    assert!(start[0].starts_with(&path(&h, Side::Local)) && path(&h, Side::Local) != start[0]);
 }
 
 /// Issue #6: right click on a waiting transfer sets its priority; the list shows the order in

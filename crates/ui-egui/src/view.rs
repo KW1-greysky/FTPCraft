@@ -465,7 +465,8 @@ impl App {
     }
 
     /// The back and forward buttons of a mouse, and swipes on a trackpad, go through the
-    /// history of the pane under the pointer (issue #7). Not while something lies over the panes or a drag is going on.
+    /// history of the pane under the pointer (issue #7). Without a history, swiping back goes
+    /// one level up. Not while something lies over the panes or a drag is going on.
     fn mouse_history(&mut self, ui: &Ui, side: Side, pane: Rect) {
         if self.dialog.is_some() || self.palette.is_some() || self.s.preview.is_some() || self.drag.is_some() {
             return;
@@ -484,7 +485,8 @@ impl App {
         });
         if let Some(id) = command {
             self.focus(side);
-            self.exec(id, json!({ "side": side }));
+            let or_up = swiped == Some(Swiped::Back);
+            self.exec(id, json!({"side": side, "orUp": or_up}));
         }
     }
 

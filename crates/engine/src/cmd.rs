@@ -333,7 +333,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "pane.back",
         "Back",
         Some("Alt+Left"),
-        "{side?}",
+        "{side?, orUp?: one level up if there is no history}",
         true,
         always,
         pane_back
