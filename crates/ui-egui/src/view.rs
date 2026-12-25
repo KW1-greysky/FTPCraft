@@ -1978,7 +1978,8 @@ impl App {
             return;
         }
         let mut action: Option<(&str, serde_json::Value)> = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let area = egui::ScrollArea::vertical().id_salt("edits");
+        area.auto_shrink(false).show(ui, |ui| {
             for x in &items {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
                 if resp.hovered() {
@@ -2109,7 +2110,8 @@ impl App {
         }
         let paused_all = self.s.queue_paused;
         let mut action: Option<(u64, &str)> = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let area = egui::ScrollArea::vertical().id_salt(("transfers", tab as u8));
+        area.auto_shrink(false).show(ui, |ui| {
             for x in &items {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
                 if resp.hovered() {
@@ -2296,7 +2298,10 @@ impl App {
         const ROW_H: f32 = 18.0;
         // With several tabs, each line says which server it is about.
         let tabs = self.s.tab_order.len() > 1;
+        // Its own id: the lists of the other tabs sit in the same place, and a shared scroll
+        // position made the log open at the oldest line (issue #9).
         egui::ScrollArea::vertical()
+            .id_salt("log")
             .auto_shrink(false)
             .stick_to_bottom(true)
             .show_rows(ui, ROW_H, self.s.log.len(), |ui, range| {

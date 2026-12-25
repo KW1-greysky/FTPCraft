@@ -551,3 +551,64 @@ fn pair_editor_saves_and_goes_back_to_the_list() {
         Some(vec!["*.psd".to_string(), "*.tmp".to_string()])
     );
 }
+
+/// Issue #9: the log shows the newest line, also after another list was open in its place and
+/// while new lines arrive. Someone who scrolled up to read stays there.
+#[test]
+fn the_log_shows_the_newest_line() {
+    use crate::app::BottomTab;
+    fn add(h: &mut Harness<'static, App>, range: std::ops::Range<usize>) {
+        for i in range {
+            h.state_mut()
+                .s
+                .log(ftpcraft_engine::LogKind::Info, format!("line-{i:04}"));
+        }
+        steps(h, 4);
+    }
+    fn shows(h: &Harness<'static, App>, i: usize) -> bool {
+        h.query_by_label_contains(&format!("line-{i:04}")).is_some()
+    }
+    let mut h = harness();
+    // A queue long enough to scroll, resting at its top.
+    let app = h.state_mut();
+    app.s.queue_paused = true;
+    let first = app.s.transfers.first().cloned();
+    assert!(first.is_some(), "the scene has transfers");
+    let Some(first) = first else { return };
+    app.s.transfers = (0..60)
+        .map(|i| ftpcraft_engine::Transfer {
+            id: 9_000 + i,
+            state: ftpcraft_engine::TState::Queued,
+            ..first.clone()
+        })
+        .collect();
+    app.s.log.clear();
+    app.tab = BottomTab::Queue;
+    add(&mut h, 0..300);
+
+    h.state_mut().tab = BottomTab::Log;
+    steps(&mut h, 4);
+    assert!(shows(&h, 299) && !shows(&h, 0), "opens at the newest line");
+    add(&mut h, 300..320);
+    assert!(shows(&h, 319), "follows new lines");
+
+    h.state_mut().tab = BottomTab::Queue;
+    add(&mut h, 320..400);
+    h.state_mut().tab = BottomTab::Log;
+    steps(&mut h, 4);
+    assert!(shows(&h, 399), "still at the newest line after switching tabs");
+
+    let line = h.get_by_label_contains("line-0399").rect().center();
+    h.event(egui::Event::PointerMoved(line));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 1_000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers: Modifiers::NONE,
+    });
+    steps(&mut h, 30);
+    assert!(!shows(&h, 399), "scrolled up");
+    add(&mut h, 400..420);
+    assert!(!shows(&h, 419), "new lines do not pull the reader down");
+}
