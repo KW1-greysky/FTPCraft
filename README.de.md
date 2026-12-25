@@ -26,6 +26,17 @@ Die aktuelle Version gibt es auf der [Release-Seite](https://github.com/KW1-grey
 
 Die Oberfläche gibt es auf Deutsch und Englisch (Einstellungen → Sprache).
 
+## Updates und Datenschutz
+
+FTPCraft hat kein Konto und keine Telemetrie. Beim ersten Start fragt die App, ob sie einmal am Tag nach einer neuen
+Version suchen darf; ohne dein Ja sucht sie nur, wenn du es anstößt. Bei der Suche lädt sie die signierten
+Release-Angaben von GitHub. GitHub sieht dabei deine IP-Adresse; FTPCraft sendet keine Kennung und nicht einmal die
+eigene Versionsnummer. Du kannst deine Antwort in den Einstellungen ändern.
+
+Auf dem Mac kann FTPCraft aus dem Programme-Ordner die neue Version selbst installieren, nachdem du auf
+„Installieren und neu starten“ geklickt hast. Der Download wird gegen die Signatur des Projekts geprüft, und startet
+die neue Version nicht, kommt die vorige zurück. Unter Windows und Linux bekommst du einen Link zum Download.
+
 ## Funktionen
 
 - **SFTP** (Passwort, Schlüsseldatei (OpenSSH oder PuTTY-`.ppk`, mit oder ohne Passphrase), SSH-Agent), **FTP** und **FTPS** (explizit und implizit).
