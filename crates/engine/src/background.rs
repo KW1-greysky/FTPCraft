@@ -315,7 +315,17 @@ impl Session {
                 self.log(LogKind::Error, msg.clone());
                 self.events.push(Event::Error { message: msg });
             }
-            (Pending::Op { .. }, Err(e)) => {
+            (Pending::Copy(copy), Ok(OpOut::Listing(l))) => match cmd::finish_copy(self, &copy, &l.entries) {
+                Ok(result) => self.events.push(Event::TransferPrepared {
+                    tab: self.tab.id,
+                    result,
+                }),
+                Err(e) => {
+                    self.log(LogKind::Error, e.0.clone());
+                    self.events.push(Event::Error { message: e.0 });
+                }
+            },
+            (Pending::Op { .. } | Pending::Copy(_), Err(e)) => {
                 let msg = EngineError::from(e).0;
                 self.log(LogKind::Error, msg.clone());
                 self.events.push(Event::Error { message: msg });

@@ -278,6 +278,11 @@ pub static TABLE: &[(&str, &str)] = &[
     ("Unknown server", "Unbekannter Server"),
     ("Unknown server key", "Unbekannter Server-Schlüssel"),
     ("Unknown transfer", "Unbekannte Übertragung"),
+    ("to must be the path of a folder", "to muss der Pfad eines Ordners sein"),
+    (
+        "Another folder is open now, so nothing was transferred. Please try again.",
+        "Inzwischen ist ein anderer Ordner geöffnet, deshalb wurde nichts übertragen. Bitte erneut versuchen.",
+    ),
     ("Upload", "Hochladen"),
     ("Upload ({count})", "Hochladen ({count})"),
     ("Upload selection", "Auswahl hochladen"),

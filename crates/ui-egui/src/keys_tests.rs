@@ -612,3 +612,67 @@ fn the_log_shows_the_newest_line() {
     add(&mut h, 400..420);
     assert!(!shows(&h, 419), "new lines do not pull the reader down");
 }
+
+/// Issue #10: a drop on a folder row goes into that folder, on ".." into the parent folder,
+/// anywhere else into the open folder. Names that exist in the folder are asked about.
+#[test]
+fn dropping_on_a_folder_transfers_into_it() {
+    let mut h = harness();
+    steps(&mut h, 4);
+    h.state_mut().s.queue_paused = true;
+    let local = h.state().s.visible(Side::Local);
+    let remote = h.state().s.visible(Side::Remote);
+    let folder = local.iter().find(|e| e.is_dir()).map(|e| e.name.clone());
+    let only_remote = |e: &&ftpcraft_core::Entry| !e.is_dir() && !local.iter().any(|l| l.name == e.name);
+    let file = remote.iter().find(only_remote).map(|e| e.name.clone());
+    assert!(folder.is_some() && file.is_some());
+    let (Some(folder), Some(file)) = (folder, file) else { return };
+    // List rows are wide; the same name elsewhere (sidebar, breadcrumbs) is not.
+    let row = |h: &Harness<'static, App>, side: Side, name: &str| {
+        let all = h.query_all_by_label(name).map(|n| n.rect());
+        let mut r: Vec<egui::Rect> = all.filter(|r| r.width() > 200.0).collect();
+        r.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let r = if side == Side::Local { r.first() } else { r.last() };
+        r.map(|r| r.center()).unwrap_or_default()
+    };
+    let open = h.state().s.tab.local.path.clone();
+    let last = |h: &Harness<'static, App>| h.state().s.transfers.last().map(|t| t.to_dir.to_string());
+    let from = row(&h, Side::Remote, &file);
+
+    let to = row(&h, Side::Local, &folder);
+    drag_pointer(&mut h, from, to, false);
+    steps(&mut h, 2);
+    let into = open.join(&folder).map(|p| p.to_string()).ok();
+    assert_eq!(last(&h), into);
+
+    let to = row(&h, Side::Local, "Parent folder");
+    drag_pointer(&mut h, from, to, false);
+    steps(&mut h, 2);
+    assert_eq!(last(&h), open.parent().map(|p| p.to_string()));
+
+    let to = row(&h, Side::Local, "robots.txt");
+    drag_pointer(&mut h, from, to, false);
+    steps(&mut h, 2);
+    assert_eq!(last(&h), Some(open.to_string()));
+
+    // Let the first one arrive, then drop the same file on the folder again.
+    h.state_mut().s.queue_paused = false;
+    for _ in 0..80 {
+        h.state_mut().s.tick(0.1);
+    }
+    steps(&mut h, 2);
+    let to = row(&h, Side::Local, &folder);
+    let n = h.state().s.transfers.len();
+    drag_pointer(&mut h, from, to, false);
+    steps(&mut h, 2);
+    assert_eq!(h.state().s.transfers.len(), n, "nothing is replaced unasked");
+    let place = match &h.state().dialog {
+        Some(Dialog::Conflict { place: Some(p), .. }) => Some((p.to.clone(), p.existing.len())),
+        _ => None,
+    };
+    assert_eq!(place, into.clone().map(|p| (p, 1)));
+    h.key_press(Key::Enter);
+    steps(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+    assert_eq!((h.state().s.transfers.len(), last(&h)), (n + 1, into));
+}

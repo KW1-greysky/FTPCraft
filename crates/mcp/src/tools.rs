@@ -215,7 +215,10 @@ fn exec(s: &mut Session, id: &str, p: Json) -> R {
                 Some("the FTPCraft password vault is locked: start with --vault-password-env".into())
             }
             // MCP never opens files for editing (agents have no editor), so this cannot happen.
-            Event::Notice { .. } | Event::EditConflict { .. } | Event::SyncPlanned { .. } => None,
+            Event::Notice { .. }
+            | Event::EditConflict { .. }
+            | Event::SyncPlanned { .. }
+            | Event::TransferPrepared { .. } => None,
         })
         .collect();
     let v = r?;

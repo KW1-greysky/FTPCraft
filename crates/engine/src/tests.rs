@@ -366,3 +366,47 @@ fn synchronized_browsing_follows_and_stops_with_a_reason() {
     assert!(s.execute("browse.sync", &json!({"on": true})).is_err());
     assert!(s.execute("browse.sync", &json!({"on": false})).is_ok_and(|v| v["on"] == false));
 }
+
+/// Issue #10: with `to`, files land in that folder, and only names existing there clash.
+#[test]
+fn a_transfer_can_go_into_another_folder() {
+    let mut s = online();
+    let before = s.tab.local.path.clone();
+    let folder = s.tab.local.listing.iter().find(|e| e.is_dir()).map(|e| e.name.clone());
+    let Some(to) = folder.and_then(|f| before.join(&f).ok()) else { return };
+    let p = json!({"names": ["index.html"], "to": to.to_string()});
+
+    // "index.html" exists in the open folder, but not in the target.
+    let r = s.execute("transfer.download", &p).unwrap_or_default();
+    assert_eq!((&r["queued"], &r["conflicts"]), (&json!(1), &json!([])));
+    for _ in 0..50 {
+        s.tick(0.1);
+    }
+    let there = |s: &mut Session| s.fs_mut(Side::Local).and_then(|f| Ok(f.list(&to)?.entries)).unwrap_or_default();
+    assert!(there(&mut s).iter().any(|e| e.name == "index.html"));
+    assert_eq!(s.tab.local.path, before, "the pane stays where it is");
+
+    // Now it does exist there.
+    let r = s.execute("transfer.download", &p).unwrap_or_default();
+    assert_eq!((&r["queued"], &r["conflicts"]), (&json!(0), &json!(["index.html"])));
+    assert_eq!(r["existing"][0]["name"], "index.html");
+    assert_eq!(r["to"], to.to_string());
+
+    // The answer to a question about another source folder is refused.
+    let mut answer = json!({"side": "remote", "names": ["index.html"], "choice": "rename", "to": to.to_string()});
+    answer["source"] = json!("/somewhere/else");
+    let n = s.transfers.len();
+    assert!(s.execute("transfer.resolve", &answer).is_err());
+    assert_eq!(s.transfers.len(), n);
+    answer["source"] = r["source"].clone();
+    assert!(s.execute("transfer.resolve", &answer).is_ok());
+    let renamed = to.join("index (1).html").map(|p| p.to_string()).ok();
+    assert_eq!(s.transfers.last().map(|t| t.to.clone()), renamed);
+
+    // A wrong `to` never falls back to the open folder.
+    for bad in [json!(5), json!("/does/not/exist")] {
+        let n = s.transfers.len();
+        assert!(s.execute("transfer.download", &json!({"names": ["index.html"], "to": bad})).is_err());
+        assert_eq!(s.transfers.len(), n);
+    }
+}

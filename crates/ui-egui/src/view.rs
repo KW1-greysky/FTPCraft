@@ -5,7 +5,7 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Id, Key, KeyboardShortcut, Layout, Margin, Modifiers, Order, Rect,
     RichText, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
-use ftpcraft_core::{Entry, EntryKind, Protocol, mode_string};
+use ftpcraft_core::{Entry, EntryKind, Protocol, VPath, mode_string};
 use ftpcraft_engine::compare::Cmp;
 use ftpcraft_engine::{Conn, Direction, LogKind, Side, SortCol, TState};
 use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, fmt_time, tr, trf};
@@ -1352,6 +1352,19 @@ impl App {
         let mut go_up = false;
         let parent_row = usize::from(!self.s.pane(side).path.is_root());
         let row_h = t.row_height;
+        // Dragging from the other pane over a folder: the drop goes into it (issue #10).
+        let mut drop_into: Option<VPath> = None;
+        let drop_over = |ui: &Ui, r: Rect| {
+            // Rows are spaced; a drop in the gap between two folders belongs to one of them.
+            let r = r.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+            let r = r.intersect(ui.clip_rect());
+            drop_target && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p))
+        };
+        let mark_drop = |ui: &Ui, r: Rect| {
+            let stroke = Stroke::new(2.0, t.accent);
+            ui.painter()
+                .rect_stroke(r.shrink2(vec2(4.0, 1.0)), t.r_small(), stroke, egui::StrokeKind::Inside);
+        };
         // Keyboard moves: scroll just enough to show the cursor row.
         let si = side as usize;
         let mut forced: Option<f32> = None;
@@ -1408,6 +1421,10 @@ impl App {
                         if resp.double_clicked() {
                             go_up = true;
                         }
+                        if drop_over(ui, r) {
+                            drop_into = self.s.pane(side).path.parent();
+                            mark_drop(ui, r);
+                        }
                         continue;
                     }
                     let idx = i - parent_row;
@@ -1429,6 +1446,11 @@ impl App {
                         cols.paint_compare(ui, t, r, side, c);
                     }
 
+                    if n.is_dir() && drop_over(ui, r) {
+                        drop_into = self.s.pane(side).path.join(&n.name).ok();
+                        mark_drop(ui, r);
+                    }
+
                     if resp.clicked() || resp.secondary_clicked() && !sel {
                         click = Some((idx, ui.input(|i| i.modifiers), resp.secondary_clicked()));
                     }
@@ -1448,7 +1470,11 @@ impl App {
                         if !sel {
                             click = Some((idx, Modifiers::NONE, false));
                         }
-                        self.drag = Some(Drag { from: side, names });
+                        self.drag = Some(Drag {
+                            from: side,
+                            names,
+                            into: None,
+                        });
                     }
                     resp.context_menu(|ui| {
                         ui.set_min_width(210.0);
@@ -1546,6 +1572,11 @@ impl App {
         }
         self.list_background(&background, side, &entries);
         // Drop from the other pane
+        if let Some(d) = &mut self.drag
+            && d.from != side
+        {
+            d.into = drop_into;
+        }
         if let Some(d) = &self.drag
             && d.from != side
             && ui.input(|i| i.pointer.any_released())
@@ -1553,7 +1584,7 @@ impl App {
         {
             let d = d.clone();
             self.drag = None;
-            self.transfer(d.from, d.names);
+            self.transfer_into(d.from, d.names, d.into);
         }
         if let Some(name) = open_dir {
             self.exec("pane.enter", json!({"side": side, "name": name}));
@@ -2576,8 +2607,13 @@ impl App {
         } else {
             tr("Download")
         };
+        // Say where it will land, so the frame around the folder is not the only sign.
+        let into = match &d.into {
+            Some(to) => format!("  »  {}", to.name().unwrap_or("/")),
+            None => String::new(),
+        };
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Tooltip, Id::unique("drag_ghost")));
-        let galley = painter.layout_no_wrap(format!("{verb}: {label}"), FontId::proportional(12.5), t.on_accent);
+        let galley = painter.layout_no_wrap(format!("{verb}: {label}{into}"), FontId::proportional(12.5), t.on_accent);
         let r = Rect::from_min_size(p + vec2(14.0, 10.0), galley.size() + vec2(20.0, 10.0));
         painter.rect_filled(r, t.r_small(), t.accent_fill);
         painter.galley(r.min + vec2(10.0, 5.0), galley, t.on_accent);
