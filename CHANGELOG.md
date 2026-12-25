@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (unveröffentlicht)
+
+- **Protokoll zeigt immer die neueste Zeile** (Issue #9): Es öffnete sich oft bei der ältesten, weil es sich die Scroll-Position mit der Warteschlange teilte. Wer hochscrollt, bleibt weiterhin an der gelesenen Stelle.
+
 ## 0.8.0 (2026-12-23)
 
 - **FTPCraft für macOS** (ab macOS 11): ein DMG für Intel und Apple Silicon, App und Kommandozeile (`FTPCraft.app/Contents/MacOS/ftpcraft-cli`). Passwörter liegen im macOS-Schlüsselbund oder im FTPCraft-Tresor.
