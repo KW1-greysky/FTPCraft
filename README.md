@@ -26,6 +26,17 @@ Get the latest version from the [Releases page](https://github.com/KW1-greysky/F
 
 The interface is in English and German (Settings → Language).
 
+## Updates and privacy
+
+FTPCraft has no account and no telemetry. On first start it asks whether it may look for a new version once a day;
+without your yes it only looks when you ask. A check downloads the signed release information from GitHub. GitHub
+then sees your IP address; FTPCraft sends no identifier and not even its version number. You can change your answer
+in the settings.
+
+On macOS, FTPCraft in the Applications folder can install the new version itself, after you click "Install and
+restart". The download is checked against the project's signature, and if the new version does not start, the previous
+one comes back. On Windows and Linux you get a link to the download.
+
 ## Features
 
 - **SFTP** (password, key file (OpenSSH or PuTTY `.ppk`, with or without passphrase), SSH agent), **FTP** and **FTPS** (explicit and implicit).

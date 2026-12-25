@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 (noch nicht veröffentlicht)
+
+- **Updates:** FTPCraft sagt, wenn es eine neue Version gibt, und zeigt, was sie bringt. Beim ersten Start fragt die App, ob sie einmal am Tag bei GitHub nachsehen darf; in den Einstellungen gibt es dazu den Schalter und „Jetzt suchen“. Befehle `update.check`, `update.status`, `update.skip`.
+- **Auf dem Mac installiert die App das Update selbst** („Installieren und neu starten“), wenn sie im Programme-Ordner oder einem anderen beschreibbaren Ordner liegt. Die Release-Angaben sind signiert; startet die neue Version nicht, kommt die vorige zurück. Diese Version muss noch einmal von Hand installiert werden.
+- Behoben: Eine nicht lesbare `sites.json` oder `settings.json` wurde überschrieben. Sie wird jetzt als `.unreadable` beiseitegelegt.
+- Behoben: Fehler beim Lesen aus dem Schlüsselbund werden gemeldet statt wie „kein Passwort gespeichert“ behandelt.
+- Behoben: Eine beschädigte `known_hosts` wird nicht mehr überschrieben; die lesbaren Schlüssel gelten weiter.
+
 ## 0.9.0 (2026-12-25)
 
 - **Zurück und Vor mit den Zusatztasten der Maus** (Issue #7): wirkt in dem Fenster, über dem der Mauszeiger steht. Auf dem Mac auch durch Wischen mit zwei Fingern auf dem Touchpad: nach rechts zurück, nach links vor. Gibt es kein Zurück mehr, geht es eine Ebene höher, bis zum obersten Ordner; ebenso mit Alt+←.
