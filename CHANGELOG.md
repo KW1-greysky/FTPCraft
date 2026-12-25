@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 (noch nicht veröffentlicht)
+## 0.10.0 (2026-12-25)
 
 - **Updates:** FTPCraft sagt, wenn es eine neue Version gibt, und zeigt, was sie bringt. Beim ersten Start fragt die App, ob sie einmal am Tag bei GitHub nachsehen darf; in den Einstellungen gibt es dazu den Schalter und „Jetzt suchen“. Befehle `update.check`, `update.status`, `update.skip`.
 - **Auf dem Mac installiert die App das Update selbst** („Installieren und neu starten“), wenn sie im Programme-Ordner oder einem anderen beschreibbaren Ordner liegt. Die Release-Angaben sind signiert; startet die neue Version nicht, kommt die vorige zurück. Diese Version muss noch einmal von Hand installiert werden.
