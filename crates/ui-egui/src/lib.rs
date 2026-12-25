@@ -72,6 +72,13 @@ impl FtpCraftApp {
         if let Some(scene) = &opts.scene {
             app.apply_scene(scene);
         }
+        // Only a real window asks or looks on its own: not the demo, not screenshots.
+        if !demo && opts.screenshot.is_none() {
+            if app.s.update_needs_consent() {
+                app.dialog = Some(app::Dialog::UpdateConsent);
+            }
+            app.s.update_autocheck();
+        }
         let shot = opts.screenshot.map(|path| Shot {
             path,
             requested: false,

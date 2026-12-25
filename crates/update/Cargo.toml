@@ -1,0 +1,16 @@
+[package]
+name = "ftpcraft-update"
+description = "Look for a new FTPCraft release and check its signature."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ureq.workspace = true
+rustls.workspace = true
+minisign-verify.workspace = true
+serde.workspace = true
+serde_json.workspace = true

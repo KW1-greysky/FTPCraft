@@ -83,6 +83,26 @@ fn connected_or_connecting(s: &Session) -> std::result::Result<(), String> {
     }
 }
 
+/// Nothing is asked from GitHub before the user answered the question in the window.
+fn can_check_updates(s: &Session) -> std::result::Result<(), String> {
+    if s.demo {
+        Err(tr("Not available in the demo").into())
+    } else if s.update.prefs.consent.is_none() {
+        Err(tr("First answer the update question in the FTPCraft window").into())
+    } else if s.update_running() {
+        Err(tr("Already checking").into())
+    } else {
+        Ok(())
+    }
+}
+
+fn update_found(s: &Session) -> std::result::Result<(), String> {
+    match s.update.status {
+        crate::UpdateStatus::Available { .. } => Ok(()),
+        _ => Err(tr("No update was found").into()),
+    }
+}
+
 // ---- param helpers -----------------------------------------------------------------------
 
 pub(crate) fn side(s: &Session, p: &Json) -> Result<Side> {
@@ -823,6 +843,33 @@ pub static COMMANDS: &[CommandSpec] = &[
         false,
         always,
         settings_set
+    ),
+    spec!(
+        "update.check",
+        "Check for updates",
+        None,
+        "{}",
+        true,
+        can_check_updates,
+        update_check
+    ),
+    spec!(
+        "update.status",
+        "Update status",
+        None,
+        "{}",
+        false,
+        always,
+        update_status
+    ),
+    spec!(
+        "update.skip",
+        "Skip this version",
+        None,
+        "{}",
+        false,
+        update_found,
+        update_skip
     ),
     spec!("log.clear", "Clear log", None, "{}", false, always, log_clear),
     spec!(

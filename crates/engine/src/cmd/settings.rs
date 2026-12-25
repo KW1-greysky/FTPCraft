@@ -94,6 +94,23 @@ pub(super) fn settings_set(s: &mut Session, p: &Json) -> Result<Json> {
     Ok(json!({}))
 }
 
+pub(super) fn update_check(s: &mut Session, _: &Json) -> Result<Json> {
+    s.update_start(true);
+    update_status(s, &Json::Null)
+}
+
+pub(super) fn update_status(s: &mut Session, _: &Json) -> Result<Json> {
+    Ok(json!({"current": Session::VERSION, "status": s.update.status, "automatic": s.update.prefs.consent}))
+}
+
+pub(super) fn update_skip(s: &mut Session, _: &Json) -> Result<Json> {
+    if let crate::UpdateStatus::Available { version, .. } = &s.update.status {
+        s.update.prefs.skipped = Some(version.clone());
+        s.save_update_prefs();
+    }
+    Ok(json!({}))
+}
+
 pub(super) fn vault_status(s: &mut Session, _: &Json) -> Result<Json> {
     let (exists, unlocked) = s
         .vault

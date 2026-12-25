@@ -228,6 +228,12 @@ fn print_json(v: &Json) {
 /// A deletion is a job in the queue: only its end says whether it worked.
 fn job_result(session: &Session, command: &str, r: ftpcraft_engine::Result<Json>) -> ftpcraft_engine::Result<Json> {
     let r = r?;
+    if command == "update.check" {
+        return match &session.update.status {
+            ftpcraft_engine::UpdateStatus::Failed { message } => Err(ftpcraft_engine::EngineError(message.clone())),
+            status => Ok(json!({"current": ftpcraft_engine::Session::VERSION, "status": status})),
+        };
+    }
     if command != "file.delete" {
         return Ok(r);
     }

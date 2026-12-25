@@ -13,6 +13,7 @@ ftpcraft-core.workspace = true
 ftpcraft-i18n.workspace = true
 ftpcraft-vfs.workspace = true
 ftpcraft-protocol.workspace = true
+ftpcraft-update.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 jiff.workspace = true

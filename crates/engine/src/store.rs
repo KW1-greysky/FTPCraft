@@ -10,7 +10,7 @@ use ftpcraft_core::Site;
 use ftpcraft_i18n::trf;
 use serde::{Deserialize, Serialize};
 
-use crate::Settings;
+use crate::{Settings, UpdatePrefs};
 
 const SERVICE: &str = "FTPCraft";
 /// Largest config file we read.
@@ -24,6 +24,7 @@ struct SitesFile {
 
 const SITES: &str = "sites.json";
 const SETTINGS: &str = "settings.json";
+const UPDATES: &str = "updates.json";
 
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -127,6 +128,15 @@ impl Store {
 
     pub fn load_settings(&mut self) -> Result<Option<Settings>, Unreadable> {
         self.load(SETTINGS)
+    }
+
+    pub fn load_update_prefs(&mut self) -> Result<Option<UpdatePrefs>, Unreadable> {
+        self.load(UPDATES)
+    }
+
+    pub fn save_update_prefs(&self, prefs: &UpdatePrefs) -> std::io::Result<()> {
+        let text = serde_json::to_string_pretty(prefs).map_err(std::io::Error::other)?;
+        self.save(UPDATES, &text)
     }
 
     pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {

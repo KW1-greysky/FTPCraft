@@ -604,6 +604,130 @@ pub static TABLE: &[(&str, &str)] = &[
         "{file} ist beschädigt. Die Datei bleibt unverändert und neue Serverschlüssel werden nicht gespeichert: Prüfe Fingerabdrücke genau, bis sie repariert ist.",
     ),
     (
+        "Check for updates",
+        "Nach Updates suchen",
+    ),
+    (
+        "Update status",
+        "Update-Status",
+    ),
+    (
+        "Skip this version",
+        "Diese Version überspringen",
+    ),
+    (
+        "Not available in the demo",
+        "In der Demo nicht verfügbar",
+    ),
+    (
+        "First answer the update question in the FTPCraft window",
+        "Beantworte zuerst die Update-Frage im FTPCraft-Fenster",
+    ),
+    (
+        "Already checking",
+        "Die Suche läuft schon",
+    ),
+    (
+        "No update was found",
+        "Es wurde kein Update gefunden",
+    ),
+    (
+        "GitHub could not be reached: {detail}",
+        "GitHub ist nicht erreichbar: {detail}",
+    ),
+    (
+        "The latest release has no update information",
+        "Das neueste Release enthält keine Update-Information",
+    ),
+    (
+        "The update information is not signed correctly",
+        "Die Update-Information ist nicht richtig signiert",
+    ),
+    (
+        "The update information is damaged",
+        "Die Update-Information ist beschädigt",
+    ),
+    (
+        "This version is too old to read the update information",
+        "Diese Version ist zu alt, um die Update-Information zu lesen",
+    ),
+    (
+        "The check stopped",
+        "Die Suche wurde abgebrochen",
+    ),
+    (
+        "GitHub offers an older release than seen before",
+        "GitHub bietet ein älteres Release an als früher gesehen",
+    ),
+    (
+        "FTPCraft {version} is available",
+        "FTPCraft {version} ist verfügbar",
+    ),
+    (
+        "Looking for updates failed: {detail}",
+        "Die Update-Suche ist fehlgeschlagen: {detail}",
+    ),
+    (
+        "Look for updates automatically?",
+        "Automatisch nach Updates suchen?",
+    ),
+    (
+        "FTPCraft can ask GitHub once a day whether there is a new version. GitHub then sees your IP address; nothing else about you is sent.",
+        "FTPCraft kann einmal am Tag bei GitHub nachfragen, ob es eine neue Version gibt. GitHub sieht dabei deine IP-Adresse; sonst wird nichts über dich übertragen.",
+    ),
+    (
+        "You can change this in the settings.",
+        "Du kannst das in den Einstellungen ändern.",
+    ),
+    (
+        "Yes, check automatically",
+        "Ja, automatisch suchen",
+    ),
+    (
+        "No",
+        "Nein",
+    ),
+    (
+        "Update available",
+        "Update verfügbar",
+    ),
+    (
+        "You have version {current}.",
+        "Du hast Version {current}.",
+    ),
+    (
+        "Open download page",
+        "Download-Seite öffnen",
+    ),
+    (
+        "Later",
+        "Später",
+    ),
+    (
+        "Updates",
+        "Updates",
+    ),
+    (
+        "Check automatically",
+        "Automatisch suchen",
+    ),
+    (
+        "Check now",
+        "Jetzt suchen",
+    ),
+    (
+        "Checking …",
+        "Suche läuft …",
+    ),
+    (
+        "FTPCraft is up to date",
+        "FTPCraft ist aktuell",
+    ),
+    (
+        "Show",
+        "Anzeigen",
+    ),
+    (
         "Could not save the settings: {detail}",
         "Einstellungen konnten nicht gespeichert werden: {detail}",
     ),
