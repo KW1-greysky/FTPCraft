@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.1 (unveröffentlicht)
+## 0.8.1 (2026-12-25)
 
 - **Protokoll zeigt immer die neueste Zeile** (Issue #9): Es öffnete sich oft bei der ältesten, weil es sich die Scroll-Position mit der Warteschlange teilte. Wer hochscrollt, bleibt weiterhin an der gelesenen Stelle.
 - **Ziehen auf einen Ordner überträgt in diesen Ordner** (Issue #10), in beide Richtungen; bisher landete alles im gerade geöffneten Ordner. Der Zielordner wird umrandet und am Mauszeiger genannt. Ein Ziehen auf „..“ überträgt in den übergeordneten Ordner.
