@@ -250,6 +250,7 @@ pub(super) fn queue_chmod(s: &mut Session, side: Side, path: VPath, mode: u32, s
         remote_path: None,
         resume: false,
         ctl: None,
+        priority: crate::Priority::Normal,
         tab: s.tab.id,
         pool_key: Some(pool_key),
         chmod: Some(crate::ChmodJob {

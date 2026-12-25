@@ -7,7 +7,7 @@ use egui::{
 };
 use ftpcraft_core::{Entry, EntryKind, Protocol, VPath, mode_string};
 use ftpcraft_engine::compare::Cmp;
-use ftpcraft_engine::{Conn, Direction, LogKind, Side, SortCol, TState};
+use ftpcraft_engine::{Conn, Direction, LogKind, Priority, Side, SortCol, TState};
 use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, fmt_time, tr, trf};
 use serde_json::json;
 
@@ -2137,7 +2137,7 @@ impl App {
 
     fn transfer_list(&mut self, ui: &mut Ui, t: &Tokens) {
         let tab = self.tab;
-        let items: Vec<_> = self
+        let mut items: Vec<_> = self
             .s
             .transfers
             .iter()
@@ -2165,12 +2165,17 @@ impl App {
             );
             return;
         }
+        if tab == BottomTab::Queue {
+            // In the order they start.
+            items.sort_by_key(|x| Priority::ALL.iter().position(|p| *p == x.priority));
+        }
         let paused_all = self.s.queue_paused;
         let mut action: Option<(u64, &str)> = None;
+        let mut set_priority: Option<(u64, Priority)> = None;
         let area = egui::ScrollArea::vertical().id_salt(("transfers", tab as u8));
         area.auto_shrink(false).show(ui, |ui| {
             for x in &items {
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                 if resp.hovered() {
                     ui.painter()
                         .rect_filled(r.shrink2(vec2(4.0, 1.0)), t.r_small(), t.row_hover);
@@ -2195,13 +2200,49 @@ impl App {
                     icon,
                     ic,
                 );
-                ui.painter().text(
+                let name = ui.painter().text(
                     r.left_top() + vec2(40.0, 5.0),
                     Align2::LEFT_TOP,
                     &x.name,
                     FontId::proportional(13.0),
                     t.text,
                 );
+                if tab == BottomTab::Queue {
+                    let mark = match x.priority {
+                        Priority::High => Some((Icon::ChevronUp, tr("High priority"), t.accent)),
+                        Priority::Low => Some((Icon::ChevronDown, tr("Low priority"), t.text_muted)),
+                        Priority::Normal => None,
+                    };
+                    if let Some((icon, label, color)) = mark {
+                        let at = pos2(name.right() + 16.0, name.center().y);
+                        icons::paint(ui, Rect::from_center_size(at, vec2(11.0, 11.0)), icon, color);
+                        ui.painter().text(
+                            at + vec2(9.0, 0.0),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(11.0),
+                            color,
+                        );
+                    }
+                    resp.widget_info(|| {
+                        let label = format!("{} » {}", x.name, x.to);
+                        egui::WidgetInfo::labeled(egui::Role::ListBoxOption, true, label)
+                    });
+                    resp.context_menu(|ui| {
+                        ui.set_min_width(140.0);
+                        ui.label(widgets::muted(t, tr("Priority")));
+                        for (p, label) in [
+                            (Priority::High, tr("High")),
+                            (Priority::Normal, tr("Normal")),
+                            (Priority::Low, tr("Low")),
+                        ] {
+                            if ui.radio(x.priority == p, label).clicked() {
+                                set_priority = Some((x.id, p));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
                 let prefix = if x.chmod.is_some() {
                     format!("{} · ", tr("Permissions"))
                 } else if x.sync.is_some() {
@@ -2346,6 +2387,9 @@ impl App {
         });
         if let Some((id, cmd)) = action {
             self.exec(cmd, json!({"id": id}));
+        }
+        if let Some((id, priority)) = set_priority {
+            self.exec("queue.setPriority", json!({"id": id, "priority": priority}));
         }
     }
 

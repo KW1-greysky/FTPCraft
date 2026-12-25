@@ -717,3 +717,27 @@ fn mouse_buttons_go_back_and_forward() {
     click_at(&mut h, points[0], Extra1);
     assert_eq!(path(&h, Side::Local), start[0], "nothing further back");
 }
+
+/// Issue #6: right click on a waiting transfer sets its priority; the list shows the order in
+/// which transfers start, and the buttons in the row still work.
+#[test]
+fn queue_rows_offer_a_priority() {
+    let mut h = harness();
+    h.state_mut().s.queue_paused = true;
+    steps(&mut h, 3);
+    let row = |h: &Harness<'static, App>| h.get_by_label_contains("robots.txt » ").rect();
+    let before = row(&h);
+    click_at(&mut h, before.center(), egui::PointerButton::Secondary);
+    h.get_by_label("High").click();
+    steps(&mut h, 3);
+    let robots = |h: &Harness<'static, App>| {
+        let mut all = h.state().s.transfers.iter();
+        all.find(|t| t.name == "robots.txt").cloned()
+    };
+    assert_eq!(robots(&h).map(|t| t.priority), Some(ftpcraft_engine::Priority::High));
+    let after = row(&h);
+    assert!(after.top() < before.top(), "moved up in the list");
+
+    click_at(&mut h, after.right_center() - egui::vec2(22.0, 0.0), egui::PointerButton::Primary);
+    assert!(robots(&h).is_none(), "cancelled with its button");
+}

@@ -88,6 +88,7 @@ pub(super) fn push_transfer(
         remote_path,
         resume: false,
         ctl: None,
+        priority: Priority::Normal,
         tab: s.tab.id,
         pool_key: s.tab.pool_key.clone(),
         chmod: None,
@@ -383,6 +384,13 @@ pub(super) fn queue_retry(s: &mut Session, p: &Json) -> Result<Json> {
             t.done = 0.0;
         }
     })
+}
+
+/// Waiting transfers with a higher priority start first; within one, the order stays.
+pub(super) fn queue_set_priority(s: &mut Session, p: &Json) -> Result<Json> {
+    let priority: Priority = serde_json::from_value(p.get("priority").cloned().unwrap_or(Json::Null))
+        .map_err(|_| crate::EngineError(tr("priority must be high, normal or low").into()))?;
+    with_transfer(s, p, |t| t.priority = priority)
 }
 
 pub(super) fn queue_cancel(s: &mut Session, p: &Json) -> Result<Json> {

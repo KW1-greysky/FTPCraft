@@ -299,11 +299,12 @@ pub(crate) fn advance_transfers(s: &mut Session, dt: f64) -> bool {
     let simulated = |t: &crate::Transfer| t.payload.is_some() && online.contains(&t.tab);
     let running = s.transfers.iter().filter(|t| t.state == TState::Running).count();
     let mut free = s.settings.parallel.saturating_sub(running);
-    for t in &mut s.transfers {
+    for (priority, i) in crate::Priority::passes(s.transfers.len()) {
         if free == 0 {
             break;
         }
-        if t.state == TState::Queued && simulated(t) {
+        let Some(t) = s.transfers.get_mut(i) else { break };
+        if t.state == TState::Queued && t.priority == priority && simulated(t) {
             t.state = TState::Running;
             free -= 1;
         }
@@ -411,6 +412,7 @@ pub fn scene(s: &mut Session, name: &str) {
             remote_path: None,
             resume: false,
             ctl: None,
+            priority: crate::Priority::Normal,
             tab: s.tab.id,
             pool_key: None,
             chmod: None,

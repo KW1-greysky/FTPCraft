@@ -188,6 +188,26 @@ pub enum TState {
     Failed(String),
 }
 
+/// Which waiting transfers start first. Running ones are never interrupted for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    High,
+    #[default]
+    Normal,
+    Low,
+}
+
+impl Priority {
+    /// In the order they start.
+    pub const ALL: [Self; 3] = [Self::High, Self::Normal, Self::Low];
+
+    /// Visits `len` queue positions once per priority, highest first.
+    pub(crate) fn passes(len: usize) -> impl Iterator<Item = (Self, usize)> {
+        Self::ALL.into_iter().flat_map(move |p| (0..len).map(move |i| (p, i)))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Transfer {
     pub id: u64,
@@ -210,6 +230,7 @@ pub struct Transfer {
     pub resume: bool,
     /// Pause/cancel switch shared with the worker thread.
     pub ctl: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
+    pub priority: Priority,
     /// Tab the transfer was started from (demo transfers land in its file system).
     pub tab: u32,
     /// Real transfers: which server connection pool runs it (see [`pool_key`]).
@@ -249,6 +270,7 @@ impl Transfer {
         json!({
             "id": self.id, "direction": self.direction, "name": self.name, "from": self.from,
             "to": self.to, "size": self.size, "done": self.done as u64, "state": self.state,
+            "priority": self.priority,
         })
     }
 }

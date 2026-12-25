@@ -11,11 +11,12 @@ impl Session {
                 .settings
                 .parallel
                 .saturating_sub(self.transfers.iter().filter(|t| t.state == TState::Running).count());
-            for t in &mut self.transfers {
+            for (priority, i) in Priority::passes(self.transfers.len()) {
                 if free == 0 {
                     break;
                 }
-                if t.state != TState::Queued {
+                let Some(t) = self.transfers.get_mut(i) else { break };
+                if t.state != TState::Queued || t.priority != priority {
                     continue;
                 }
                 // A copy needs both ends; a permission job only its folder.

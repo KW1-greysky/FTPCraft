@@ -3,6 +3,7 @@
 ## 0.9.0 (unveröffentlicht)
 
 - **Zurück und Vor mit den Zusatztasten der Maus** (Issue #7): wirkt in dem Fenster, über dem der Mauszeiger steht.
+- **Priorität in der Warteschlange** (Issue #6): Rechtsklick auf eine Übertragung → Hoch, Normal oder Niedrig. Wartende Übertragungen starten in dieser Reihenfolge, und so zeigt sie auch die Liste. Laufende werden nicht unterbrochen. Befehl `queue.setPriority {id, priority}`.
 
 ## 0.8.1 (2026-12-25)
 

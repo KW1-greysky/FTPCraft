@@ -1045,6 +1045,7 @@ impl App {
                         remote_path: None,
                         resume: false,
                         ctl: None,
+                        priority: ftpcraft_engine::Priority::Normal,
                         tab: self.s.tab.id,
                         pool_key: None,
                         chmod: Some(ftpcraft_engine::ChmodJob {
