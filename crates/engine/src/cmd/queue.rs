@@ -94,6 +94,7 @@ pub(super) fn push_transfer(
         chmod: None,
         edit: None,
         sync: None,
+        delete: None,
     });
 }
 
@@ -308,7 +309,9 @@ pub(super) fn set_all(s: &mut Session, paused: bool) -> Result<Json> {
     if paused {
         // Running real transfers stop now and resume later from where they are.
         for t in &mut s.transfers {
+            // Deletions go on: they can only be cancelled.
             if t.state == TState::Running
+                && t.delete.is_none()
                 && let Some(c) = &t.ctl
             {
                 c.store(crate::transfer::PAUSE, std::sync::atomic::Ordering::Relaxed);
@@ -328,7 +331,7 @@ pub(super) fn queue_resume_all(s: &mut Session, _: &Json) -> Result<Json> {
 
 pub(super) fn queue_retry_failed(s: &mut Session, _: &Json) -> Result<Json> {
     for t in &mut s.transfers {
-        if matches!(t.state, TState::Failed(_)) {
+        if matches!(t.state, TState::Failed(_)) && t.delete.is_none() {
             t.state = TState::Queued;
             t.resume = true;
             if t.payload.is_some() {
@@ -355,7 +358,17 @@ pub(super) fn with_transfer(s: &mut Session, p: &Json, f: impl FnOnce(&mut Trans
     Ok(json!({}))
 }
 
+/// Pausing or repeating a deletion could hit what has been put there since.
+fn not_a_delete(s: &Session, p: &Json) -> Result<()> {
+    let id = req_u64(p, "id")?;
+    if s.transfers.iter().any(|t| t.id == id && t.delete.is_some()) {
+        return err(tr("Deleting can only be cancelled. To delete what is left, select it again."));
+    }
+    Ok(())
+}
+
 pub(super) fn queue_pause(s: &mut Session, p: &Json) -> Result<Json> {
+    not_a_delete(s, p)?;
     with_transfer(s, p, |t| {
         if matches!(t.state, TState::Queued | TState::Running) {
             if let Some(c) = &t.ctl {
@@ -377,6 +390,7 @@ pub(super) fn queue_resume(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 pub(super) fn queue_retry(s: &mut Session, p: &Json) -> Result<Json> {
+    not_a_delete(s, p)?;
     with_transfer(s, p, |t| {
         t.state = TState::Queued;
         t.resume = true;
@@ -400,7 +414,9 @@ pub(super) fn queue_cancel(s: &mut Session, p: &Json) -> Result<Json> {
     {
         c.store(crate::transfer::CANCEL, std::sync::atomic::Ordering::Relaxed);
     }
-    s.transfers.retain(|t| t.id != id);
+    // A running deletion stays until its worker says how much is gone.
+    s.transfers
+        .retain(|t| t.id != id || t.delete.is_some() && t.state == TState::Running);
     Ok(json!({}))
 }
 

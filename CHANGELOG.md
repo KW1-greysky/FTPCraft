@@ -4,6 +4,13 @@
 
 - **Zurück und Vor mit den Zusatztasten der Maus** (Issue #7): wirkt in dem Fenster, über dem der Mauszeiger steht. Auf dem Mac auch durch Wischen mit zwei Fingern auf dem Touchpad: nach rechts zurück, nach links vor.
 - **Priorität in der Warteschlange** (Issue #6): Rechtsklick auf eine Übertragung → Hoch, Normal oder Niedrig. Wartende Übertragungen starten in dieser Reihenfolge, und so zeigt sie auch die Liste. Laufende werden nicht unterbrochen. Befehl `queue.setPriority {id, priority}`.
+- **Löschen läuft in der Warteschlange** (Issue #8), auf dem Server über eine eigene Verbindung: Das Server-Fenster bleibt dabei benutzbar, und große Ordner scheitern nicht mehr am Zeitlimit von 60 Sekunden. Die Zeile zeigt, wie viel schon gelöscht ist.
+  - Löschen beginnt sofort, auch bei angehaltener Warteschlange. Es lässt sich abbrechen, aber nicht pausieren oder wiederholen; nach einem Verbindungsabbruch startet es nie von selbst neu.
+  - Übertragungen warten, solange ihr Ziel oder ihre Quelle gelöscht wird. Was eine offene Übertragung noch braucht, lässt sich nicht löschen.
+  - Dateien, die auf dem Server erst während des Löschens dazukommen, bleiben erhalten. Bei Verknüpfungen wird nur die Verknüpfung gelöscht.
+  - Synchronisieren löscht jetzt vor dem Kopieren (wichtig bei `Readme` → `README`).
+  - `file.delete` liefert die `id` des Auftrags; Kommandozeile und MCP melden Erfolg erst, wenn wirklich alles gelöscht ist.
+- Behoben: Eine Übertragung konnte doppelt laufen, wenn man sie sehr schnell pausierte und fortsetzte.
 
 ## 0.8.1 (2026-12-25)
 

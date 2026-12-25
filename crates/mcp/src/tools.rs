@@ -521,8 +521,31 @@ pub fn call(srv: &mut Server, name: &str, a: &Json) -> R {
             if !s.tab.remote.listing.iter().any(|e| e.name == name) {
                 return Err(format!("not found on the server: {path}"));
             }
-            exec(s, "file.delete", json!({"side": "remote", "names": [name]}))?;
-            Ok(json!({"deleted": path.to_string()}))
+            // A queue job on its own connection; wait for exactly that job.
+            let r = s
+                .execute("file.delete", &json!({"side": "remote", "names": [name]}))
+                .map_err(|e| e.0)?;
+            let id = r["id"].as_u64().ok_or("the deletion was not queued")?;
+            let start = Instant::now();
+            loop {
+                s.tick(0.05);
+                let Some(t) = s.transfers.iter().find(|t| t.id == id) else {
+                    return Err("the deletion was removed from the queue".into());
+                };
+                match &t.state {
+                    TState::Done => {
+                        let entries = t.delete.as_ref().map(|d| d.deleted);
+                        // Let the folder listing arrive, so the next call sees it as it is.
+                        s.wait_idle(OP_WAIT);
+                        return Ok(json!({"deleted": path.to_string(), "entries": entries}));
+                    }
+                    TState::Failed(e) => return Err(e.clone()),
+                    _ if start.elapsed() > TRANSFER_WAIT => {
+                        return Err("still deleting; check the result later".into());
+                    }
+                    _ => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
         }
         "sync_preview" => {
             need_online(s)?;

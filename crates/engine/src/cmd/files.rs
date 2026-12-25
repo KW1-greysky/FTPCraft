@@ -9,6 +9,7 @@ pub(super) fn file_mkdir(s: &mut Session, p: &Json) -> Result<Json> {
     let name = req_str(p, "name")?.trim().to_string();
     validate_name(&name)?;
     let dir = s.pane(side).path.clone();
+    s.not_deleting(side, &dir.join(&name)?)?;
     let after = After {
         logs: vec![format!("MKD {name}")],
         select: Some(name.clone()),
@@ -43,6 +44,7 @@ pub(super) fn file_create(s: &mut Session, p: &Json) -> Result<Json> {
         Side::Local => None,
     };
     let dir = s.pane(side).path.clone();
+    s.not_deleting(side, &dir.join(&name)?)?;
     let after = After {
         logs: vec![format!("STOR {name} (empty)")],
         select: Some(name.clone()),
@@ -126,6 +128,9 @@ pub(super) fn file_rename(s: &mut Session, p: &Json) -> Result<Json> {
         return Ok(json!({}));
     }
     let dir = s.pane(side).path.clone();
+    for name in [&from, &to] {
+        s.not_deleting(side, &dir.join(name)?)?;
+    }
     let after = After {
         logs: vec![format!("RNFR {from}"), format!("RNTO {to}")],
         select: Some(to.clone()),
@@ -142,6 +147,15 @@ pub(super) fn file_delete(s: &mut Session, p: &Json) -> Result<Json> {
         return err(tr("Nothing selected"));
     }
     let dir = s.pane(side).path.clone();
+    let real = match side {
+        Side::Remote => s.tab.worker.is_some(),
+        Side::Local => local_is_real(s),
+    };
+    if real {
+        let id = s.queue_delete(side, vec![(dir, names)])?;
+        return Ok(json!({"status": "pending", "id": id}));
+    }
+    // Demo: in memory, and quick.
     let after = After {
         logs: names.iter().map(|n| format!("DELE {n}")).collect(),
         select: None,
@@ -264,6 +278,7 @@ pub(super) fn queue_chmod(s: &mut Session, side: Side, path: VPath, mode: u32, s
         }),
         edit: None,
         sync: None,
+        delete: None,
     });
     Ok(json!({"status": "queued", "id": id}))
 }

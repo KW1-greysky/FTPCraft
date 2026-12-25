@@ -15,7 +15,6 @@ use serde_json::{Value as Json, json};
 
 use crate::cmd::req_u64;
 use crate::compare::TIME_TOLERANCE_SECS;
-use crate::remote::Op;
 use crate::{Direction, EngineError, Event, LogKind, Result, Session, Side, TState, Transfer, err};
 
 /// Deepest folder level walked.
@@ -510,6 +509,7 @@ pub(crate) fn queue_plan(
         pool_key: Some(pool_key),
         chmod: None,
         edit: None,
+        delete: None,
         sync: Some(SyncJob {
             options,
             local_root,
@@ -561,6 +561,34 @@ pub(crate) fn sync_run(s: &mut Session, p: &Json) -> Result<Json> {
         Direction::Upload => Side::Remote,
         Direction::Download => Side::Local,
     };
+    // Deletions first, as one job grouped by folder: copies that overlap wait for it. (A file
+    // renamed from `Readme` to `README` is both; on some systems those are the same file.)
+    let mut by_dir: std::collections::BTreeMap<VPath, Vec<String>> = std::collections::BTreeMap::new();
+    let root = match target_side {
+        Side::Remote => &plan.remote_root,
+        Side::Local => &plan.local_root,
+    };
+    for item in &deletes {
+        let rel: Vec<&str> = item.path.split('/').collect();
+        let Some((name, dirs)) = rel.split_last() else { continue };
+        let dir = dirs
+            .iter()
+            .try_fold(root.clone(), |p, n| p.join(n))
+            .map_err(EngineError::from)?;
+        by_dir.entry(dir).or_default().push((*name).to_string());
+    }
+    // Nothing may be deleted if the copies cannot even be queued.
+    for item in chosen.iter().filter(|i| i.action == Action::Copy) {
+        let mut rel = item.path.split('/');
+        let local = rel
+            .try_fold(plan.local_root.clone(), |p, n| p.join(n))
+            .map_err(EngineError::from)?;
+        ftpcraft_vfs::LocalFs::os_checked(&local).map_err(EngineError::from)?;
+    }
+    let deleted = deletes.len();
+    if deleted > 0 {
+        s.queue_delete(target_side, by_dir.into_iter().collect())?;
+    }
     let mut queued = 0;
     for item in chosen.iter().filter(|i| i.action == Action::Copy) {
         let rel: Vec<&str> = item.path.split('/').collect();
@@ -611,33 +639,9 @@ pub(crate) fn sync_run(s: &mut Session, p: &Json) -> Result<Json> {
             chmod: None,
             edit: None,
             sync: None,
+            delete: None,
         });
         queued += 1;
-    }
-    // Deletions, grouped by folder.
-    let mut by_dir: std::collections::BTreeMap<VPath, Vec<String>> = std::collections::BTreeMap::new();
-    let root = match target_side {
-        Side::Remote => &plan.remote_root,
-        Side::Local => &plan.local_root,
-    };
-    for item in &deletes {
-        let rel: Vec<&str> = item.path.split('/').collect();
-        let Some((name, dirs)) = rel.split_last() else { continue };
-        let dir = dirs
-            .iter()
-            .try_fold(root.clone(), |p, n| p.join(n))
-            .map_err(EngineError::from)?;
-        by_dir.entry(dir).or_default().push((*name).to_string());
-    }
-    let deleted = deletes.len();
-    for (dir, names) in by_dir {
-        s.log(LogKind::Command, format!("DELETE {dir}: {}", names.join(", ")));
-        let after = crate::After {
-            logs: Vec::new(),
-            select: None,
-            ..Default::default()
-        };
-        s.fs_op(target_side, Op::Remove(dir, names), after)?;
     }
     if let Some(x) = s.sync_plans.iter_mut().find(|x| x.id == id) {
         x.done = true;

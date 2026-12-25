@@ -278,6 +278,35 @@ pub static TABLE: &[(&str, &str)] = &[
     ("Unknown server", "Unbekannter Server"),
     ("Unknown server key", "Unbekannter Server-Schlüssel"),
     ("Unknown transfer", "Unbekannte Übertragung"),
+    ("Too many entries, stopped", "Zu viele Einträge, abgebrochen"),
+    (
+        "the folder could not be read completely",
+        "der Ordner ließ sich nicht vollständig lesen",
+    ),
+    (
+        "{path} is being deleted. Please wait until that is done.",
+        "{path} wird gerade gelöscht. Bitte warten, bis das fertig ist.",
+    ),
+    (
+        "Not deleted: “{name}” in the queue still uses it. Wait until it is done, or cancel it.",
+        "Nicht gelöscht: „{name}“ in der Warteschlange braucht es noch. Warte, bis das fertig ist, oder brich es ab.",
+    ),
+    (
+        "Cancelled, {count} already deleted",
+        "Abgebrochen, {count} schon gelöscht",
+    ),
+    (
+        "{count} deleted, {failed} failed: {error}",
+        "{count} gelöscht, {failed} fehlgeschlagen: {error}",
+    ),
+    (
+        "Connection lost, at least {count} already deleted",
+        "Verbindung verloren, mindestens {count} schon gelöscht",
+    ),
+    (
+        "Deleting can only be cancelled. To delete what is left, select it again.",
+        "Löschen lässt sich nur abbrechen. Um den Rest zu löschen, wähle ihn neu aus.",
+    ),
     ("Set priority", "Priorität setzen"),
     ("priority must be high, normal or low", "priority muss high, normal oder low sein"),
     ("Priority", "Priorität"),

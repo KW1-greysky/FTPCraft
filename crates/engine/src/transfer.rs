@@ -47,6 +47,27 @@ pub struct Job {
     /// Not a copy but a recursive comparison for syncing (see [`crate::sync`]); the result
     /// comes as [`XMsg::Planned`].
     pub sync: Option<crate::sync::SyncJob>,
+    /// Not a copy but a deletion; the result comes as [`XMsg::Deleted`].
+    pub delete: Option<crate::delete::DeleteJob>,
+}
+
+impl Job {
+    pub(crate) fn delete(id: u64, job: crate::delete::DeleteJob, ctl: Arc<AtomicU8>) -> Self {
+        Self {
+            id,
+            direction: Direction::Upload,
+            local: PathBuf::new(),
+            remote: VPath::root(),
+            is_dir: false,
+            resume: false,
+            ctl,
+            chmod: None,
+            expect: None,
+            report: false,
+            sync: None,
+            delete: Some(job),
+        }
+    }
 }
 
 /// What a server file looked like: enough to notice that someone else changed it.
@@ -122,6 +143,11 @@ pub enum XMsg {
         skipped: usize,
         errors: Vec<String>,
     },
+    /// A deletion ended: finished (possibly with failures), cancelled or cut off.
+    Deleted {
+        id: u64,
+        outcome: crate::delete::Outcome,
+    },
     /// The server file is not what [`Job::expect`] says (`now: None` = it was deleted).
     /// Nothing was uploaded.
     Conflict {
@@ -149,6 +175,7 @@ impl XMsg {
             | Self::Stopped { id, .. }
             | Self::Failed { id, .. }
             | Self::Changed { id, .. }
+            | Self::Deleted { id, .. }
             | Self::Conflict { id, .. }
             | Self::Stat { id, .. }
             | Self::Planned { id, .. } => *id,
@@ -158,6 +185,8 @@ impl XMsg {
 
 pub struct Pool {
     jobs: Sender<Job>,
+    /// A worker of their own, so deletions never wait behind long transfers.
+    deletes: Sender<Job>,
     msgs: Receiver<XMsg>,
 }
 
@@ -186,14 +215,24 @@ impl Pool {
                 .name(format!("ftpcraft-transfer-{i}"))
                 .spawn(move || worker(target, rx, tx));
         }
+        let (del_tx, del_rx) = channel::<Job>();
+        let del_rx = Arc::new(Mutex::new(del_rx));
+        let _ = std::thread::Builder::new()
+            .name("ftpcraft-delete".into())
+            .spawn(move || worker(target, del_rx, msg_tx));
         Self {
             jobs: jobs_tx,
+            deletes: del_tx,
             msgs: msg_rx,
         }
     }
 
     pub fn send(&self, job: Job) -> bool {
         self.jobs.send(job).is_ok()
+    }
+
+    pub fn send_delete(&self, job: Job) -> bool {
+        self.deletes.send(job).is_ok()
     }
 
     pub fn poll(&self) -> Vec<XMsg> {
@@ -232,6 +271,12 @@ fn check_lost(msg: XMsg, conn: &mut Option<Box<dyn Vfs>>) -> XMsg {
                 *conn = None;
             }
             XMsg::Failed { id, error, lost: dead }
+        }
+        XMsg::Deleted { id, outcome } => {
+            if outcome.end == crate::delete::End::Lost {
+                *conn = None;
+            }
+            XMsg::Deleted { id, outcome }
         }
         m => m,
     }
@@ -366,6 +411,21 @@ fn run_job(conn: &mut Option<Box<dyn Vfs>>, job: &Job, out: &Sender<XMsg>) -> XM
             lost: true,
         };
     };
+    if let Some(d) = &job.delete {
+        let mut last = Instant::now();
+        let mut progress = |deleted: usize| {
+            if last.elapsed() >= REPORT_EVERY {
+                last = Instant::now();
+                let _ = out.send(XMsg::Progress {
+                    id,
+                    done: deleted as u64,
+                });
+            }
+            job.ctl.load(Ordering::Relaxed) == RUN
+        };
+        let outcome = crate::delete::run(fs.as_mut(), d.side, &d.items, &mut progress);
+        return XMsg::Deleted { id, outcome };
+    }
     if let Some((mode, scope)) = job.chmod {
         return run_chmod(fs.as_mut(), job, mode, scope, out);
     }
@@ -622,6 +682,7 @@ mod windows_tests {
             expect: None,
             report: false,
             sync: None,
+            delete: None,
         };
         let (tx, _rx) = channel();
         let r = run(&mut server, &job, &tx);

@@ -257,6 +257,7 @@ impl Session {
             edit: Some(EditLink { id: e.id, expect }),
             priority: crate::Priority::Normal,
             sync: None,
+            delete: None,
         });
         e.transfer = Some(id);
         e.state = match direction {

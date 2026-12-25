@@ -266,7 +266,7 @@ impl Session {
             .chain(
                 self.transfers
                     .iter()
-                    .filter(|t| matches!(t.state, TState::Queued | TState::Running))
+                    .filter(|t| t.ctl.is_some() || matches!(t.state, TState::Queued | TState::Running))
                     .filter_map(|t| t.pool_key.clone()),
             )
             .collect();

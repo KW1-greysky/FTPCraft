@@ -80,7 +80,7 @@ fn main() -> ExitCode {
             for e in session.take_events() {
                 eprintln!("{}", serde_json::to_string(&e).unwrap_or_default());
             }
-            report(r)
+            report(job_result(&session, id, r))
         }
         Some("ls") => {
             if let Some(path) = rest.get(1)
@@ -225,6 +225,21 @@ fn print_json(v: &Json) {
     println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
+/// A deletion is a job in the queue: only its end says whether it worked.
+fn job_result(session: &Session, command: &str, r: ftpcraft_engine::Result<Json>) -> ftpcraft_engine::Result<Json> {
+    let r = r?;
+    if command != "file.delete" {
+        return Ok(r);
+    }
+    let Some(t) = session.transfers.iter().find(|t| Some(t.id) == r["id"].as_u64()) else {
+        return Ok(r);
+    };
+    match &t.state {
+        ftpcraft_engine::TState::Failed(e) => Err(ftpcraft_engine::EngineError(e.clone())),
+        _ => Ok(t.to_json()),
+    }
+}
+
 fn report(r: ftpcraft_engine::Result<Json>) -> ExitCode {
     match r {
         Ok(v) => {
@@ -273,6 +288,7 @@ fn run_lines(session: &mut Session) -> ExitCode {
                         // Background work (server connections) finishes before we answer.
                         session.wait_idle(WAIT);
                         let events = session.take_events();
+                        let r = job_result(session, id, r);
                         match r {
                             Ok(v) => json!({"ok": true, "result": v, "events": events}),
                             Err(e) => json!({"ok": false, "error": e.0, "events": events}),

@@ -169,6 +169,19 @@ impl Vfs for MemoryFs {
         Ok(())
     }
 
+    fn remove_one(&mut self, dir: &VPath, name: &str, is_dir: bool) -> Result<()> {
+        let path = dir.join(name)?;
+        if self.stat(&path)?.kind == ftpcraft_core::EntryKind::Dir {
+            if !is_dir {
+                return Err(VfsError::Io(format!("{path}: is a folder")));
+            }
+            if !self.list(&path)?.entries.is_empty() {
+                return Err(VfsError::Io(format!("{path}: not empty")));
+            }
+        }
+        self.remove(dir, name)
+    }
+
     fn set_mode(&mut self, dir: &VPath, name: &str, mode: u32) -> Result<()> {
         let d = self.dir_mut(dir)?;
         let n = d
