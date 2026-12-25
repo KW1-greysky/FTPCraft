@@ -462,6 +462,29 @@ impl App {
         }
     }
 
+    /// The back and forward buttons of a mouse go through the history of the pane under the
+    /// pointer (issue #7). Not while something lies over the panes or a drag is going on.
+    fn mouse_history(&mut self, ui: &Ui, side: Side, pane: Rect) {
+        if self.dialog.is_some() || self.palette.is_some() || self.s.preview.is_some() || self.drag.is_some() {
+            return;
+        }
+        let command = ui.input(|i| {
+            if !i.pointer.interact_pos().is_some_and(|p| pane.contains(p)) {
+                None
+            } else if i.pointer.button_pressed(egui::PointerButton::Extra1) {
+                Some("pane.back")
+            } else if i.pointer.button_pressed(egui::PointerButton::Extra2) {
+                Some("pane.forward")
+            } else {
+                None
+            }
+        });
+        if let Some(id) = command {
+            self.focus(side);
+            self.exec(id, json!({ "side": side }));
+        }
+    }
+
     /// Files dropped from the operating system's file manager.
     fn external_drop(&mut self, ui: &mut Ui) {
         let paths: Vec<String> = ui.input(|i| {
@@ -1197,6 +1220,9 @@ impl App {
         ui.set_clip_rect(inner);
         let ui = &mut ui;
         let usable = side == Side::Local || self.s.is_online();
+        if usable {
+            self.mouse_history(ui, side, rect);
+        }
 
         // Header: title + tools
         ui.add_space(8.0);

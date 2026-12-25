@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0 (unveröffentlicht)
+
+- **Zurück und Vor mit den Zusatztasten der Maus** (Issue #7): wirkt in dem Fenster, über dem der Mauszeiger steht.
+
 ## 0.8.1 (2026-12-25)
 
 - **Protokoll zeigt immer die neueste Zeile** (Issue #9): Es öffnete sich oft bei der ältesten, weil es sich die Scroll-Position mit der Warteschlange teilte. Wer hochscrollt, bleibt weiterhin an der gelesenen Stelle.

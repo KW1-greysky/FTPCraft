@@ -676,3 +676,44 @@ fn dropping_on_a_folder_transfers_into_it() {
     assert!(h.state().dialog.is_none());
     assert_eq!((h.state().s.transfers.len(), last(&h)), (n + 1, into));
 }
+
+/// Issue #7: the extra mouse buttons go back and forward in the pane under the pointer, and
+/// do nothing while a dialog is open.
+#[test]
+fn mouse_buttons_go_back_and_forward() {
+    use egui::PointerButton::{Extra1, Extra2};
+    let mut h = harness();
+    steps(&mut h, 3);
+    let path = |h: &Harness<'static, App>, side: Side| h.state().s.pane(side).path.to_string();
+    let start = [path(&h, Side::Local), path(&h, Side::Remote)];
+    let at = |h: &Harness<'static, App>, side: Side| {
+        let all = h.get_all_by_label("Parent folder").map(|n| n.rect().center());
+        let mut all: Vec<egui::Pos2> = all.collect();
+        all.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let pos = if side == Side::Local { all.first() } else { all.last() };
+        pos.copied().unwrap_or_default()
+    };
+    let points = [at(&h, Side::Local), at(&h, Side::Remote)];
+    for side in [Side::Local, Side::Remote] {
+        h.state_mut().exec("pane.enter", json!({"side": side, "name": "assets"}));
+    }
+    steps(&mut h, 2);
+    let inside = [path(&h, Side::Local), path(&h, Side::Remote)];
+    assert!(inside[0] != start[0] && inside[1] != start[1]);
+
+    // The focus is on the left; the pointer decides.
+    h.state_mut().focus(Side::Local);
+    click_at(&mut h, points[1], Extra1);
+    assert_eq!([path(&h, Side::Local), path(&h, Side::Remote)], [inside[0].clone(), start[1].clone()]);
+    click_at(&mut h, points[1], Extra2);
+    assert_eq!(path(&h, Side::Remote), inside[1]);
+
+    h.state_mut().dialog = Some(Dialog::About);
+    click_at(&mut h, points[0], Extra1);
+    assert_eq!(path(&h, Side::Local), inside[0], "blocked by the dialog");
+    h.state_mut().dialog = None;
+    click_at(&mut h, points[0], Extra1);
+    assert_eq!(path(&h, Side::Local), start[0]);
+    click_at(&mut h, points[0], Extra1);
+    assert_eq!(path(&h, Side::Local), start[0], "nothing further back");
+}
