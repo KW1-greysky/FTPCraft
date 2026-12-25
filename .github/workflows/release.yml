@@ -53,10 +53,16 @@ jobs:
         run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           script/package-macos.sh
-      - name: No test update source in the release
+      # A test build (feature `update-test`) has another address compiled in.
+      - name: Releases update from GitHub only
         shell: bash
         run: |
-          if grep -r -a -q "FTPCraft-test-source" dist; then echo "test build"; exit 1; fi
+          count=0
+          while IFS= read -r program; do
+            grep -a -q "releases/latest/download/update.json" "$program" || { echo "wrong update source: $program"; exit 1; }
+            count=$((count + 1))
+          done < <(find dist -type f \( -name ftpcraft -o -name ftpcraft-cli -o -name ftpcraft.exe -o -name ftpcraft-cli.exe \))
+          test "$count" -ge 2
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.name }}

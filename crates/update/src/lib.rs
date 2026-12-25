@@ -30,7 +30,7 @@ mod source {
 }
 
 /// Test builds: a server on this computer and a throwaway key, both fixed when building. The
-/// release workflow refuses binaries that contain the user agent below.
+/// release workflow refuses programs without the GitHub address above.
 #[cfg(feature = "update-test")]
 mod source {
     pub const MANIFEST_URL: &str = concat!(env!("FTPCRAFT_TEST_URL"), "/update.json");

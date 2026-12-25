@@ -36,6 +36,9 @@ build() { # name version
   mkdir -p "$out/$1"
   cp -R "$app" "$out/$1/FTPCraft.app"
   COPYFILE_DISABLE=1 tar -C "$out/$1" -czf "$serve/test-$1.tar.gz" FTPCraft.app
+  # Out of dist/: these must never be taken for a release.
+  mkdir -p "$out/dist-$1"
+  mv "dist/ftpcraft-$2-macos-$arch" "dist/ftpcraft-$2-macos-$arch".{dmg,tar.gz} "$out/dist-$1/"
 }
 
 manifest() { # name version file
