@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 arch=$(uname -m)
-cargo build --release -p ftpcraft -p ftpcraft-cli
+cargo build --release --locked -p ftpcraft -p ftpcraft-cli
 name="ftpcraft-${version}-linux-${arch}"
 out="dist/${name}"
 rm -rf "$out" && mkdir -p "$out"

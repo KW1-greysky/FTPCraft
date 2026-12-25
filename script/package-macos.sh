@@ -27,7 +27,7 @@ cargo build --release --locked -p ftpcraft -p ftpcraft-cli "${target_args[@]}"
 name="ftpcraft-${version}-macos-${arch}"
 out="dist/${name}"
 app="${out}/FTPCraft.app"
-rm -rf "$out" "dist/${name}.dmg"
+rm -rf "$out" "dist/${name}.dmg" "dist/${name}.tar.gz"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 for bin in ftpcraft ftpcraft-cli; do
@@ -57,6 +57,9 @@ cp LICENSE-MIT LICENSE-APACHE "$app/Contents/Resources/"
 codesign --force --sign - "$app/Contents/MacOS/ftpcraft-cli"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+
+# The app alone, for the updater.
+COPYFILE_DISABLE=1 tar -C "$out" -czf "dist/${name}.tar.gz" FTPCraft.app
 
 cp LICENSE-MIT LICENSE-APACHE README.md README.de.md CHANGELOG.md "$out/"
 ln -s /Applications "$out/Applications"

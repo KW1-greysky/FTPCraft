@@ -1,12 +1,17 @@
 # On a version tag (v*): build release binaries for Linux, Windows and macOS and attach them
-# to a draft GitHub release. Publishing the draft stays a manual step.
+# to a draft GitHub release. Publishing the draft stays a manual step, after update.json has
+# been signed (see script/SIGNING.md).
+# The build jobs run third-party build scripts and may only read; a second job that compiles
+# nothing creates the draft. Actions are pinned to commits.
 name: Release
 on:
   push:
     tags: ["v*"]
+  # Build and attest only, without a release.
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -21,8 +26,12 @@ jobs:
             name: macos-universal
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
       - name: Linux packages
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev
@@ -33,7 +42,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          cargo build --release -p ftpcraft -p ftpcraft-cli
+          cargo build --release --locked -p ftpcraft -p ftpcraft-cli
           mkdir -p dist/ftpcraft-${{ matrix.name }}
           cp target/release/ftpcraft* dist/ftpcraft-${{ matrix.name }}/ 2>/dev/null || true
           rm -f dist/ftpcraft-${{ matrix.name }}/*.d dist/ftpcraft-${{ matrix.name }}/*.pdb
@@ -44,10 +53,33 @@ jobs:
         run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           script/package-macos.sh
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          draft: true
-          files: |
+          name: ${{ matrix.name }}
+          if-no-files-found: error
+          path: |
             dist/*.tar.gz
             dist/*.zip
             dist/*.dmg
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/*
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "FTPCraft ${TAG#v}" --notes ""
