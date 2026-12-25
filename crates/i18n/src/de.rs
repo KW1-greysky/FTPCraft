@@ -580,6 +580,30 @@ pub static TABLE: &[(&str, &str)] = &[
         "Serverliste konnte nicht gespeichert werden: {detail}",
     ),
     (
+        "{file} could not be read and is not overwritten",
+        "{file} konnte nicht gelesen werden und wird nicht überschrieben",
+    ),
+    (
+        "{file} could not be read. It was kept as {kept}; FTPCraft starts without its content.",
+        "{file} konnte nicht gelesen werden. Die Datei liegt jetzt unter {kept}; FTPCraft startet ohne ihren Inhalt.",
+    ),
+    (
+        "{file} could not be read and is left untouched; changes to it are not saved.",
+        "{file} konnte nicht gelesen werden und bleibt unverändert; Änderungen daran werden nicht gespeichert.",
+    ),
+    (
+        "Could not read the saved password from the keychain: {detail}",
+        "Das gespeicherte Passwort konnte nicht aus dem Schlüsselbund gelesen werden: {detail}",
+    ),
+    (
+        "known_hosts is damaged and is not overwritten",
+        "known_hosts ist beschädigt und wird nicht überschrieben",
+    ),
+    (
+        "{file} is damaged. It is left untouched and new server keys are not saved: check fingerprints carefully until it is repaired.",
+        "{file} ist beschädigt. Die Datei bleibt unverändert und neue Serverschlüssel werden nicht gespeichert: Prüfe Fingerabdrücke genau, bis sie repariert ist.",
+    ),
+    (
         "Could not save the settings: {detail}",
         "Einstellungen konnten nicht gespeichert werden: {detail}",
     ),
