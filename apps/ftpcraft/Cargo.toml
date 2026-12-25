@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Update tests with a local source and a throwaway key (script/update-test.sh). Never released.
+update-test = ["ftpcraft-ui-egui/update-test"]
+
 [dependencies]
 ftpcraft-ui-egui.workspace = true
 eframe = { workspace = true, features = ["default_fonts", "glow", "wayland", "x11", "accesskit", "clipboard", "links"] }

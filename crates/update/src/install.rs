@@ -200,14 +200,6 @@ pub fn receive(
     }
 }
 
-/// Where the archive for `version` is published.
-pub fn asset_url(version: Version, asset: &Asset) -> String {
-    format!(
-        "https://github.com/KW1-greysky/FTPCraft/releases/download/v{version}/{}",
-        asset.name
-    )
-}
-
 /// Write the archive into a new private folder next to `app`, check it and unpack it.
 /// `check` gets the unpacked bundle and has the last word.
 pub fn stage(

@@ -24,7 +24,8 @@ target_args=()
 for t in "${targets[@]}"; do target_args+=(--target "$t"); done
 
 # One cargo call for both targets: they share the job slots instead of competing for the CPU.
-cargo build --release --locked -p ftpcraft -p ftpcraft-cli "${target_args[@]}"
+# FTPCRAFT_FEATURES is for script/update-test.sh only.
+cargo build --release --locked -p ftpcraft -p ftpcraft-cli "${target_args[@]}" ${FTPCRAFT_FEATURES:+--features "$FTPCRAFT_FEATURES"}
 
 name="ftpcraft-${version}-macos-${arch}"
 out="dist/${name}"

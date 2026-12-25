@@ -15,7 +15,33 @@ use serde::Deserialize;
 
 /// Where the user downloads a release by hand.
 pub const DOWNLOAD_PAGE: &str = "https://github.com/KW1-greysky/FTPCraft/releases/latest";
-const MANIFEST_URL: &str = "https://github.com/KW1-greysky/FTPCraft/releases/latest/download/update.json";
+
+/// Where releases come from and whom to believe.
+#[cfg(not(feature = "update-test"))]
+mod source {
+    pub const MANIFEST_URL: &str = "https://github.com/KW1-greysky/FTPCraft/releases/latest/download/update.json";
+    pub const KEYS: &[&str] = &super::PUBLIC_KEYS;
+    pub const HTTPS_ONLY: bool = true;
+    pub const USER_AGENT: &str = "FTPCraft";
+
+    pub fn asset_url(version: super::Version, name: &str) -> String {
+        format!("https://github.com/KW1-greysky/FTPCraft/releases/download/v{version}/{name}")
+    }
+}
+
+/// Test builds: a server on this computer and a throwaway key, both fixed when building. The
+/// release workflow refuses binaries that contain the user agent below.
+#[cfg(feature = "update-test")]
+mod source {
+    pub const MANIFEST_URL: &str = concat!(env!("FTPCRAFT_TEST_URL"), "/update.json");
+    pub const KEYS: &[&str] = &[env!("FTPCRAFT_TEST_KEY")];
+    pub const HTTPS_ONLY: bool = false;
+    pub const USER_AGENT: &str = "FTPCraft-test-source";
+
+    pub fn asset_url(_: super::Version, name: &str) -> String {
+        format!("{}/{name}", env!("FTPCRAFT_TEST_URL"))
+    }
+}
 
 /// The owner's release key and the replacement key, kept offline in case the first is lost.
 pub const PUBLIC_KEYS: [&str; 2] = [
@@ -162,11 +188,11 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .build();
     ureq::Agent::config_builder()
-        .https_only(true)
+        .https_only(source::HTTPS_ONLY)
         .max_redirects(5)
         .timeout_global(Some(timeout))
         // Nothing that identifies the user or the installed version.
-        .user_agent("FTPCraft")
+        .user_agent(source::USER_AGENT)
         .tls_config(tls)
         .build()
         .new_agent()
@@ -184,17 +210,18 @@ fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, Error> {
 
 /// Ask GitHub for the latest published release. Blocks; call from a worker thread.
 pub fn latest() -> Result<Release, Error> {
-    let manifest = fetch(MANIFEST_URL, MAX_MANIFEST)?;
-    let signature = fetch(&format!("{MANIFEST_URL}.minisig"), MAX_SIGNATURE)?;
+    let url = source::MANIFEST_URL;
+    let manifest = fetch(url, MAX_MANIFEST)?;
+    let signature = fetch(&format!("{url}.minisig"), MAX_SIGNATURE)?;
     let signature = String::from_utf8(signature).map_err(|_| Error::Signature)?;
-    verify(&manifest, &signature, &PUBLIC_KEYS)
+    verify(&manifest, &signature, source::KEYS)
 }
 
 /// The body of a release file as it arrives. The caller checks size and hash.
 pub fn download(version: Version, asset: &Asset) -> Result<Box<dyn Read>, Error> {
     // Generous: a slow line must not fail, and the user can cancel.
     let response = agent(Duration::from_secs(30 * 60))
-        .get(install::asset_url(version, asset))
+        .get(source::asset_url(version, &asset.name))
         .call()
         .map_err(|e| Error::Network(e.to_string()))?;
     Ok(Box::new(response.into_body().into_reader()))

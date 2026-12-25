@@ -51,6 +51,11 @@ fn main() -> eframe::Result {
                 opts.update_confirm = args.next().map(Into::into);
                 if let Some(path) = &opts.update_confirm {
                     ftpcraft_ui_egui::selfupdate::announce(path);
+                    // A test build that fails right after an update, to see the way back.
+                    #[cfg(feature = "update-test")]
+                    if option_env!("FTPCRAFT_TEST_CRASH").is_some() {
+                        std::process::exit(1);
+                    }
                 }
             }
             ftpcraft_ui_egui::selfupdate::FAILED_ARG => opts.update_failed = true,
