@@ -86,8 +86,19 @@ fn bundle_of(exe: &Path) -> Option<PathBuf> {
     Some(app.to_path_buf())
 }
 
+/// A locked file, unlocked explicitly: a process started meanwhile may still hold a copy of
+/// the handle for a moment, and closing ours alone would leave the lock in place until then.
+#[derive(Debug)]
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Held while installing, so two windows do not get in each other's way.
-fn lock(config: &Path) -> Result<File, InstallError> {
+fn lock(config: &Path) -> Result<Lock, InstallError> {
     std::fs::create_dir_all(config).map_err(io)?;
     let file = OpenOptions::new()
         .create(true)
@@ -96,7 +107,7 @@ fn lock(config: &Path) -> Result<File, InstallError> {
         .open(config.join("update.lock"))
         .map_err(io)?;
     file.try_lock().map_err(|_| InstallError::Busy)?;
-    Ok(file)
+    Ok(Lock(file))
 }
 
 #[cfg(unix)]
@@ -159,8 +170,8 @@ pub struct Staged {
     version: Version,
     /// From here on the folder holds the previous version and is never removed by `drop`.
     exchanged: bool,
-    _lock: File,
-    _dir_lock: File,
+    _lock: Lock,
+    _dir_lock: Lock,
 }
 
 impl Drop for Staged {
@@ -230,6 +241,7 @@ pub fn stage(
     private_dir(&dir).map_err(io)?;
     let dir_lock = File::create(dir.join(DIR_LOCK)).map_err(io)?;
     dir_lock.try_lock().map_err(|_| InstallError::Busy)?;
+    let dir_lock = Lock(dir_lock);
     // From here on, dropping `staged` removes the folder again.
     let staged = Staged {
         app: app.to_path_buf(),

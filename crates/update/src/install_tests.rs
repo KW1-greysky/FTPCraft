@@ -202,6 +202,19 @@ fn only_one_window_installs_at_a_time() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_copied_handle_does_not_keep_the_lock() -> TestResult {
+    let p = place()?;
+    let Ok(held) = lock(&p.config) else {
+        return Err("not locked".into());
+    };
+    // What a process started at the wrong moment holds until it runs its own program.
+    let _copy = held.0.try_clone()?;
+    drop(held);
+    assert!(lock(&p.config).is_ok());
+    Ok(())
+}
+
 /// A new version that has ended or not.
 #[cfg(target_os = "macos")]
 struct Fake {
