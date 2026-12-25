@@ -8,9 +8,22 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Update tests with a local source and a throwaway key (script/update-test.sh). Never released.
+update-test = []
+
 [dependencies]
 ureq.workspace = true
 rustls.workspace = true
 minisign-verify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+flate2.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Update tests with a local source and a throwaway key (script/update-test.sh). Never released.
+update-test = ["ftpcraft-update/update-test"]
+
 [dependencies]
 ftpcraft-core.workspace = true
 ftpcraft-i18n.workspace = true

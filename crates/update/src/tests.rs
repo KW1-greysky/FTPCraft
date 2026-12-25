@@ -19,6 +19,11 @@ fn a_signed_manifest_is_read() {
             version: Version([1, 2, 3]),
             date: "2026-01-31".into(),
             notes: "First line\nSecond line".into(),
+            mac: Some(Asset {
+                name: "ftpcraft-1.2.3-macos-universal.tar.gz".into(),
+                size: 5,
+                sha256: [0xab; 32],
+            }),
         })
     );
 }
@@ -71,5 +76,24 @@ fn versions_compare_as_numbers() {
     assert!(Version::parse("0.10.0") > Version::parse("0.9.9"));
     for bad in ["", "1.2", "1.2.3.4", "1.2.x", "+1.2.3", "1.2.3-beta", " 1.2.3"] {
         assert_eq!(Version::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn file_names_that_could_change_the_address_are_refused() {
+    let file = |name: &str, sha256: &str| {
+        asset(&File {
+            name: name.into(),
+            size: 1,
+            sha256: sha256.into(),
+        })
+    };
+    let hash = "0".repeat(64);
+    assert!(file("a-1.2.3.tar.gz", &hash).is_some());
+    for name in ["", "../x", "a/b", ".hidden", "a?b", "a#b", "a b", "%2e%2e"] {
+        assert!(file(name, &hash).is_none(), "{name:?}");
+    }
+    for bad in ["", "zz", &"g".repeat(64), &"é".repeat(32)] {
+        assert!(file("a", bad).is_none());
     }
 }

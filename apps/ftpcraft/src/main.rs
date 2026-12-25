@@ -9,6 +9,23 @@
 
 use ftpcraft_ui_egui::{FtpCraftApp, Lang, Options, ThemeMode};
 
+/// The start options that should survive an update.
+fn keep_args() -> Vec<std::ffi::OsString> {
+    let mut kept = Vec::new();
+    let mut args = std::env::args_os().skip(1);
+    while let Some(a) = args.next() {
+        match a.to_str() {
+            Some("--native-frame") => kept.push(a),
+            Some("--lang" | "--theme" | "--control") => {
+                kept.push(a);
+                kept.extend(args.next());
+            }
+            _ => {}
+        }
+    }
+    kept
+}
+
 fn main() -> eframe::Result {
     let mut opts = Options::default();
     let mut size = [1440.0_f32, 900.0];
@@ -25,6 +42,23 @@ fn main() -> eframe::Result {
             "--scene" => opts.scene = args.next(),
             "--native-frame" => opts.native_frame = true,
             "--demo" => opts.demo = true,
+            "--version" => {
+                // The updater checks this line before it installs a new version.
+                println!("ftpcraft {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            ftpcraft_ui_egui::selfupdate::CONFIRM_ARG => {
+                opts.update_confirm = args.next().map(Into::into);
+                if let Some(path) = &opts.update_confirm {
+                    ftpcraft_ui_egui::selfupdate::announce(path);
+                    // A test build that fails right after an update, to see the way back.
+                    #[cfg(feature = "update-test")]
+                    if option_env!("FTPCRAFT_TEST_CRASH").is_some() {
+                        std::process::exit(1);
+                    }
+                }
+            }
+            ftpcraft_ui_egui::selfupdate::FAILED_ARG => opts.update_failed = true,
             "--write-icon" => {
                 let path = args.next().unwrap_or_else(|| "ftpcraft.png".into());
                 return match ftpcraft_ui_egui::app_icon::write_icon(std::path::Path::new(&path), 512) {
@@ -80,9 +114,17 @@ fn main() -> eframe::Result {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(
+    let handover = opts.handover.clone();
+    let result = eframe::run_native(
         "FTPCraft",
         native,
         Box::new(move |cc| Ok(Box::new(FtpCraftApp::new(cc, opts)))),
-    )
+    );
+    // The window is gone and everything is closed: now the apps can be exchanged.
+    let staged = handover.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(staged) = staged {
+        // The new version gets the same options.
+        ftpcraft_ui_egui::selfupdate::apply(staged, &keep_args());
+    }
+    result
 }

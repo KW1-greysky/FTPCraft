@@ -91,6 +91,8 @@ fn can_check_updates(s: &Session) -> std::result::Result<(), String> {
         Err(tr("First answer the update question in the FTPCraft window").into())
     } else if s.update_running() {
         Err(tr("Already checking").into())
+    } else if s.update_installing() {
+        Err(tr("An update is being installed").into())
     } else {
         Ok(())
     }

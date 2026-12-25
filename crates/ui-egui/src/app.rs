@@ -34,6 +34,8 @@ pub enum Dialog {
     UpdateConsent,
     /// What the newer release brings.
     Update,
+    /// The previous version is back; stays until the user closes it.
+    UpdateFailed,
     /// `retry` is the command (and params) to run again with `trust` set.
     HostKey {
         retry: (String, Json),
@@ -429,6 +431,10 @@ pub struct App {
     pub seen_tab: u32,
     /// Text lines or picture of the open quick preview.
     pub(crate) preview_view: Option<crate::preview::View>,
+    /// Just updated and not yet confirmed to the previous version: save nothing.
+    pub unconfirmed: bool,
+    /// Filled when the app closes to install an update.
+    pub handover: crate::Handover,
 }
 
 impl App {
@@ -469,6 +475,8 @@ impl App {
             saved_prefs: Json::Null,
             seen_tab: 0,
             preview_view: None,
+            unconfirmed: false,
+            handover: Default::default(),
         }
     }
 
@@ -541,6 +549,9 @@ impl App {
 
     /// Save GUI preferences when they changed (not in demo mode).
     pub fn save_ui_prefs(&mut self) {
+        if self.unconfirmed {
+            return;
+        }
         if self.s.demo {
             return;
         }
@@ -626,6 +637,20 @@ impl App {
         if v.get("queued").and_then(Json::as_u64).is_some_and(|n| n > 0) {
             self.tab = BottomTab::Queue;
             self.queue_open = true;
+        }
+    }
+
+    /// Close the window so the downloaded version can take this one's place.
+    pub fn restart_for_update(&mut self) {
+        let Some(staged) = self.s.update_take_staged() else {
+            return;
+        };
+        if let Ok(mut slot) = self.handover.lock() {
+            *slot = Some(staged);
+            // The user chose to restart, knowing what gets lost.
+            self.quit_confirmed = true;
+            self.quit_requested = true;
+            self.dialog = None;
         }
     }
 
@@ -730,6 +755,17 @@ impl App {
                 Event::Error { message } => self.notice = Some((message, self.s.now + 10.0)),
                 Event::Notice { message } => self.notify(message),
                 // Never over another dialog; the settings still offer it.
+                Event::UpdateReady => {
+                    // Restart at once only while the user is still looking at the progress and
+                    // nothing gets lost. Over another dialog nothing happens; the settings
+                    // still offer the restart.
+                    let watching = matches!(self.dialog, Some(Dialog::Update));
+                    if watching && self.s.update_at_risk() == (0, 0) && !self.s.update_server_work() {
+                        self.restart_for_update();
+                    } else if matches!(self.dialog, None | Some(Dialog::Update | Dialog::Settings)) {
+                        self.dialog = Some(Dialog::Update);
+                    }
+                }
                 Event::UpdateAvailable => {
                     if matches!(self.dialog, None | Some(Dialog::Settings)) {
                         self.dialog = Some(Dialog::Update);
@@ -961,6 +997,7 @@ impl App {
         let dialog = self.dialog.as_ref().map(|d| match d {
             Dialog::UpdateConsent => "updateConsent",
             Dialog::Update => "update",
+            Dialog::UpdateFailed => "updateFailed",
             Dialog::HostKey { .. } => "hostKey",
             Dialog::Password { .. } => "password",
             Dialog::VaultUnlock { .. } => "vaultUnlock",
@@ -1004,7 +1041,13 @@ impl App {
         ftpcraft_engine::demo::scene(&mut self.s, scene);
         match scene {
             "updateconsent" => self.dialog = Some(Dialog::UpdateConsent),
-            "update" => {
+            "updatefailed" => self.dialog = Some(Dialog::UpdateFailed),
+            "update" | "updateloading" | "updateready" => {
+                self.s.update.install = match scene {
+                    "updateloading" => ftpcraft_engine::InstallStatus::Downloading { done: 6, total: 10 },
+                    "updateready" => ftpcraft_engine::InstallStatus::Ready,
+                    _ => ftpcraft_engine::InstallStatus::None,
+                };
                 self.s.update.status = ftpcraft_engine::UpdateStatus::Available {
                     version: "9.9.9".into(),
                     date: "2026-01-31".into(),

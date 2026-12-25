@@ -3,8 +3,12 @@
 //! Nothing is asked from GitHub until the user answered the question. Answering is deliberately
 //! not a command (see AGENTS.md), so scripts and agents cannot do it.
 
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use ftpcraft_update::install::{self, InstallError, Staged};
 use ftpcraft_update::{Error, Release, Version};
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +47,29 @@ pub enum UpdateStatus {
     },
 }
 
+/// Downloading and checking the new version (window only, never a command).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum InstallStatus {
+    #[default]
+    None,
+    Downloading {
+        done: u64,
+        total: u64,
+    },
+    /// Checked; the app has to close to finish.
+    Ready,
+    Failed {
+        message: String,
+    },
+}
+
+struct Download {
+    result: Receiver<std::result::Result<Staged, InstallError>>,
+    done: Arc<AtomicU64>,
+    cancel: Arc<AtomicBool>,
+}
+
 type Answer = std::result::Result<Release, Error>;
 
 #[derive(Default)]
@@ -51,6 +78,13 @@ pub struct Updater {
     pub status: UpdateStatus,
     /// The running check, and whether the user asked for it.
     running: Option<(Receiver<Answer>, bool)>,
+    /// The newer release that was found.
+    release: Option<Release>,
+    /// The app bundle this build may replace; set by the window at start.
+    pub app: Option<PathBuf>,
+    pub install: InstallStatus,
+    download: Option<Download>,
+    staged: Option<Staged>,
 }
 
 fn now() -> i64 {
@@ -60,6 +94,19 @@ fn now() -> i64 {
 fn due(last: Option<i64>, now: i64) -> bool {
     // A time in the future (clock was wrong) must not stop the checks.
     last.is_none_or(|t| t > now || now - t >= INTERVAL)
+}
+
+fn describe_install(error: &InstallError) -> String {
+    match error {
+        InstallError::Io(detail) => trf("The update could not be written: {detail}", &[("detail", detail)]),
+        InstallError::Network(detail) => trf("The download failed: {detail}", &[("detail", detail)]),
+        InstallError::Cancelled => tr("The download was cancelled").into(),
+        InstallError::Mismatch => tr("The downloaded file does not match the signed information").into(),
+        InstallError::Archive => tr("The downloaded archive is not a clean FTPCraft app").into(),
+        InstallError::Broken => tr("The new version does not pass the check on this computer").into(),
+        InstallError::Busy => tr("Another FTPCraft window is installing an update").into(),
+        InstallError::AlreadyThere => tr("This or a newer version is already installed").into(),
+    }
 }
 
 fn describe(error: &Error) -> String {
@@ -99,7 +146,8 @@ impl Session {
     }
 
     pub(crate) fn update_start(&mut self, manual: bool) {
-        if self.update_running() {
+        // A new answer must not take away the progress or the restart of an installation.
+        if self.update_running() || self.update_installing() {
             return;
         }
         let (tx, rx) = channel();
@@ -158,6 +206,7 @@ impl Session {
                         LogKind::Info,
                         trf("FTPCraft {version} is available", &[("version", &version)]),
                     );
+                    self.update.release = Some(release.clone());
                     self.update.status = UpdateStatus::Available {
                         version,
                         date: release.date,
@@ -176,6 +225,127 @@ impl Session {
             }
         }
         self.save_update_prefs();
+    }
+
+    /// The found release can be installed by this very app.
+    pub fn update_can_install(&self) -> bool {
+        self.update.app.is_some()
+            && self.store.is_some()
+            && self.update.release.as_ref().is_some_and(|r| r.mac.is_some())
+    }
+
+    /// What a restart would lose: queue entries (also paused ones) and edits not uploaded.
+    pub fn update_at_risk(&self) -> (usize, usize) {
+        let queued = self
+            .transfers
+            .iter()
+            .filter(|t| matches!(t.state, TState::Queued | TState::Running | TState::Paused))
+            .count();
+        (queued, self.unsaved_edits())
+    }
+
+    /// Something is being done on a server right now (listing, connecting, renaming …).
+    pub fn update_server_work(&self) -> bool {
+        self.all_tabs().any(Tab::busy)
+    }
+
+    /// A download is running or a checked version waits for the restart.
+    pub fn update_installing(&self) -> bool {
+        self.update.download.is_some() || self.update.staged.is_some()
+    }
+
+    /// Download and check the found release. The window only: deliberately not a command.
+    pub fn update_install(&mut self) {
+        if self.update_installing() || !self.update_can_install() {
+            return;
+        }
+        let (Some(app), Some(config), Some(release)) = (
+            self.update.app.clone(),
+            self.store.as_ref().map(|s| s.dir().to_path_buf()),
+            self.update.release.clone(),
+        ) else {
+            return;
+        };
+        let Some(asset) = release.mac else { return };
+        let (tx, result) = channel();
+        let done = Arc::new(AtomicU64::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (thread_done, thread_cancel, version, total) = (done.clone(), cancel.clone(), release.version, asset.size);
+        let spawned = std::thread::Builder::new()
+            .name("update-download".into())
+            .spawn(move || {
+                let staged = ftpcraft_update::download(version, &asset)
+                    .map_err(|e| InstallError::Network(format!("{e:?}")))
+                    .and_then(|mut body| install::receive(&asset, &mut body, &thread_done, &thread_cancel))
+                    .and_then(|bytes| {
+                        install::stage(&app, &config, version, &asset, &bytes, &thread_cancel, |new| {
+                            install::check_bundle(new, version)
+                        })
+                    });
+                // If nobody listens any more, dropping the result removes the files.
+                let _ = tx.send(staged);
+            });
+        match spawned {
+            Ok(_) => {
+                self.update.install = InstallStatus::Downloading { done: 0, total };
+                self.update.download = Some(Download { result, done, cancel });
+            }
+            Err(e) => self.update_install_failed(&InstallError::Io(e.to_string())),
+        }
+    }
+
+    /// Takes effect at once, even if the connection hangs: the thread is left to notice on
+    /// its own, and whatever it still produces is thrown away (and so removed).
+    pub fn update_cancel(&mut self) {
+        if let Some(d) = self.update.download.take() {
+            d.cancel.store(true, Ordering::Relaxed);
+            self.update.install = InstallStatus::None;
+        }
+    }
+
+    /// Give up a downloaded version (its files are removed).
+    pub fn update_discard(&mut self) {
+        self.update.staged = None;
+        self.update.install = InstallStatus::None;
+    }
+
+    /// Hand the checked version to whoever exchanges the apps after the window closed.
+    pub fn update_take_staged(&mut self) -> Option<Staged> {
+        self.update.staged.take()
+    }
+
+    pub(crate) fn update_downloading(&self) -> bool {
+        self.update.download.is_some()
+    }
+
+    fn update_install_failed(&mut self, error: &InstallError) {
+        let message = describe_install(error);
+        self.log(LogKind::Error, message.clone());
+        self.update.install = InstallStatus::Failed { message };
+    }
+
+    pub(crate) fn poll_download(&mut self) {
+        let Some(d) = &self.update.download else { return };
+        let answer = match d.result.try_recv() {
+            Ok(a) => a,
+            Err(TryRecvError::Empty) => {
+                if let InstallStatus::Downloading { done, .. } = &mut self.update.install {
+                    *done = d.done.load(Ordering::Relaxed);
+                }
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(InstallError::Network(tr("The check stopped").into())),
+        };
+        self.update.download = None;
+        match answer {
+            Ok(staged) => {
+                self.update.staged = Some(staged);
+                self.update.install = InstallStatus::Ready;
+                self.events.push(Event::UpdateReady);
+            }
+            Err(InstallError::Cancelled) => self.update.install = InstallStatus::None,
+            Err(e) => self.update_install_failed(&e),
+        }
     }
 
     pub(crate) fn save_update_prefs(&mut self) {
@@ -200,6 +370,7 @@ mod tests {
             version: Version::parse(version).unwrap_or(Version([0; 3])),
             date: String::new(),
             notes: "notes".into(),
+            mac: None,
         })
     }
 
@@ -260,5 +431,22 @@ mod tests {
         s.update.prefs.consent = None;
         assert!(s.execute("update.check", &json!({})).is_err());
         assert!(!s.update_running());
+    }
+
+    #[test]
+    fn a_restart_counts_paused_entries_too() {
+        let mut s = crate::demo::session();
+        crate::demo::scene(&mut s, "main");
+        let (queued, _) = s.update_at_risk();
+        assert!(queued > 0, "the demo queue is paused");
+    }
+
+    #[test]
+    fn nothing_is_installed_without_a_place_for_it() {
+        let mut s = crate::demo::session();
+        s.update_finished(release("9.0.0"), true, "0.9.0");
+        assert!(!s.update_can_install());
+        s.update_install();
+        assert_eq!(s.update.install, InstallStatus::None);
     }
 }
