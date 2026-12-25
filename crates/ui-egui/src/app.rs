@@ -396,6 +396,9 @@ pub struct App {
     pub drag: Option<Drag>,
     /// A tab being dragged to a new place in the tab bar.
     pub tab_drag: Option<TabDrag>,
+    pub(crate) swipe: crate::swipe::Swipe,
+    /// A swipe on the trackpad in this frame.
+    pub(crate) swiped: Option<crate::swipe::Swiped>,
     pub notice: Option<(String, f64)>,
     pub quit_requested: bool,
     /// The user agreed to quit although edited files have unsaved changes.
@@ -446,6 +449,8 @@ impl App {
             queue_open: true,
             drag: None,
             tab_drag: None,
+            swipe: Default::default(),
+            swiped: None,
             notice: None,
             quit_requested: false,
             quit_confirmed: false,

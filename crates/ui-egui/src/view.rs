@@ -12,6 +12,7 @@ use ftpcraft_i18n::{fmt_datetime, fmt_duration, fmt_size, fmt_time, tr, trf};
 use serde_json::json;
 
 use crate::app::{App, BottomTab, Drag, MENUS, command_meta, shortcut_text};
+use crate::swipe::Swiped;
 use crate::icons::{self, Icon};
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets;
@@ -57,6 +58,7 @@ impl App {
         self.handle_events();
         self.shortcuts(ui);
         self.follow_tab_switch();
+        self.swiped = ui.input(|i| self.swipe.update(&i.events));
         self.external_drop(ui);
         if self.custom_frame {
             self.window_frame(ui);
@@ -462,18 +464,19 @@ impl App {
         }
     }
 
-    /// The back and forward buttons of a mouse go through the history of the pane under the
-    /// pointer (issue #7). Not while something lies over the panes or a drag is going on.
+    /// The back and forward buttons of a mouse, and swipes on a trackpad, go through the
+    /// history of the pane under the pointer (issue #7). Not while something lies over the panes or a drag is going on.
     fn mouse_history(&mut self, ui: &Ui, side: Side, pane: Rect) {
         if self.dialog.is_some() || self.palette.is_some() || self.s.preview.is_some() || self.drag.is_some() {
             return;
         }
+        let swiped = self.swiped;
         let command = ui.input(|i| {
             if !i.pointer.interact_pos().is_some_and(|p| pane.contains(p)) {
                 None
-            } else if i.pointer.button_pressed(egui::PointerButton::Extra1) {
+            } else if i.pointer.button_pressed(egui::PointerButton::Extra1) || swiped == Some(Swiped::Back) {
                 Some("pane.back")
-            } else if i.pointer.button_pressed(egui::PointerButton::Extra2) {
+            } else if i.pointer.button_pressed(egui::PointerButton::Extra2) || swiped == Some(Swiped::Forward) {
                 Some("pane.forward")
             } else {
                 None

@@ -716,6 +716,29 @@ fn mouse_buttons_go_back_and_forward() {
     assert_eq!(path(&h, Side::Local), start[0]);
     click_at(&mut h, points[0], Extra1);
     assert_eq!(path(&h, Side::Local), start[0], "nothing further back");
+
+    // The same with two fingers on a trackpad: left is forward, right is back.
+    let swipe = |h: &mut Harness<'static, App>, x: f32| {
+        use egui::TouchPhase::{End, Move, Start};
+        for (x, phase) in [(0.0, Start), (x, Move), (x, Move), (x, Move), (0.0, End)] {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(x, 0.0),
+                phase,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+        }
+    };
+    swipe(&mut h, -40.0);
+    assert_eq!(path(&h, Side::Local), inside[0]);
+    h.state_mut().dialog = Some(Dialog::About);
+    swipe(&mut h, 40.0);
+    assert_eq!(path(&h, Side::Local), inside[0], "blocked by the dialog");
+    h.state_mut().dialog = None;
+    swipe(&mut h, 40.0);
+    assert_eq!(path(&h, Side::Local), start[0]);
 }
 
 /// Issue #6: right click on a waiting transfer sets its priority; the list shows the order in
