@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (unveröffentlicht)
+## 0.9.0 (2026-12-25)
 
 - **Zurück und Vor mit den Zusatztasten der Maus** (Issue #7): wirkt in dem Fenster, über dem der Mauszeiger steht. Auf dem Mac auch durch Wischen mit zwei Fingern auf dem Touchpad: nach rechts zurück, nach links vor. Gibt es kein Zurück mehr, geht es eine Ebene höher, bis zum obersten Ordner; ebenso mit Alt+←.
 - **Priorität in der Warteschlange** (Issue #6): Rechtsklick auf eine Übertragung → Hoch, Normal oder Niedrig. Wartende Übertragungen starten in dieser Reihenfolge, und so zeigt sie auch die Liste. Laufende werden nicht unterbrochen. Befehl `queue.setPriority {id, priority}`.
