@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 (2026-12-26)
+
+- Behoben (Issue #13): Das Feld zum Eintippen eines Pfads ließ sich nicht verlassen. Enter öffnet jetzt den Pfad; ein Klick daneben oder Escape schließt das Feld.
+
 ## 0.10.0 (2026-12-25)
 
 - **Updates:** FTPCraft sagt, wenn es eine neue Version gibt, und zeigt, was sie bringt. Beim ersten Start fragt die App, ob sie einmal am Tag bei GitHub nachsehen darf; in den Einstellungen gibt es dazu den Schalter und „Jetzt suchen“. Befehle `update.check`, `update.status`, `update.skip`.

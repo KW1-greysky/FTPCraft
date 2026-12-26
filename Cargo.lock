@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "eframe",
  "embed-resource",
@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-cli"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "ftpcraft-core",
  "ftpcraft-engine",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-core"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "jiff",
  "serde",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-engine"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1682,14 +1682,14 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-i18n"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "ftpcraft-mcp"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "ftpcraft-core",
  "ftpcraft-engine",
@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-protocol"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "ftpcraft-core",
  "ftpcraft-i18n",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-ui-egui"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "eframe",
  "egui",
@@ -1737,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-update"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "flate2",
  "minisign-verify",
@@ -1753,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "ftpcraft-vfs"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "ftpcraft-core",
  "jiff",
