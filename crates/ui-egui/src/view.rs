@@ -1817,7 +1817,11 @@ impl App {
                     .desired_width(width)
                     .font(egui::TextStyle::Monospace),
             );
-            r.request_focus();
+            // Only when it opens: asking every frame would take the focus right back after
+            // Enter or a click elsewhere.
+            if !r.lost_focus() && !ui.memory(|m| m.had_focus_last_frame(r.id)) {
+                r.request_focus();
+            }
             if r.lost_focus() {
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
                     self.exec("pane.open", json!({"side": side, "path": text}));

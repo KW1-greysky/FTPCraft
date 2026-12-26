@@ -804,3 +804,43 @@ fn queue_rows_offer_a_priority() {
     click_at(&mut h, after.right_center() - egui::vec2(22.0, 0.0), egui::PointerButton::Primary);
     assert!(robots(&h).is_none(), "cancelled with its button");
 }
+
+/// Issue #13: the typed path field closes on Enter (and opens the path), on a click elsewhere
+/// and on Escape.
+#[test]
+fn path_field_lets_go_of_focus() {
+    let mut h = harness();
+    steps(&mut h, 3);
+    let id = egui::Id::unique(("path_edit_text", Side::Local as u8));
+    let start = h.state().s.tab.local.path.clone();
+    let assets = start.join("assets").map(|p| p.to_string()).unwrap_or_default();
+    let open = |h: &mut Harness<'static, App>, text: &str| {
+        h.ctx.data_mut(|d| d.insert_temp(id, text.to_string()));
+        steps(h, 3);
+        assert!(h.ctx.memory(|m| m.focused()).is_some(), "the field takes focus");
+    };
+    let editing = |h: &Harness<'static, App>| h.ctx.data(|d| d.get_temp::<String>(id)).is_some();
+
+    open(&mut h, &assets);
+    h.key_press(Key::Enter);
+    steps(&mut h, 3);
+    assert!(!editing(&h), "Enter closes the field");
+    assert_eq!(h.state().s.tab.local.path.to_string(), assets);
+
+    open(&mut h, &start.to_string());
+    let outside = h
+        .get_all_by_label("Parent folder")
+        .map(|n| n.rect().center())
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap_or_default();
+    click_at(&mut h, outside, egui::PointerButton::Primary);
+    steps(&mut h, 3);
+    assert!(!editing(&h), "a click elsewhere closes the field");
+    assert_eq!(h.state().s.tab.local.path.to_string(), assets, "without opening the text");
+
+    open(&mut h, &start.to_string());
+    h.key_press(Key::Escape);
+    steps(&mut h, 3);
+    assert!(!editing(&h), "Escape closes the field");
+    assert_eq!(h.state().s.tab.local.path.to_string(), assets);
+}
