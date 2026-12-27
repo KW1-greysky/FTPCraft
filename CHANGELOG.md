@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 (2026-12-27)
+
+- **Mac: Die Menüs stehen oben in der Menüleiste**, mit App-Menü und „Fenster“. Logo und Name im Fenster entfallen dort. Windows und Linux bleiben, wie sie waren.
+- **„Nach Updates suchen …“** steht jetzt im Hilfe-Menü (auf dem Mac auch im App-Menü), nicht mehr nur in den Einstellungen. Ist die Frage zur Update-Suche noch offen, wird erst auf „Jetzt suchen“ bei GitHub nachgesehen.
+- **Beenden während einer Löschung** fragt jetzt nach.
+- Dialoge haben fettere Überschriften ohne Symbol.
+
 ## 0.10.1 (2026-12-26)
 
 - Behoben (Issue #13): Das Feld zum Eintippen eines Pfads ließ sich nicht verlassen. Enter öffnet jetzt den Pfad; ein Klick daneben oder Escape schließt das Feld.
