@@ -136,6 +136,8 @@ pub enum Dialog {
     /// Quit although edited files have changes that are not on the server?
     QuitUnsaved {
         count: usize,
+        /// Deletions that have not finished.
+        deletes: usize,
     },
     /// Choose direction and options, then compare (`sync.plan`).
     SyncSetup {
@@ -673,16 +675,26 @@ impl App {
         }
     }
 
+    /// Deletions still waiting or running: quitting would leave them half done.
+    fn running_deletes(&self) -> usize {
+        self.s
+            .transfers
+            .iter()
+            .filter(|t| t.delete.is_some() && matches!(t.state, TState::Queued | TState::Running))
+            .count()
+    }
+
     /// The window is about to close: ask first if edited files have unsaved changes.
     /// Returns true if closing may go on.
     pub fn may_quit(&mut self) -> bool {
         let count = self.s.unsaved_edits();
+        let deletes = self.running_deletes();
         // The demo has no real files to lose (and screenshots must be able to close).
-        if count == 0 || self.quit_confirmed || self.s.demo {
+        if (count == 0 && deletes == 0) || self.quit_confirmed || self.s.demo {
             return true;
         }
         self.quit_requested = false;
-        self.dialog = Some(Dialog::QuitUnsaved { count });
+        self.dialog = Some(Dialog::QuitUnsaved { count, deletes });
         false
     }
 
@@ -1062,6 +1074,9 @@ impl App {
         ftpcraft_engine::demo::scene(&mut self.s, scene);
         match scene {
             "updates" => self.run("app.updates"),
+            "quit" => {
+                self.dialog = Some(Dialog::QuitUnsaved { count: 2, deletes: 1 });
+            }
             "updateconsent" => self.dialog = Some(Dialog::UpdateConsent),
             "updatefailed" => self.dialog = Some(Dialog::UpdateFailed),
             "update" | "updateloading" | "updateready" => {
@@ -1340,6 +1355,15 @@ mod tests {
         app.run("app.updates");
         assert!(matches!(app.dialog, Some(Dialog::Updates)));
         assert_eq!(app.s.update.prefs.consent, None);
+    }
+
+    #[test]
+    fn only_unfinished_deletions_hold_up_quitting() {
+        let mut app = App::new(ftpcraft_engine::demo::session(), ThemeMode::Dark, Lang::En);
+        assert_eq!(app.running_deletes(), 0);
+        // One running, one finished and one failed deletion.
+        app.apply_scene("jobs");
+        assert_eq!(app.running_deletes(), 1);
     }
 
     #[test]
