@@ -534,11 +534,15 @@ impl App {
             w.open.bg_stroke = Stroke::NONE;
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.spacing_mut().button_padding.x = 8.0;
-            logo(ui, t);
-            ui.add_space(6.0);
-            ui.label(RichText::new("FTPCraft").strong().size(14.0));
-            ui.add_space(12.0);
-            for (menu, ids) in MENUS {
+            // With the system menu bar, macOS already shows the app's name there.
+            if !self.native_menu {
+                logo(ui, t);
+                ui.add_space(6.0);
+                ui.label(RichText::new("FTPCraft").strong().size(14.0));
+                ui.add_space(12.0);
+            }
+            let in_window = if self.native_menu { &[][..] } else { MENUS };
+            for (menu, ids) in in_window {
                 ui.menu_button(RichText::new(tr(menu)).color(t.text_muted), |ui| {
                     ui.set_min_width(240.0);
                     for id in *ids {

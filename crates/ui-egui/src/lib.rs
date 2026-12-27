@@ -7,6 +7,8 @@ pub mod control;
 mod dialogs;
 pub mod pairs;
 pub mod icons;
+#[cfg(target_os = "macos")]
+mod macmenu;
 mod preview;
 mod swipe;
 pub mod theme;
@@ -59,6 +61,8 @@ pub struct FtpCraftApp {
     frame: u64,
     update_confirm: Option<PathBuf>,
     cleanup_due: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    menu: Option<macmenu::MacMenu>,
 }
 
 struct Shot {
@@ -95,6 +99,8 @@ impl FtpCraftApp {
             }
             app.s.update_autocheck();
         }
+        #[cfg(target_os = "macos")]
+        let screenshots = opts.screenshot.is_some();
         let shot = opts.screenshot.map(|path| Shot {
             path,
             requested: false,
@@ -120,7 +126,18 @@ impl FtpCraftApp {
         // Old versions are only removed once this window has shown that it works, and never
         // right after an update: the previous version is still needed then.
         let cleanup_due = opts.update_confirm.is_none().then(|| app.s.update.app.clone()).flatten();
+        // Screenshots show the menus inside the window, as on the other systems.
+        #[cfg(target_os = "macos")]
+        let menu = (!screenshots)
+            .then(|| macmenu::MacMenu::install(&cc.egui_ctx, app.lang))
+            .and_then(|m| m.map_err(|e| eprintln!("menu: {e}")).ok());
+        #[cfg(target_os = "macos")]
+        {
+            app.native_menu = menu.is_some();
+        }
         Self {
+            #[cfg(target_os = "macos")]
+            menu,
             cleanup_due,
             update_confirm: opts.update_confirm,
             app,
@@ -198,6 +215,24 @@ impl FtpCraftApp {
 }
 
 impl eframe::App for FtpCraftApp {
+    /// Also runs while the window is minimized or hidden, where the menu bar still works.
+    #[cfg(target_os = "macos")]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let Some(menu) = &self.menu else { return };
+        let chosen = menu.chosen(&self.app);
+        if chosen.is_empty() || self.update_confirm.is_some() {
+            return;
+        }
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        for id in chosen {
+            self.app.run(id);
+        }
+        ctx.request_repaint();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame += 1;
         // "It works" needs one whole frame drawn before: this is at least the second.
@@ -219,6 +254,10 @@ impl eframe::App for FtpCraftApp {
             self.handle_control(ui.ctx());
         }
         self.app.show(ui);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.menu {
+            menu.sync(&self.app);
+        }
 
         if let Some(shot) = &mut self.shot {
             let ctx = ui.ctx().clone();
