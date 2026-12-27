@@ -30,6 +30,8 @@ pub struct SiteDraft {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    /// The update settings on their own, opened from the Help menu.
+    Updates,
     /// Asked once: may FTPCraft look for updates on its own?
     UpdateConsent,
     /// What the newer release brings.
@@ -240,6 +242,7 @@ const fn u(id: &'static str, label: &'static str, shortcut: Option<&'static str>
 pub static UI_COMMANDS: &[UiCommand] = &[
     u("app.palette", "Search commands…", Some("Cmd+K")),
     u("app.settings", "Settings…", Some("Cmd+,")),
+    u("app.updates", "Check for updates…", None),
     u("app.about", "About FTPCraft", None),
     u("app.quit", "Quit", Some("Cmd+Q")),
     u("site.new", "New server…", Some("Cmd+N")),
@@ -328,7 +331,7 @@ pub static MENUS: &[(&str, &[&str])] = &[
             "view.themeDark",
         ],
     ),
-    ("Help", &["app.palette", "app.about"]),
+    ("Help", &["app.palette", "-", "app.updates", "app.about"]),
 ];
 
 /// English label and shortcut of any command id.
@@ -413,6 +416,8 @@ pub struct App {
     pub exclude_buf: Option<String>,
     /// Draw our own title bar and window controls instead of the system frame.
     pub custom_frame: bool,
+    /// The menus are in the system menu bar (macOS), not inside the window.
+    pub native_menu: bool,
     /// Measured width of the quick-connect card, used to centre it.
     pub qc_width: f32,
     /// Keyboard cursor per pane (local, remote): the row arrow keys move from.
@@ -465,6 +470,7 @@ impl App {
             quit_requested: false,
             quit_confirmed: false,
             exclude_buf: None,
+            native_menu: false,
             custom_frame: true,
             qc_width: 0.0,
             cursor: [None, None],
@@ -654,6 +660,19 @@ impl App {
         }
     }
 
+    /// Help > Check for updates. Looks at once only if the update question was answered:
+    /// this command is also reachable from the control channel, which must not answer it.
+    fn show_updates(&mut self) {
+        if matches!(self.s.update.status, ftpcraft_engine::UpdateStatus::Available { .. }) {
+            self.dialog = Some(Dialog::Update);
+            return;
+        }
+        self.dialog = Some(Dialog::Updates);
+        if self.enabled("update.check") {
+            self.exec("update.check", json!({}));
+        }
+    }
+
     /// The window is about to close: ask first if edited files have unsaved changes.
     /// Returns true if closing may go on.
     pub fn may_quit(&mut self) -> bool {
@@ -767,7 +786,7 @@ impl App {
                     }
                 }
                 Event::UpdateAvailable => {
-                    if matches!(self.dialog, None | Some(Dialog::Settings)) {
+                    if matches!(self.dialog, None | Some(Dialog::Settings | Dialog::Updates)) {
                         self.dialog = Some(Dialog::Update);
                     }
                 }
@@ -800,6 +819,7 @@ impl App {
         match id {
             "app.palette" => self.palette = Some(Palette::default()),
             "app.settings" => self.dialog = Some(Dialog::Settings),
+            "app.updates" => self.show_updates(),
             "app.about" => self.dialog = Some(Dialog::About),
             "app.quit" => self.quit_requested = true,
             "site.importFileZilla" => {
@@ -995,6 +1015,7 @@ impl App {
     /// What the window shows right now (for the control channel).
     pub fn state_json(&self) -> Json {
         let dialog = self.dialog.as_ref().map(|d| match d {
+            Dialog::Updates => "updates",
             Dialog::UpdateConsent => "updateConsent",
             Dialog::Update => "update",
             Dialog::UpdateFailed => "updateFailed",
@@ -1040,6 +1061,7 @@ impl App {
     pub fn apply_scene(&mut self, scene: &str) {
         ftpcraft_engine::demo::scene(&mut self.s, scene);
         match scene {
+            "updates" => self.run("app.updates"),
             "updateconsent" => self.dialog = Some(Dialog::UpdateConsent),
             "updatefailed" => self.dialog = Some(Dialog::UpdateFailed),
             "update" | "updateloading" | "updateready" => {
@@ -1310,6 +1332,14 @@ mod tests {
                 assert!(command_meta(id).is_some(), "menu entry {id} has no command");
             }
         }
+    }
+
+    #[test]
+    fn check_for_updates_opens_without_answering_the_question() {
+        let mut app = App::new(ftpcraft_engine::demo::session(), ThemeMode::Dark, Lang::En);
+        app.run("app.updates");
+        assert!(matches!(app.dialog, Some(Dialog::Updates)));
+        assert_eq!(app.s.update.prefs.consent, None);
     }
 
     #[test]

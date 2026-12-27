@@ -153,7 +153,7 @@ impl App {
             };
             icons::show(ui, icon, 18.0, t.accent);
             ui.vertical(|ui| {
-                ui.label(RichText::new(&p.name).strong().size(15.0));
+                widgets::bold(ui, RichText::new(&p.name).size(15.0).color(t.text));
                 let place = match p.side {
                     Side::Local => tr("Local").to_string(),
                     Side::Remote => self

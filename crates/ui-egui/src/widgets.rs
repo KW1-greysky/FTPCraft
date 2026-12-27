@@ -101,3 +101,14 @@ pub fn section_label(ui: &mut Ui, t: &Tokens, text: &str) {
             .strong(),
     );
 }
+
+/// A headline. The bundled font has no bold face, and `strong()` only changes the colour: the
+/// text is painted a second time, slightly shifted.
+pub fn bold(ui: &mut Ui, text: RichText) {
+    let (pos, galley, response) = egui::Label::new(text).layout_in_ui(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, galley.text()));
+    let color = ui.visuals().text_color();
+    for shift in [0.0, 0.6] {
+        ui.painter().galley(pos + egui::vec2(shift, 0.0), galley.clone(), color);
+    }
+}

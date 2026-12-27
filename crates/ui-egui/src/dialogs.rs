@@ -54,6 +54,7 @@ impl App {
                 Dialog::Permissions { .. } => self.permissions(ui, t, &mut d),
                 Dialog::Settings => self.settings_dialog(ui, t),
                 Dialog::About => about(ui, t),
+                Dialog::Updates => self.updates_dialog(ui, t),
                 Dialog::UpdateConsent => self.update_consent(ui, t),
                 Dialog::Update => self.update_found(ui, t),
                 Dialog::UpdateFailed => update_failed(ui, t),
@@ -100,8 +101,6 @@ impl App {
         header(
             ui,
             t,
-            Icon::Key,
-            t.warning,
             if cert {
                 tr("Unknown certificate")
             } else {
@@ -183,7 +182,7 @@ impl App {
         } else {
             tr("Password")
         };
-        header(ui, t, Icon::Key, t.accent, title);
+        header(ui, t, title);
         ui.label(trf("{user} on {host}", &[("user", user), ("host", host)]));
         if *failed {
             let msg = if *passphrase {
@@ -240,7 +239,7 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(W_SMALL);
-        header(ui, t, Icon::Lock, t.accent, tr("Unlock password vault"));
+        header(ui, t, tr("Unlock password vault"));
         ui.label(widgets::muted(
             t,
             tr("Enter your master password to use the saved passwords."),
@@ -297,7 +296,7 @@ impl App {
         } else {
             tr("Create password vault")
         };
-        header(ui, t, Icon::Lock, t.accent, title);
+        header(ui, t, title);
         ui.label(tr(
             "Passwords are encrypted with a key derived from your master password (Argon2id, XChaCha20-Poly1305).",
         ));
@@ -384,8 +383,6 @@ impl App {
         header(
             ui,
             t,
-            Icon::Server,
-            t.accent,
             if draft.is_new {
                 tr("New server")
             } else {
@@ -591,8 +588,6 @@ impl App {
         header(
             ui,
             t,
-            Icon::Trash,
-            t.danger,
             &trf("Delete server “{name}”?", &[("name", name)]),
         );
         ui.label(widgets::muted(
@@ -628,7 +623,7 @@ impl App {
         };
         let side = *side;
         ui.set_width(W_MEDIUM);
-        header(ui, t, Icon::Warning, t.warning, tr("File already exists"));
+        header(ui, t, tr("File already exists"));
         let target_dir = match place {
             Some(p) => p.to.clone(),
             None => self.s.pane(side.other()).path.to_string(),
@@ -718,7 +713,7 @@ impl App {
         } else {
             trf("“{name}” was changed on the server", &[("name", name)])
         };
-        header(ui, t, Icon::Warning, t.warning, &title);
+        header(ui, t, &title);
         let text = if *deleted {
             trf(
                 "Since you opened it, someone deleted it on {server}. Your changes were not uploaded.",
@@ -764,7 +759,7 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(W_MEDIUM);
-        header(ui, t, Icon::Refresh, t.accent, tr("Synchronize folders"));
+        header(ui, t, tr("Synchronize folders"));
         let local = self.s.tab.local.path.to_string();
         let remote = self.s.tab.remote.path.to_string();
         egui::Grid::new("sync-folders")
@@ -859,8 +854,8 @@ impl App {
         };
         let pair = plan.pair.as_ref().map(|p| p.name.clone());
         match &pair {
-            Some(name) => header(ui, t, Icon::Upload, t.accent, &trf("Publish “{name}”", &[("name", name)])),
-            None => header(ui, t, Icon::Refresh, t.accent, tr("Sync preview")),
+            Some(name) => header(ui, t, &trf("Publish “{name}”", &[("name", name)])),
+            None => header(ui, t, tr("Sync preview")),
         }
         ui.label(widgets::muted(t, format!("{from}  »  {to}")));
         ui.add_space(8.0);
@@ -1072,7 +1067,7 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(720.0);
-        header(ui, t, Icon::Server, t.accent, tr("Import servers from FileZilla"));
+        header(ui, t, tr("Import servers from FileZilla"));
         ui.label(widgets::muted(
             t,
             tr("FileZilla keeps its servers in sitemanager.xml; an exported file works too."),
@@ -1231,8 +1226,6 @@ impl App {
         header(
             ui,
             t,
-            Icon::Warning,
-            t.warning,
             &trf("Stop editing “{name}”?", &[("name", name)]),
         );
         ui.label(tr(
@@ -1257,7 +1250,7 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(W_SMALL);
-        header(ui, t, Icon::Warning, t.warning, tr("Quit FTPCraft?"));
+        header(ui, t, tr("Quit FTPCraft?"));
         ui.label(trf(
             "{count} edited files have changes that are not on the server.",
             &[("count", &count.to_string())],
@@ -1296,7 +1289,7 @@ impl App {
             ),
             (_, Side::Local) => trf("Delete {count} items locally?", &[("count", &names.len().to_string())]),
         };
-        header(ui, t, Icon::Trash, t.danger, &title);
+        header(ui, t, &title);
         if names.len() > 1 {
             egui::Frame::new()
                 .fill(t.surface_alt)
@@ -1349,11 +1342,7 @@ impl App {
             _ => return Outcome::Close,
         };
         ui.set_width(W_SMALL);
-        let icon = match d {
-            Dialog::NewFolder { .. } => Icon::NewFolder,
-            _ => Icon::File,
-        };
-        header(ui, t, icon, t.accent, title);
+        header(ui, t, title);
         let text = match d {
             Dialog::Rename { new, .. } => new,
             Dialog::NewFolder { name, .. } | Dialog::NewFile { name, .. } => name,
@@ -1458,7 +1447,7 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(W_SMALL);
-        header(ui, t, Icon::Lock, t.accent, tr("Change permissions"));
+        header(ui, t, tr("Change permissions"));
         ui.label(widgets::muted(t, name.clone()));
         ui.add_space(8.0);
         let mut ticked = false;
@@ -1557,7 +1546,7 @@ impl App {
 
     fn update_consent(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
         ui.set_width(W_SMALL);
-        header(ui, t, Icon::Gear, t.accent, tr("Look for updates automatically?"));
+        header(ui, t, tr("Look for updates automatically?"));
         ui.label(tr(
             "FTPCraft can ask GitHub once a day whether there is a new version. GitHub then sees your IP address; nothing else about you is sent.",
         ));
@@ -1582,7 +1571,7 @@ impl App {
             return Outcome::Close;
         };
         ui.set_width(W_LARGE);
-        header(ui, t, Icon::Gear, t.accent, tr("Update available"));
+        header(ui, t, tr("Update available"));
         ui.label(trf("FTPCraft {version} is available", &[("version", &version)]));
         let current = trf("You have version {current}.", &[("current", Session::VERSION)]);
         ui.label(widgets::muted(t, format!("{current}  ·  {date}")));
@@ -1680,7 +1669,21 @@ impl App {
         );
     }
 
-    /// The "Updates" row of the settings.
+    fn updates_dialog(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
+        ui.set_width(W_SMALL);
+        header(ui, t, tr("Updates"));
+        ui.label(trf("You have version {current}.", &[("current", Session::VERSION)]));
+        self.update_settings(ui, t);
+        let mut out = Outcome::Keep;
+        footer(ui, |ui| {
+            if widgets::primary(ui, t, tr("Close")).clicked() {
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+
+    /// The "Updates" row of the settings, also shown by [`Self::updates_dialog`].
     fn update_settings(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.vertical(|ui| {
             let mut automatic = self.s.update.prefs.consent == Some(true);
@@ -1719,7 +1722,7 @@ impl App {
 
     fn settings_dialog(&mut self, ui: &mut Ui, t: &Tokens) -> Outcome {
         ui.set_width(W_LARGE);
-        header(ui, t, Icon::Gear, t.accent, tr("Settings"));
+        header(ui, t, tr("Settings"));
         let st = self.s.settings.clone();
         let mut parallel = st.parallel;
         let mut hidden = st.show_hidden;
@@ -1944,7 +1947,7 @@ impl App {
 
 fn update_failed(ui: &mut Ui, t: &Tokens) -> Outcome {
     ui.set_width(W_SMALL);
-    header(ui, t, Icon::Gear, t.accent, tr("Update failed"));
+    header(ui, t, tr("Update failed"));
     ui.label(tr("The update did not work. The previous version was started again."));
     let mut out = Outcome::Keep;
     footer(ui, |ui| {
@@ -1957,7 +1960,7 @@ fn update_failed(ui: &mut Ui, t: &Tokens) -> Outcome {
 
 fn about(ui: &mut Ui, t: &Tokens) -> Outcome {
     ui.set_width(W_SMALL);
-    header(ui, t, Icon::Upload, t.accent, "FTPCraft");
+    header(ui, t, "FTPCraft");
     ui.label(trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))]));
     ui.label(widgets::muted(
         t,
@@ -2021,18 +2024,8 @@ fn import_row(ui: &mut Ui, t: &Tokens, r: &serde_json::Value, chosen: &mut bool,
     });
 }
 
-pub(crate) fn header(ui: &mut Ui, t: &Tokens, icon: Icon, color: egui::Color32, title: &str) {
-    ui.horizontal(|ui| {
-        egui::Frame::new()
-            .fill(color.gamma_multiply(0.15))
-            .corner_radius(8)
-            .inner_margin(Margin::same(6))
-            .show(ui, |ui| {
-                icons::show(ui, icon, 18.0, color);
-            });
-        ui.add_space(4.0);
-        ui.label(RichText::new(title).size(17.0).strong().color(t.text));
-    });
+pub(crate) fn header(ui: &mut Ui, t: &Tokens, title: &str) {
+    widgets::bold(ui, RichText::new(title).size(17.0).color(t.text));
     ui.add_space(10.0);
 }
 

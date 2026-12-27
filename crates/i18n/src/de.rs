@@ -1306,4 +1306,11 @@ pub static TABLE: &[(&str, &str)] = &[
         "{close} or Esc closes · arrow keys show the next file",
         "{close} oder Esc schließt · Pfeiltasten zeigen die nächste Datei",
     ),
+    ("Window", "Fenster"),
+    ("Hide FTPCraft", "FTPCraft ausblenden"),
+    ("Hide Others", "Andere ausblenden"),
+    ("Show All", "Alle einblenden"),
+    ("Zoom", "Zoomen"),
+    ("Toggle Full Screen", "Vollbild ein/aus"),
+    ("Check for updates…", "Nach Updates suchen …"),
 ];

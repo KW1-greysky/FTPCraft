@@ -184,7 +184,7 @@ impl App {
         let here = self.tab_site_id() == Some(site);
         let can_publish = here && !self.s.demo;
         ui.set_width(W_LARGE);
-        header(ui, t, Icon::Upload, t.accent, &trf("Folder pairs – {server}", &[("server", &server)]));
+        header(ui, t, &trf("Folder pairs – {server}", &[("server", &server)]));
         ui.label(widgets::muted(
             t,
             tr("Publish compares the local folder with the server folder and shows what would be uploaded. Nothing is uploaded before you confirm."),
@@ -322,7 +322,7 @@ impl App {
         };
         ui.set_width(W_MEDIUM);
         let title = if draft.id == 0 { tr("New folder pair") } else { tr("Edit folder pair") };
-        header(ui, t, Icon::Folder, t.accent, title);
+        header(ui, t, title);
         egui::Grid::new("pair-grid")
             .num_columns(2)
             .spacing(vec2(14.0, 10.0))
