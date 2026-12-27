@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- Behoben (Mac): Das Icon im Dock wurde beim Start größer.
+
 ## 0.11.0 (2026-12-27)
 
 - **Mac: Die Menüs stehen oben in der Menüleiste**, mit App-Menü und „Fenster“. Logo und Name im Fenster entfallen dort. Windows und Linux bleiben, wie sie waren.

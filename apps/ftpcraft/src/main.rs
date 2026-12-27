@@ -26,6 +26,19 @@ fn keep_args() -> Vec<std::ffi::OsString> {
     kept
 }
 
+/// The icon set while running. Inside a Mac app bundle there is none: macOS already shows the
+/// bundle's own icon, and one set at runtime appears larger in the Dock than that.
+fn window_icon() -> eframe::egui::IconData {
+    let bundled = cfg!(target_os = "macos")
+        && std::env::current_exe().is_ok_and(|exe| exe.parent().is_some_and(|p| p.ends_with("Contents/MacOS")));
+    if bundled {
+        // eframe leaves the system's icon alone for an empty one.
+        eframe::egui::IconData::default()
+    } else {
+        ftpcraft_ui_egui::app_icon::icon_data()
+    }
+}
+
 fn main() -> eframe::Result {
     let mut opts = Options::default();
     let mut size = [1440.0_f32, 900.0];
@@ -98,7 +111,7 @@ fn main() -> eframe::Result {
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("FTPCraft")
         .with_app_id("ftpcraft")
-        .with_icon(std::sync::Arc::new(ftpcraft_ui_egui::app_icon::icon_data()))
+        .with_icon(std::sync::Arc::new(window_icon()))
         .with_inner_size(size)
         .with_min_inner_size([960.0, 600.0]);
     if cfg!(target_os = "macos") {
