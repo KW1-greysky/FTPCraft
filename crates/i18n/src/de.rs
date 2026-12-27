@@ -1313,4 +1313,7 @@ pub static TABLE: &[(&str, &str)] = &[
     ("Zoom", "Zoomen"),
     ("Toggle Full Screen", "Vollbild ein/aus"),
     ("Check for updates…", "Nach Updates suchen …"),
+    ("Unfinished deletions: {count}", "Noch nicht fertige Löschvorgänge: {count}"),
+    ("If you quit, what is not deleted yet stays.", "Wenn du beendest, bleibt erhalten, was noch nicht gelöscht ist."),
+    ("Show queue", "Warteschlange zeigen"),
 ];

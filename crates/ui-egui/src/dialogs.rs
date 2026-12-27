@@ -1246,19 +1246,29 @@ impl App {
 
     /// Quit although edited files have changes that are not on the server.
     fn quit_unsaved(&mut self, ui: &mut Ui, t: &Tokens, d: &Dialog) -> Outcome {
-        let Dialog::QuitUnsaved { count } = d else {
+        let Dialog::QuitUnsaved { count, deletes } = d else {
             return Outcome::Close;
         };
+        let (count, deletes) = (*count, *deletes);
         ui.set_width(W_SMALL);
         header(ui, t, tr("Quit FTPCraft?"));
-        ui.label(trf(
-            "{count} edited files have changes that are not on the server.",
-            &[("count", &count.to_string())],
-        ));
-        ui.label(widgets::muted(
-            t,
-            tr("If you quit, the local copies stay in the temporary folder, but FTPCraft no longer uploads them."),
-        ));
+        if deletes > 0 {
+            ui.label(trf(
+                "Unfinished deletions: {count}",
+                &[("count", &deletes.to_string())],
+            ));
+            ui.label(widgets::muted(t, tr("If you quit, what is not deleted yet stays.")));
+        }
+        if count > 0 {
+            ui.label(trf(
+                "{count} edited files have changes that are not on the server.",
+                &[("count", &count.to_string())],
+            ));
+            ui.label(widgets::muted(
+                t,
+                tr("If you quit, the local copies stay in the temporary folder, but FTPCraft no longer uploads them."),
+            ));
+        }
         let mut out = Outcome::Keep;
         footer(ui, |ui| {
             if widgets::danger(ui, t, tr("Quit anyway")).clicked() {
@@ -1266,8 +1276,14 @@ impl App {
                 self.quit_requested = true;
                 out = Outcome::Close;
             }
-            if widgets::secondary(ui, t, tr("Show files")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                self.tab = BottomTab::Edits;
+            // The safe choice is also what Enter does.
+            let (label, tab) = if count > 0 {
+                (tr("Show files"), BottomTab::Edits)
+            } else {
+                (tr("Show queue"), BottomTab::Queue)
+            };
+            if widgets::secondary(ui, t, label).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.tab = tab;
                 self.queue_open = true;
                 out = Outcome::Close;
             }

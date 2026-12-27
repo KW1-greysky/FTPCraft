@@ -51,21 +51,32 @@ fn layout() -> Vec<(&'static str, Vec<Entry>)> {
     menus
 }
 
-/// The key the menu takes for a command. macOS handles it before the window sees it, so only
-/// Cmd shortcuts that mean the same everywhere get one. Keys that also edit text (Del,
-/// Cmd+Backspace, Cmd+C) or depend on what has the focus stay with the window.
+/// The key the menu takes for a command. macOS handles it before the window sees it, so keys
+/// that also edit text (Del, Cmd+Backspace, Cmd+C, Space) stay with the window. F keys are
+/// taken, but their entries are off while somebody types, see [`is_file_key`].
 fn accelerator(id: &str) -> Option<String> {
     // macOS itself takes Cmd+H ("Hide FTPCraft").
     if id == "view.toggleHidden" {
         return Some("Cmd+Shift+H".into());
     }
     let (_, shortcut) = command_meta(id)?;
-    shortcut.filter(|s| s.starts_with("Cmd+")).map(str::to_string)
+    shortcut
+        .filter(|s| s.starts_with("Cmd+") || is_file_key(s))
+        .map(str::to_string)
+}
+
+/// F2, F4, Shift+F4 …: these act on files and must not while a text field has the focus.
+fn is_file_key(shortcut: &str) -> bool {
+    let key = shortcut.strip_prefix("Shift+").unwrap_or(shortcut);
+    key.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok())
 }
 
 /// Whether the entry can be chosen now. Unlike the menus inside the window, this menu stays
 /// reachable while a dialog is open; nothing but quitting may act behind it.
-fn available(app: &App, id: &str) -> bool {
+fn available(app: &App, id: &str, typing: bool) -> bool {
+    if typing && accelerator(id).is_some_and(|s| is_file_key(&s)) {
+        return false;
+    }
     if app.dialog.is_some() {
         return id == "app.quit";
     }
@@ -108,12 +119,12 @@ impl MacMenu {
             .try_iter()
             .filter_map(|chosen| self.items.iter().find(|(id, _)| *id == chosen))
             .map(|(id, _)| *id)
-            .filter(|id| available(app, id))
+            .filter(|id| available(app, id, false))
             .collect()
     }
 
     /// Follow the language and grey out what cannot run.
-    pub(crate) fn sync(&mut self, app: &App) {
+    pub(crate) fn sync(&mut self, app: &App, typing: bool) {
         if self.lang != app.lang {
             self.lang = app.lang;
             match build() {
@@ -125,7 +136,7 @@ impl MacMenu {
             }
         }
         for (id, item) in &self.items {
-            let enabled = available(app, id);
+            let enabled = available(app, id, typing);
             if item.is_enabled() != enabled {
                 item.set_enabled(enabled);
             }
@@ -222,7 +233,7 @@ mod tests {
 
     #[test]
     fn keys_that_edit_text_stay_with_the_window() {
-        for id in ["file.delete", "file.copyPath", "file.rename", "pane.up", "file.preview"] {
+        for id in ["file.delete", "file.copyPath", "pane.up", "file.preview"] {
             assert_eq!(accelerator(id), None, "{id}");
         }
     }
@@ -230,9 +241,19 @@ mod tests {
     #[test]
     fn a_dialog_leaves_only_quit() {
         let mut app = App::new(ftpcraft_engine::demo::session(), crate::ThemeMode::Dark, Lang::En);
-        assert!(available(&app, "site.new"));
+        assert!(available(&app, "site.new", false));
         app.run("app.about");
-        assert!(!available(&app, "site.new"));
-        assert!(available(&app, "app.quit"));
+        assert!(!available(&app, "site.new", false));
+        assert!(available(&app, "app.quit", false));
+    }
+
+    #[test]
+    fn f_keys_are_shown_but_off_while_typing() {
+        let app = App::new(ftpcraft_engine::demo::session(), crate::ThemeMode::Dark, Lang::En);
+        assert_eq!(accelerator("file.rename").as_deref(), Some("F2"));
+        assert_eq!(accelerator("file.create").as_deref(), Some("Shift+F4"));
+        assert!(available(&app, "pane.refresh", false));
+        assert!(!available(&app, "pane.refresh", true));
+        assert!(available(&app, "site.new", true));
     }
 }

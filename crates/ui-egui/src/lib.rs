@@ -256,7 +256,7 @@ impl eframe::App for FtpCraftApp {
         self.app.show(ui);
         #[cfg(target_os = "macos")]
         if let Some(menu) = &mut self.menu {
-            menu.sync(&self.app);
+            menu.sync(&self.app, ui.ctx().text_edit_focused());
         }
 
         if let Some(shot) = &mut self.shot {
